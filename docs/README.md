@@ -1,9 +1,21 @@
 # Finch desktop documentation
 
-- [Setup, provider connections, and packaging](quickstart.md)
-- [Recording, review, notes, and exports](features.md)
-- [Speaker separation and model upgrades](diarization.md)
-- [Personal voiceprint](voiceprint-profiles.md)
-- [Desktop architecture](architecture.md)
+Finch runs on macOS and Windows. Recording, playback, editing, manual notes and speaker identification work offline. Transcription and generated notes each use a separately configured API.
 
-The previous web and Python implementation is archived in the repository. Its environment variables, data, and model downloads are outside the desktop runtime.
+## Using Finch
+
+| I want to… | Guide |
+| --- | --- |
+| Run the app, connect OpenRouter or Ollama, or fix a failed connection test | [Setup and API profiles](quickstart.md) |
+| Record a meeting, review a transcript or export notes | [Recording and review](features.md) |
+| Choose Fast or Precise, interpret progress or retry a job | [Long recordings](long-audio.md) |
+| Identify speakers offline or understand estimated turn boundaries | [Speaker separation](diarization.md) |
+| Label my own turns or remove my enrollment | [Personal voiceprint](voiceprint-profiles.md) |
+
+## Developing Finch
+
+- [Build and package the desktop app](quickstart.md#build-and-test)
+- [Follow a recording through the desktop architecture](architecture.md)
+- [Find the responsible Rust module or React component](modules.md)
+- [Reproduce the performance measurements](performance.md)
+- [Update the bundled speaker models](diarization.md#updating-the-models)

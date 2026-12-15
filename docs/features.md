@@ -1,15 +1,34 @@
 # Working with recordings
 
-**Record** uses the default microphone. Enable system audio to include other applications. Grant the requested permissions in the operating system. Pause and resume, or minimize the recorder and use the floating controls. Stop to preview, name, and save the audio.
+## Record or import
 
-**Import** accepts WAV, MP3, M4A, WebM, OGG, and FLAC files up to 500 MB and two hours. You can also drop a file into the library. The desktop library uses a normalized 16 kHz mono WAV copy. Your original file stays where it was.
+**Record** uses the default microphone. For meetings, enable system audio to include other applications and grant the requested operating system permissions. Pause and resume, or minimize the recorder and use the floating controls. Stop to preview and name the recording.
 
-Search by title. Drag the waveform to seek. When timed segments are available, click a timestamp to play from that point. Scroll to suspend following, then choose **Follow playback** to resume. Click a speaker label to rename that speaker within the recording. Filter by speaker at the top of the transcript. [Enroll your own voice](voiceprint-profiles.md) to recognize your turns on this device.
+**Import** accepts WAV, MP3, M4A, WebM, OGG and FLAC files up to 500 MB and two hours. You can also drop a file into the library. Finch works with a normalized 16 kHz mono WAV copy and leaves the source file in place.
 
-Use the scissors to trim or remove silence. **Save as new** preserves the previous recording. **Replace** clears the transcript and retains the notes. A failed or cancelled transcription keeps the last successful result. Retrying starts a new API request and may incur charges.
+Choose **Save** to keep the recording local. **Save & transcribe** saves it and sends audio to the selected speech API. You can also choose **Transcribe** later. Set up or switch connections in [API profiles](quickstart.md#manage-api-profiles).
 
-You can follow background jobs in the recording list. Select a recording to see elapsed time, completed speaker turns or audio parts, and the cancel button. For combined jobs, local speaker analysis accounts for the first third of the progress bar. Transcription accounts for the rest. Jobs that reuse existing speaker turns skip the analysis stage. When a task has no measurable progress yet, Finch shows an activity bar and elapsed time.
+## Review a meeting
 
-The notes pane supports multiple Markdown notes per recording and switches to a tab when space is limited. Use **Settings → Notes** to change output language, summary style, format, and autosave. Export WAV audio, a TXT transcript, or the saved Markdown note from the toolbar.
+1. Search titles in the left sidebar and select a recording. Drag the waveform to seek. Use the scissors to trim or remove silence. **Save as new** keeps both versions. **Replace** clears the transcript and processing caches but retains notes, which may refer to the old audio.
+2. Choose **Identify speakers** for an offline review of who spoke when, or transcribe to get text. Fast mode can show text before speaker labels arrive. Select a running recording for progress and cancellation. See [processing modes and retries](long-audio.md).
+3. Click a timestamp to listen. Check transitions marked **≈** against the audio before quoting anyone. Scroll to pause automatic following and select **Follow playback** to resume.
+4. Filter by speaker or click a name to rename that speaker within the recording. [Enroll your own voice](voiceprint-profiles.md) to recognize your turns across recordings.
 
-Deleting a recording removes its managed audio, transcript, and notes from the library. Provider-side data handling is governed by the provider you selected.
+## Write and export
+
+Open **Notes** beside the transcript. At narrower widths, switch between tabs. Each recording can have multiple Markdown notes. Start a blank note offline, or choose an AI profile to generate a meeting summary, action items, key decisions or a follow-up email from the saved transcript. Review names and edits before sending transcript text to the model.
+
+Use **Settings → Notes** for output language, summary style, format and autosave. Export WAV audio, a TXT transcript or a saved Markdown note from the toolbar. Deleting a recording removes the managed audio, transcript, notes and cached analysis from the library. Exported copies and data already received by a provider are separate.
+
+## Keyboard shortcuts
+
+| Action | macOS | Windows |
+| --- | --- | --- |
+| Record | ⌘ N | Ctrl N |
+| Import | ⌘ O | Ctrl O |
+| Search | ⌘ F | Ctrl F |
+| Settings | ⌘ , | Ctrl , |
+| Save a note | ⌘ S | Ctrl S |
+
+Outside interactive controls, press Space to play or pause and the left or right arrow to skip 15 seconds.

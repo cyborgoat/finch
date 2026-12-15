@@ -9,6 +9,9 @@ tauri-build = { version = "2", features = [] }
 cc = "1"
 
 [dependencies]
+bytes = "1"
+futures-util = {version="0.3", default-features=false, features= ["std"] }
+unicode-segmentation = "1"
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-dialog = "2"
 serde = {version="1",features= ["derive"] }

@@ -1280,3 +1280,27 @@ dialog.wide {
 .options .quickProfile {
   margin: 4px 6px 0;
 }
+.jobTracks {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding-block: 3px;
+}
+.jobTracks .taskProgress {
+  gap: 3px;
+}
+.jobTracks .taskLine strong {
+  min-width: 38px;
+  text-align: right;
+}
+.jobTracks .taskLabel + strong {
+  margin-left: auto;
+}
+.jobTracks .taskTrack {
+  height: 4px;
+}
+.turns .stamp {
+  white-space: nowrap;
+  gap: 2px;
+}

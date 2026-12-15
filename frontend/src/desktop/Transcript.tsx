@@ -8,10 +8,17 @@ import {
   UsersRound,
   Play,
 } from "lucide-react"
-import { type RecordingData, clock, useText, type Settings } from "./api"
+import {
+  type RecordingData,
+  type Segment,
+  clock,
+  useText,
+  type Settings,
+} from "./api"
 import { Icon } from "./controls"
 
 export function Transcript({
+  preview,
   r,
   prefs,
   time,
@@ -22,6 +29,7 @@ export function Transcript({
   analyze,
   speakers,
 }: {
+  preview?: Segment[]
   r: RecordingData
   prefs: Settings
   time: number
@@ -32,7 +40,9 @@ export function Transcript({
   analyze: () => void
   speakers: () => void
 }) {
-  const { text, segments, language } = r.transcript
+  const partial = !!preview?.length
+  const { text, language } = r.transcript
+  const segments = partial ? preview : r.transcript.segments
   const t = useText()
   const panel = useRef<HTMLDivElement>(null)
   const [follow, setFollow] = useState(true)
@@ -77,7 +87,10 @@ export function Transcript({
     <section className="transcript">
       <header>
         <h2>
-          {t("Transcript", "转写文本")} {language && <small>{language}</small>}
+          {partial
+            ? t("Live preview", "实时预览")
+            : t("Transcript", "转写文本")}{" "}
+          {!partial && language && <small>{language}</small>}
         </h2>
         <div className="row">
           {(!follow || current) && (
@@ -91,12 +104,12 @@ export function Transcript({
               <ArrowDown />
             </Icon>
           )}
-          {!text && !!segments.length && (
+          {!text && !partial && !!segments.length && (
             <Icon label={analyzeLabel} disabled={busy} onClick={analyze}>
               <RefreshCw />
             </Icon>
           )}
-          {(!!text || !!segments.length) && command}
+          {!partial && (!!text || !!segments.length) && command}
           <Icon label={t("Speaker settings", "说话人设置")} onClick={speakers}>
             <UsersRound />
           </Icon>
@@ -194,12 +207,24 @@ export function Transcript({
                   >
                     <button
                       className="stamp"
-                      title={clock(s.start) + " – " + clock(s.end)}
+                      title={
+                        (s.approximate
+                          ? t("Estimated timing · ", "估算时间 · ")
+                          : "") +
+                        clock(s.start) +
+                        " – " +
+                        clock(s.end)
+                      }
                       onClick={() => {
                         seek(s.start)
                         setFollow(true)
                       }}
                     >
+                      {s.approximate && (
+                        <span aria-label={t("Approximate timing", "估算时间")}>
+                          ≈
+                        </span>
+                      )}
                       {clock(s.start)}
                     </button>
                     <div>

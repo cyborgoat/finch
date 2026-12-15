@@ -1,9 +1,23 @@
 # Personal voiceprint
 
-In **Settings → General**, optionally save a display name. Open **Settings → Speakers**, choose **Record my voice**, and speak alone into the microphone for 10–15 seconds. The short recording stops automatically. You can cancel or use the sample early.
+Finch keeps one optional voiceprint on this computer. It works across speech profiles in both Fast and Precise modes. You can separate speakers without enrolling.
 
-Finch deletes the enrollment clip after reading it and stores a single voice embedding in macOS Keychain or Windows Credential Manager. Neither the enrollment sample nor its embedding is sent to either provider. Normal transcription still sends the selected recording's speech to your configured API. Generated notes can include speaker names.
+## Enroll and check a match
 
-Matching compares the reference with speech from each locally identified speaker. Only a sufficiently strong, unambiguous match receives your name or **Me**. Review the labels before relying on them. Short speech, background noise, and overlapping voices can affect recognition.
+1. Set your display name in **Settings → General** or use the default **Me**.
+2. Open **Settings → Speakers** and enable **Separate speakers on this device**. Choose **Record my voice** and speak alone into the microphone for 10–15 seconds. The sample stops automatically. You can also choose **Use sample** or **Cancel**.
+3. Enable labeling of matching turns. On a recording without a transcript, choose **Identify speakers** to try matching offline. Review your labeled turns by playing them back.
 
-You can disable matching, replace the profile, or remove it in **Settings → Speakers**. These changes apply to future analyses. Existing names remain in previously saved transcripts and notes. If you already previewed speakers on a recording, refresh its analysis to apply the new profile.
+The app compares your sample with speech from each locally detected speaker. It applies your name only when the best match clears both a similarity threshold and a margin over the next candidate. Short turns, background noise and overlapping voices can cause missed or incorrect matches. Click a speaker name to correct it within the recording.
+
+## Replace, disable or remove
+
+In **Settings → Speakers**, turn off matching to keep your enrollment for later. **Replace voiceprint** records a new sample. **Remove** deletes the stored voiceprint. If an embedding model update shows **Re-record required**, enroll again to use the new model.
+
+Replacing or removing the voiceprint invalidates cached speaker analysis. Changes apply to future analyses. Previously saved transcripts, notes and exports keep their existing names. Running transcription again can incur API charges.
+
+## What stays on this computer
+
+Finch deletes the enrollment clip after processing and stores the resulting numeric voice embedding in macOS Keychain or Windows Credential Manager. The enrollment clip and embedding stay local. Normal transcription sends the recording, including your speech, to the selected speech API. Generated notes can send speaker names in the transcript to the AI model.
+
+See [speaker separation](diarization.md) and [API profiles](quickstart.md#manage-api-profiles).

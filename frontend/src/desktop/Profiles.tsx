@@ -30,6 +30,7 @@ const blank: Config = {
   url: "",
   model: "",
   format: "auto",
+  mode: "fast",
   keyed: false,
   credential: null,
 }
@@ -133,6 +134,7 @@ export function Connection({
         next.url !== saved.url ||
         next.model !== saved.model ||
         next.protocol !== saved.protocol ||
+        next.mode !== saved.mode ||
         next.format !== saved.format,
     )
     set(next)
@@ -214,7 +216,13 @@ export function Connection({
               <li key={profile.id}>
                 <div className="profileInfo">
                   <strong title={profile.name}>{profile.name}</strong>
-                  <span title={profile.model}>{profile.model}</span>
+                  <span title={profile.model}>
+                    {profile.model}
+                    {speech &&
+                      (profile.mode === "fast"
+                        ? t(" · Fast", " · 快速")
+                        : t(" · Precise", " · 精准"))}
+                  </span>
                   <span title={profile.url}>{profile.url}</span>
                 </div>
                 {index === 0 ? (
@@ -351,22 +359,49 @@ export function Connection({
         )}
       </div>
       {speech ? (
-        <label>
-          {t("Response format", "响应格式")}
-          <select
-            value={draft.format || "auto"}
-            onChange={(e) => update({ format: e.target.value })}
-          >
-            <option value="auto">{t("Model default", "模型默认")}</option>
-            <option value="verbose_json">
-              verbose_json · {t("Timestamps", "时间戳")}
-            </option>
-            <option value="diarized_json">
-              diarized_json · {t("Speakers", "说话人")}
-            </option>
-            <option value="text">text</option>
-          </select>
-        </label>
+        <>
+          <div className="row">
+            <label>
+              {t("Processing mode", "处理模式")}
+              <select
+                value={draft.mode}
+                onChange={(e) =>
+                  update({ mode: e.target.value as Config["mode"] })
+                }
+              >
+                <option value="fast">{t("Fast", "快速")}</option>
+                <option value="precise">{t("Precise", "精准")}</option>
+              </select>
+            </label>
+            <label>
+              {t("Response format", "响应格式")}
+              <select
+                value={draft.format || "auto"}
+                onChange={(e) => update({ format: e.target.value })}
+              >
+                <option value="auto">{t("Model default", "模型默认")}</option>
+                <option value="verbose_json">
+                  verbose_json · {t("Timestamps", "时间戳")}
+                </option>
+                <option value="diarized_json">
+                  diarized_json · {t("Speakers", "说话人")}
+                </option>
+                <option value="text">text</option>
+              </select>
+            </label>
+          </div>
+          <p>
+            {draft.mode === "fast"
+              ? t(
+                  "Preview text while speakers are identified. Estimated turn boundaries are marked ≈.",
+                  "区分说话人的同时预览文字。估算的发言时间将标记为 ≈。",
+                )
+              : t(
+                  "With speaker separation on, transcribe each turn separately. This can take longer and increase API usage.",
+                  "启用说话人区分后逐段转写，可能耗时更长并增加 API 用量。",
+                )}
+          </p>
+        </>
       ) : (
         <details>
           <summary>

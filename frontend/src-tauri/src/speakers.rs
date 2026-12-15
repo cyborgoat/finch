@@ -8,8 +8,10 @@ use sherpa_onnx::{
 };
 use std::{
     collections::BTreeMap,
+    io::Read,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, Once},
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, State};
 
@@ -32,7 +34,7 @@ struct Bundle {
 fn bundle() -> Bundle {
     serde_json::from_str(include_str!("../models/manifest.json")).expect("valid model manifest")
 }
-fn root(app: &AppHandle) -> Result<PathBuf> {
+pub fn root(app: &AppHandle) -> Result<PathBuf> {
     Ok(app.path().resource_dir().map_err(err)?.join("models"))
 }
 fn model_file(dir: &Path, model: &Model) -> Result<String> {
@@ -88,21 +90,33 @@ pub async fn voice_status() -> Result<Status> {
     })
 }
 #[tauri::command]
-pub fn remove_voice() -> Result<()> {
+pub fn remove_voice(db: State<Store>) -> Result<()> {
     match credential()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) | Err(keyring::Error::NoEntry) => db.invalidate_voice(),
         Err(e) => Err(err(e)),
     }
 }
 fn read_wave(path: &Path, rate: i32) -> Result<Vec<f32>> {
-    let mut reader = hound::WavReader::open(path).map_err(err)?;
-    if reader.spec().channels != 1 || reader.spec().sample_rate != rate as u32 {
+    let reader = hound::WavReader::open(path).map_err(err)?;
+    let spec = reader.spec();
+    if spec.channels != 1 || spec.sample_rate != rate as u32 || spec.bits_per_sample != 16 {
         return Err("Incompatible speaker model sample rate.".into());
     }
-    reader
-        .samples::<i16>()
-        .map(|s| s.map(|x| x as f32 / 32768.).map_err(err))
-        .collect()
+    let mut samples = Vec::with_capacity(reader.duration() as usize);
+    let mut bytes = [0u8; 32768];
+    let mut remaining = reader.duration() as usize * 2;
+    let mut input = reader.into_inner();
+    while remaining > 0 {
+        let len = remaining.min(bytes.len());
+        input.read_exact(&mut bytes[..len]).map_err(err)?;
+        samples.extend(
+            bytes[..len]
+                .chunks_exact(2)
+                .map(|v| i16::from_le_bytes([v[0], v[1]]) as f32 / 32768.),
+        );
+        remaining -= len;
+    }
+    Ok(samples)
 }
 fn embedding_config(dir: &Path, m: &Bundle) -> Result<SpeakerEmbeddingExtractorConfig> {
     Ok(SpeakerEmbeddingExtractorConfig {
@@ -139,22 +153,28 @@ struct Turn {
     end: f64,
     id: i32,
 }
-fn detect(
-    dir: &Path,
-    m: &Bundle,
-    audio: &[f32],
-    progress: impl FnMut(i32, i32),
-) -> Result<Vec<Turn>> {
+fn engine(dir: &Path, m: &Bundle, shift: f32, threads: i32) -> Result<OfflineSpeakerDiarization> {
     let mut config = OfflineSpeakerDiarizationConfig::default();
     config.segmentation.pyannote.model = Some(model_file(dir, &m.segmentation)?);
-    config.segmentation.num_threads = 2;
+    config.segmentation.num_threads = threads;
+    config.segmentation.pyannote.window_shift_ratio = shift;
     config.embedding = embedding_config(dir, m)?;
+    config.embedding.num_threads = threads;
     config.clustering.threshold = m.clustering_threshold;
     let engine =
         OfflineSpeakerDiarization::create(&config).ok_or("Unable to load speaker models.")?;
     if engine.sample_rate() != m.sample_rate {
         return Err("Unexpected speaker model sample rate".into());
     }
+    Ok(engine)
+}
+
+fn detect(
+    engine: &OfflineSpeakerDiarization,
+    m: &Bundle,
+    audio: &[f32],
+    progress: impl FnMut(i32, i32),
+) -> Result<Vec<Turn>> {
     let duration = audio.len() as f64 / m.sample_rate as f64;
     let result = engine
         .process_with_callback(audio, progress)
@@ -209,14 +229,12 @@ fn voice_sample(turns: &[Turn], id: i32, wave: &[f32], rate: usize) -> Vec<f32> 
     sample
 }
 fn identify(
-    dir: &Path,
+    extractor: &SpeakerEmbeddingExtractor,
     m: &Bundle,
     wave: &[f32],
     turns: &[Turn],
     reference: &[f32],
 ) -> Result<Option<i32>> {
-    let extractor = SpeakerEmbeddingExtractor::create(&embedding_config(dir, m)?)
-        .ok_or("Voiceprint model unavailable.")?;
     if reference.len() != extractor.dim() as usize {
         return Ok(None);
     }
@@ -229,7 +247,7 @@ fn identify(
         let score = if sample.len() < 2 * m.sample_rate as usize {
             -1.
         } else {
-            embed(&extractor, m.sample_rate, &sample)
+            embed(extractor, m.sample_rate, &sample)
                 .map(|v| v.iter().zip(reference).map(|(a, b)| a * b).sum::<f32>())
                 .unwrap_or(-1.)
         };
@@ -245,8 +263,60 @@ fn identify(
         })
         .map(|v| v.0))
 }
-// Bound concurrent native inference memory, especially for multi-hour recordings.
-static INFERENCE: Mutex<()> = Mutex::new(());
+// Keep one inference job active at a time to bound memory even for two-hour files.
+#[derive(Default)]
+struct Engines {
+    diarizer: Option<(f32, OfflineSpeakerDiarization)>,
+    extractor: Option<SpeakerEmbeddingExtractor>,
+    last_used: Option<Instant>,
+}
+impl Engines {
+    fn diarizer(
+        &mut self,
+        dir: &Path,
+        m: &Bundle,
+        shift: f32,
+    ) -> Result<&OfflineSpeakerDiarization> {
+        if self.diarizer.as_ref().is_none_or(|(v, _)| *v != shift) {
+            self.diarizer = Some((shift, engine(dir, m, shift, thread_count())?));
+        }
+        Ok(&self.diarizer.as_ref().unwrap().1)
+    }
+    fn extractor(&mut self, dir: &Path, m: &Bundle) -> Result<&SpeakerEmbeddingExtractor> {
+        if self.extractor.is_none() {
+            self.extractor = Some(
+                SpeakerEmbeddingExtractor::create(&embedding_config(dir, m)?)
+                    .ok_or("Voiceprint model unavailable.")?,
+            );
+        }
+        Ok(self.extractor.as_ref().unwrap())
+    }
+}
+fn thread_count() -> i32 {
+    // Four workers were within 4% of six on M5 Pro. Leave capacity for local ASR.
+    std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4) as i32)
+}
+pub const FAST_SHIFT: f32 = 0.3;
+const IDLE: Duration = Duration::from_secs(900);
+static INFERENCE: std::sync::LazyLock<Mutex<Engines>> =
+    std::sync::LazyLock::new(|| Mutex::new(Engines::default()));
+fn with_engines<T>(run: impl FnOnce(&mut Engines) -> Result<T>) -> Result<T> {
+    static START: Once = Once::new();
+    START.call_once(|| {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(30));
+            if let Ok(mut cache) = INFERENCE.try_lock() {
+                if cache.last_used.is_some_and(|t| t.elapsed() >= IDLE) {
+                    *cache = Engines::default();
+                }
+            }
+        });
+    });
+    let mut cache = INFERENCE.lock().map_err(err)?;
+    let result = run(&mut cache);
+    cache.last_used = Some(Instant::now());
+    result
+}
 #[tauri::command]
 pub async fn enroll_voice(app: AppHandle, db: State<'_, Store>, file: String) -> Result<()> {
     let path = crate::media::stage(&db, &file)?;
@@ -256,115 +326,142 @@ pub async fn enroll_voice(app: AppHandle, db: State<'_, Store>, file: String) ->
         let samples = read_wave(&path, m.sample_rate);
         std::fs::remove_file(path).map_err(err)?;
         let samples = samples?;
-        let _guard = INFERENCE.lock().map_err(err)?;
-        let turns = detect(&dir, &m, &samples, |_, _| {})?;
-        if turns.iter().any(|s| s.id != turns[0].id) {
-            return Err("More than one voice detected. Record just your own voice.".into());
-        }
-        let sample = voice_sample(&turns, turns[0].id, &samples, m.sample_rate as usize);
-        if sample.len() < 4 * m.sample_rate as usize {
-            return Err("Record at least four seconds of clear speech.".into());
-        }
-        let extractor = SpeakerEmbeddingExtractor::create(&embedding_config(&dir, &m)?)
-            .ok_or("Voiceprint model unavailable.")?;
-        let vector =
-            embed(&extractor, m.sample_rate, &sample).ok_or("Could not extract a voiceprint.")?;
-        let mut data = m.embedding.sha256.into_bytes();
-        data.extend(vector.into_iter().flat_map(f32::to_le_bytes));
-        credential()?.set_secret(&data).map_err(err)
+        with_engines(|engines| {
+            let turns = detect(engines.diarizer(&dir, &m, 0.1)?, &m, &samples, |_, _| {})?;
+            if turns.iter().any(|s| s.id != turns[0].id) {
+                return Err("More than one voice detected. Record just your own voice.".into());
+            }
+            let sample = voice_sample(&turns, turns[0].id, &samples, m.sample_rate as usize);
+            if sample.len() < 4 * m.sample_rate as usize {
+                return Err("Record at least four seconds of clear speech.".into());
+            }
+            let extractor = engines.extractor(&dir, &m)?;
+            let vector = embed(extractor, m.sample_rate, &sample)
+                .ok_or("Could not extract a voiceprint.")?;
+            let mut data = m.embedding.sha256.into_bytes();
+            data.extend(vector.into_iter().flat_map(f32::to_le_bytes));
+            credential()?.set_secret(&data).map_err(err)
+        })
     })
     .await
-    .map_err(err)?
+    .map_err(err)??;
+    db.invalidate_voice()
 }
 pub async fn analyze(
-    app: &AppHandle,
+    dir: PathBuf,
+    shift: f32,
     path: PathBuf,
     prefs: &Settings,
     token: tokio_util::sync::CancellationToken,
-    update: impl Fn(u32) + Send + 'static,
+    update: impl Fn(&'static str, u32) + Send + 'static,
 ) -> Result<Vec<Segment>> {
-    let dir = root(app)?;
     let prefs = prefs.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _guard = INFERENCE.lock().map_err(err)?;
-        if token.is_cancelled() {
-            return Err("Cancelled".into());
-        }
-        let m = bundle();
-        let audio = read_wave(&path, m.sample_rate)?;
-        let mut previous = 0;
-        let turns = detect(&dir, &m, &audio, |done, total| {
-            let percent = (100. * done as f32 / total.max(1) as f32) as u32;
-            if !token.is_cancelled() && percent >= previous + 5 {
-                previous = percent;
-                update(percent)
+        with_engines(|engines| {
+            if token.is_cancelled() {
+                return Err("Cancelled".into());
             }
-        })?;
-        if token.is_cancelled() {
-            return Err("Cancelled".into());
-        }
-        let reference = if prefs.match_voice {
-            load_profile()?.and_then(|v| profile(&v, &m.embedding))
-        } else {
-            None
-        };
-        let mine = if let Some(reference) = reference {
-            identify(&dir, &m, &audio, &turns, &reference)?
-        } else {
-            None
-        };
-        let zh = prefs.language == "zh";
-        let mut labels = BTreeMap::new();
-        let mut segments = vec![];
-        for t in turns {
-            let n = labels.len() + 1;
-            let label = labels.entry(t.id).or_insert_with(|| {
-                if Some(t.id) == mine {
-                    if !prefs.name.trim().is_empty() {
-                        prefs.name.trim().to_owned()
-                    } else if zh {
-                        "我".into()
-                    } else {
-                        "Me".into()
-                    }
-                } else if zh {
-                    format!("说话人 {n}")
-                } else {
-                    format!("Speaker {n}")
+            let m = bundle();
+            update("loading", 0);
+            let engine = engines.diarizer(&dir, &m, shift)?;
+            update("reading", 0);
+            let audio = read_wave(&path, m.sample_rate)?;
+            let mut previous = 0;
+            update("segmenting", 0);
+            // sherpa calls back only while computing embeddings. No fabricated
+            // percentage during the initial segmentation pass.
+            let turns = detect(engine, &m, &audio, |done, total| {
+                let percent = (95. * done as f32 / total.max(1) as f32) as u32;
+                if !token.is_cancelled() && (done == 1 || percent >= previous + 2 || done == total)
+                {
+                    previous = percent;
+                    update(
+                        if done == total {
+                            "clustering"
+                        } else {
+                            "embedding"
+                        },
+                        percent.min(95),
+                    )
                 }
-            });
-            let mut start = t.start;
-            while start < t.end {
-                let end = (start + 720.).min(t.end);
-                segments.push(Segment {
-                    start,
-                    end,
-                    speaker: Some(label.clone()),
-                    text: String::new(),
-                });
-                start = end;
+            })?;
+            if token.is_cancelled() {
+                return Err("Cancelled".into());
             }
-        }
-        Ok(segments)
+            let reference = if prefs.match_voice {
+                load_profile()?.and_then(|v| profile(&v, &m.embedding))
+            } else {
+                None
+            };
+            let mine = if let Some(reference) = reference {
+                update("matching", 97);
+                identify(engines.extractor(&dir, &m)?, &m, &audio, &turns, &reference)?
+            } else {
+                None
+            };
+            let zh = prefs.language == "zh";
+            let mut labels = BTreeMap::new();
+            let mut segments = vec![];
+            for t in turns {
+                let n = labels.len() + 1;
+                let label = labels.entry(t.id).or_insert_with(|| {
+                    if Some(t.id) == mine {
+                        if !prefs.name.trim().is_empty() {
+                            prefs.name.trim().to_owned()
+                        } else if zh {
+                            "我".into()
+                        } else {
+                            "Me".into()
+                        }
+                    } else if zh {
+                        format!("说话人 {n}")
+                    } else {
+                        format!("Speaker {n}")
+                    }
+                });
+                let mut start = t.start;
+                while start < t.end {
+                    let end = (start + 720.).min(t.end);
+                    segments.push(Segment {
+                        start,
+                        end,
+                        speaker: Some(label.clone()),
+                        text: String::new(),
+                        approximate: false,
+                    });
+                    start = end;
+                }
+            }
+            Ok(segments)
+        })
     })
     .await
     .map_err(err)?
 }
+// Finch owns normalized 16-bit mono PCM files. Copy the exact sample range
+// behind a fresh WAV header instead of decoding and re-encoding every sample.
 pub fn clip(
-    reader: &mut hound::WavReader<std::io::BufReader<std::fs::File>>,
+    mut reader: hound::WavReader<std::io::BufReader<std::fs::File>>,
     s: &Segment,
 ) -> Result<Vec<u8>> {
     let spec = reader.spec();
-    let start = (s.start * spec.sample_rate as f64) as u32;
-    let end = (s.end * spec.sample_rate as f64) as u32;
-    reader.seek(start).map_err(err)?;
-    let mut wav = std::io::Cursor::new(vec![]);
-    let mut writer = hound::WavWriter::new(&mut wav, spec).map_err(err)?;
-    for v in reader.samples::<i16>().take((end - start) as usize) {
-        writer.write_sample(v.map_err(err)?).map_err(err)?;
+    let start = (s.start * spec.sample_rate as f64).round() as u32;
+    let end = (s.end * spec.sample_rate as f64).round() as u32;
+    if spec.channels != 1 || spec.bits_per_sample != 16 || end > reader.duration() || start >= end {
+        return Err("Invalid audio range.".into());
     }
-    writer.finalize().map_err(err)?;
-    Ok(wav.into_inner())
+    reader.seek(start).map_err(err)?;
+    let mut wav = spec.into_header_for_infinite_file();
+    let header = wav.len();
+    let size = (end - start) * 2;
+    wav[4..8].copy_from_slice(&(size + header as u32 - 8).to_le_bytes());
+    wav[header - 4..].copy_from_slice(&size.to_le_bytes());
+    wav.resize(header + size as usize, 0);
+    reader
+        .into_inner()
+        .read_exact(&mut wav[header..])
+        .map_err(err)?;
+    Ok(wav)
 }
 #[cfg(test)]
 mod tests {
@@ -382,9 +479,9 @@ mod tests {
             embed(&extractor, m.sample_rate, &samples).unwrap().len(),
             extractor.dim() as usize
         );
-        let mut reader = hound::WavReader::open("check.wav").unwrap();
+        let reader = hound::WavReader::open("check.wav").unwrap();
         let bytes = clip(
-            &mut reader,
+            reader,
             &Segment {
                 start: 0.1,
                 end: 0.3,
@@ -409,7 +506,24 @@ mod tests {
             m.sample_rate,
         )
         .unwrap();
-        let turns = detect(dir, &m, &audio, |_, _| {}).unwrap();
+        let shift = std::env::var("FINCH_SHIFT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(FAST_SHIFT);
+        let threads = std::env::var("FINCH_THREADS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_else(thread_count);
+        let start = Instant::now();
+        let engine = engine(dir, &m, shift, threads).unwrap();
+        let load = start.elapsed();
+        let mut first = None;
+        let turns = detect(&engine, &m, &audio, |_, _| {
+            first.get_or_insert(start.elapsed());
+        })
+        .unwrap();
+        println!("shift {shift}, threads {threads}, load {load:?}, first callback {first:?}, detect total {:?}",start.elapsed());
+
         let speakers = turns
             .iter()
             .map(|t| t.id)
@@ -427,7 +541,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            identify(dir, &m, &audio, &turns[1..], &reference).unwrap(),
+            identify(&extractor, &m, &audio, &turns[1..], &reference).unwrap(),
             Some(first.id)
         );
     }

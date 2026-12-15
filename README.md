@@ -26,11 +26,17 @@ For a native bundle, run `npm run package -- --bundles app` on macOS or `npm run
 
 1. Choose **Record** or **Import**. Select **Save** to keep the recording local.
 2. Open **Settings → Transcription** and click **Add profile**. Give the profile a name, enter the base URL, model ID, and API key, then choose **Save & use**.
-3. Choose **Transcribe** on a recording, or **Save & transcribe** for new audio. Local speaker separation is on by default. Finch sends a separate request per speaker turn. You can disable this in **Settings → Speakers**.
+3. Choose **Transcribe** on a recording, or **Save & transcribe** for new audio. Fast mode previews text while Finch identifies speakers locally. An ≈ marks estimated timing. Check these boundaries against the audio before quoting a speaker.
 4. Open **Notes** to write a blank note. Create a profile in **Settings → AI model** to generate summaries, action items, decisions, or follow-up emails.
 
-Use **Add profile** to add more endpoints or models. Transcription and AI notes each remember their own active profile. [Manage API profiles](docs/quickstart.md#manage-api-profiles)
+Save multiple profiles and switch speech recognition and AI notes independently. See [OpenRouter and local Ollama setup](docs/quickstart.md#connect-a-speech-api) for the exact base URLs and model IDs.
 
-Use ⌘ on Mac or Ctrl on Windows with N to record, O to import, F to search, comma for preferences, and S to save a note. Space toggles playback and the arrow keys skip 15 seconds when focus is outside controls.
+## Processing a meeting
 
-[Speaker setup](docs/diarization.md) · [User guide](docs/features.md) · [Architecture](docs/architecture.md) · [License](LICENSE)
+**Fast** starts returning text in recording order while the bundled models identify speakers. **Precise** waits for local speaker turns and sends each separately when separation is enabled. You can change the mode per speech profile. [Compare modes, progress and retries](docs/long-audio.md).
+
+A 30-minute loop of a public four-speaker clip took about 42 seconds in a local Fast run on an M5 Pro with Ollama. The [benchmark](docs/performance.md) explains the test conditions and how to repeat it. Real meeting lengths, speaker overlap, server load and model choice affect results.
+
+## Documentation
+
+[All guides](docs/README.md) · [Recording and keyboard shortcuts](docs/features.md) · [Speaker setup](docs/diarization.md) · [Voiceprint](docs/voiceprint-profiles.md) · [Architecture](docs/architecture.md) · [License](LICENSE)

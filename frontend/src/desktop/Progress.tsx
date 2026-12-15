@@ -19,12 +19,14 @@ export function Progress({
   started,
   compact = false,
   detail,
+  hideTime = false,
 }: {
   label: string
   percent?: number
   started?: number
   compact?: boolean
   detail?: string
+  hideTime?: boolean
 }) {
   return (
     <span className={compact ? "taskProgress compact" : "taskProgress"}>
@@ -33,7 +35,9 @@ export function Progress({
           {label}
         </span>
         {!compact && detail && <span className="taskDetail">{detail}</span>}
-        {(!compact || percent === undefined) && <Elapsed started={started} />}
+        {!hideTime && (!compact || percent === undefined) && (
+          <Elapsed started={started} />
+        )}
         {percent !== undefined && <strong>{percent}%</strong>}
       </span>
       <span
@@ -55,15 +59,27 @@ export function Progress({
 export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
   const t = useText()
   const [done, total] = job.parts ?? [0, 0]
+  const phases: Record<string, string> = {
+    waiting: t("Waiting for speaker analysis", "等待区分说话人"),
+    loading: t("Loading speaker models", "正在加载说话人模型"),
+    reading: t("Reading audio", "正在读取音频"),
+    segmenting: t("Detecting speech", "正在检测语音"),
+    embedding: t("Analyzing voices", "正在分析声音"),
+    clustering: t("Grouping speakers", "正在区分说话人"),
+    matching: t("Matching voiceprint", "正在匹配声纹"),
+    cached: t("Reusing speakers", "已复用说话人"),
+    ready: t("Speakers identified", "已区分说话人"),
+  }
+  const speaker = job.speaker_stage && phases[job.speaker_stage]
   const label =
-    job.stage === "speakers"
-      ? t("Identifying speakers", "正在区分说话人")
+    job.stage === "align"
+      ? t("Aligning transcript", "正在对齐转写")
       : job.stage === "note"
         ? t("Writing note", "正在撰写笔记")
         : job.stage === "prepare"
           ? t("Preparing audio", "正在准备音频")
           : total && done === total
-            ? t("Saving transcript", "正在保存转写")
+            ? t("Transcribed", "已转写")
             : t("Transcribing", "正在转写")
   const detail =
     total > 1
@@ -71,13 +87,35 @@ export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
         ? t(`${done} of ${total} turns`, `已完成 ${done}/${total} 个发言片段`)
         : t(`${done} of ${total} parts`, `已完成 ${done}/${total} 段`)
       : undefined
+  const onlySpeakers = job.kind === "speakers"
+  if (compact || !speaker || onlySpeakers) {
+    const waitingOnSpeakers =
+      !!speaker &&
+      job.speaker_progress < 100 &&
+      (onlySpeakers || total === done)
+    return (
+      <Progress
+        label={waitingOnSpeakers || onlySpeakers ? speaker || label : label}
+        detail={detail}
+        started={job.started}
+        percent={job.progress || undefined}
+        compact={compact}
+      />
+    )
+  }
   return (
-    <Progress
-      label={label}
-      detail={detail}
-      started={job.started}
-      percent={job.progress > 0 ? job.progress : undefined}
-      compact={compact}
-    />
+    <div className="jobTracks">
+      <Progress
+        label={label}
+        detail={detail}
+        started={job.started}
+        percent={done ? Math.floor((100 * done) / total) : undefined}
+      />
+      <Progress
+        label={speaker}
+        hideTime
+        percent={job.speaker_progress || undefined}
+      />
+    </div>
   )
 }

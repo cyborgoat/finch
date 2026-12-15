@@ -1,14 +1,38 @@
-# Finch desktop architecture
+# Desktop architecture
 
-The React entry point lives in `frontend/src/desktop`. Vite bundles a static client. TanStack Query fetches recording summaries, individual recordings, and preferences through the typed command map in `api.ts`. Tauri events invalidate affected queries as jobs progress. The editor and keyboard helpers are shared with the earlier interface.
+Finch is a Tauri 2 application. Vite bundles a React client. The webview calls Rust through the [typed command map](../frontend/src/desktop/api.ts). Rust owns the library, audio devices, model runtime, credential access and outbound API requests. See the [module map](modules.md) for entry points.
 
-The Tauri application in `frontend/src-tauri` owns the following services.
+## From capture to playback
 
-- **Storage** uses SQLite in the app data directory. The library stores recording metadata, transcript, associated notes, and last job. Completed job metadata is retained separately. Audio files live in the audio directory. A staging directory holds previews until saved or discarded.
-- **Capture** runs CPAL on a dedicated thread. A Core Audio process tap on macOS or WASAPI loopback on Windows supplies optional system audio. FFmpeg mixes tracks and normalizes imported audio. A scoped asset protocol serves playback.
-- **Speakers** runs the bundled segmentation and embedding models through a statically linked sherpa-onnx runtime. The app serializes local inference to bound memory. Enrollment stores a model-tagged normalized embedding in the system credential store. See [speaker models](diarization.md).
-- **Profiles** are stored in two ordered lists in SQLite, one for speech and one for AI notes. The first entry is active. The native credential store holds a separate secret for each keyed profile. Existing connections keep their original credential address until key rotation. Rust checks the saved profile and URL before reusing a key and verifies the confirmed active profile when starting a request.
-- **Providers** handle authenticated requests in Rust. With local diarization enabled, speakers.rs analyzes the entire recording and the speech API receives individual turns, capped at 720 seconds. Without local analysis, requests split normalized WAV files at 720 seconds, about 23 MB per chunk. The adapter offsets segment times and scopes speaker names to each response. The four prompt templates are compiled into the binary.
-- **Jobs** run asynchronously with one active request sequence per recording. Cancellation drops the outstanding operation. Results are committed on success. Startup marks interrupted jobs failed for explicit retry.
+1. CPAL captures the microphone on a dedicated thread. Optional system audio uses a Core Audio process tap on macOS or WASAPI loopback on Windows.
+2. A bundled FFmpeg executable handles mixing, imports and edits. The managed audio format is 16 kHz mono PCM16 WAV. The desktop stores previews in `staging/` and saved files in `audio/` inside Tauri's application data directory for `com.cyborgoat.finch`.
+3. The webview plays audio through Tauri's asset protocol, scoped to those two directories. TanStack Query loads the library list, selected recording and preferences separately.
 
-The desktop app does not load the old web routes, Python server, Huey worker, legacy SQLite files, or .env credentials.
+## From request to transcript
+
+Rust checks the profile confirmed by the UI against the active saved profile. Each recording admits one job at a time. Different recordings can run concurrently within shared limits of four remote speech requests, one loopback speech request and one local speaker inference pass.
+
+- **Fast** plans contiguous WAV spans of up to 30 seconds. It looks for a quiet 100 ms window in the final two seconds before a cut. The uploader copies PCM samples into each WAV without re-encoding. Speaker analysis runs alongside speech recognition.
+- **Precise** uses the detected local turns as request boundaries. Without local speakers, it uses 12-minute spans. [Mode comparison](long-audio.md)
+- **Progress** travels through `job-progress` events carrying recording ID, job state, segments and a replacement flag. Results can arrive out of order. The UI appends only contiguous text. When Fast speaker analysis catches up, the backend sends a relabeled replacement preview. Running progress is capped at 99%.
+- **Completion** commits the final transcript, job state, history entry and checkpoint cleanup in one SQLite transaction. A `job-update` event refreshes the relevant queries. On cancellation, late callbacks are suppressed even if native inference is still finishing. Startup marks interrupted jobs failed so the user can explicitly retry.
+
+## Storage and recovery
+
+The local `library.sqlite` database contains five tables.
+
+| Table | Contents and lifetime |
+| --- | --- |
+| `prefs` | Preferences and ordered speech and AI profile lists. The first entry in each list is active. |
+| `library` | Recording metadata, audio reference, saved transcript, notes and latest job. A failed run preserves the saved result. |
+| `history` | Finished job snapshots, including available [timings](performance.md). Deleting a recording clears its history. |
+| `analysis` | Local speaker turns keyed by recording, audio revision, model manifest, analysis shift, matching preference, display name and language. Renames update cached labels. Replacing or removing a voiceprint invalidates the cache. |
+| `chunks` | Completed transcript fragments for interrupted jobs. A retry checks the audio revision, model and profile configuration, local labeling, part count and time boundaries before reuse. A successful speech job clears its checkpoints. |
+
+Replacing audio or deleting a recording clears both processing caches. Treat the library directory as private. It contains audio, notes, transcripts and possibly partial results.
+
+## Models and credentials
+
+The bundled speaker models run through a statically linked sherpa-onnx runtime. The diarizer uses half the available parallelism, limited to one through four threads. Fast and Precise use window shift ratios of 0.3 and 0.1 respectively. Idle engines are released after about 15 minutes. See [speaker analysis and model upgrades](diarization.md).
+
+API keys and the optional model-tagged personal embedding use macOS Keychain or Windows Credential Manager. Rust checks the saved URL before reusing a key. Loopback endpoints bypass system proxies. Speech requests carry WAV audio. AI note requests use the saved transcript, relevant preferences and one of four bundled prompts. See [API setup](quickstart.md) and [voiceprint privacy](voiceprint-profiles.md).

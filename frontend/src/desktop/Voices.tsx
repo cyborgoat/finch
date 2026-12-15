@@ -132,8 +132,8 @@ export function Voices({
       </label>
       <p>
         {t(
-          "Finch groups speech into timed turns locally. Transcribing makes one API request per turn, which can increase usage.",
-          "Finch 在本机将语音分成带有时间戳的片段。转写时每段会单独请求 API，可能增加用量。",
+          "Finch identifies speakers locally. Choose Fast or Precise in your transcription profile.",
+          "Finch 在本机区分说话人。可在转写配置中选择快速或精准模式。",
         )}
       </p>
       <div className="voiceCard stack">

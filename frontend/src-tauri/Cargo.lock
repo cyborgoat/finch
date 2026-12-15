@@ -958,8 +958,10 @@ dependencies = [
 name = "finch"
 version = "0.2.0"
 dependencies = [
+ "bytes",
  "cc",
  "cpal",
+ "futures-util",
  "hound",
  "keyring",
  "reqwest 0.12.28",
@@ -973,6 +975,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "unicode-segmentation",
  "uuid",
 ]
 

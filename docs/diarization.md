@@ -1,10 +1,22 @@
 # Local speaker separation
 
-**Settings → Speakers → Separate speakers on this device** is enabled by default. For audio without a transcript, choose **Identify speakers** to run only the local models. This works offline without any API settings. Play individual turns, select a speaker to filter the list, or click a name to rename that speaker throughout the recording. The circular arrow refreshes the analysis before transcription and replaces manual labels.
+Finch groups speech by voice on this computer. **Settings → Speakers → Separate speakers on this device** is enabled by default. For a recording without a transcript, choose **Identify speakers** to see turns offline without a speech API. Play turns, filter by speaker or click a name to rename that speaker throughout the recording. [Enroll a personal voiceprint](voiceprint-profiles.md) to label your own turns.
 
-Choose **Transcribe** to submit audio to your configured speech API. A local preview is reused when present. Otherwise Finch analyzes the entire file first. Finch merges nearby utterances by the same speaker and splits overlapping turns at a boundary. A mixed recording can still have cross-talk and incorrect labels. The transcript follows playback and keeps speaker names in text exports and AI note prompts.
+## How Finch assigns text
 
-Even a text-only model can return useful results because Finch knows which turn each request covers. This can produce many billable requests. Disable separation to send longer chunks and use the provider's own segmentation instead. Failed jobs preserve the last successful result. Cancellation prevents new API uploads, though an in-flight native inference pass may still finish locally.
+**Fast** runs the speech API and local detection together. Text appears in recording order. If the speaker pass finishes later, Finch updates the preview with speaker labels.
+
+1. When available, Finch uses word timestamps that cover the text. It falls back to timed segments, then to the full text of each audio chunk. Incomplete timing data should never cost you words.
+2. Finch compares each span with local speech. When several people spoke within one span, Finch estimates a split using their relative speaking time and nearby punctuation or word boundaries. When it cannot split the text, it chooses the speaker with the most overlap.
+3. **≈** marks estimated timing. Listen again before attributing a quote, particularly when people interrupted each other.
+
+**Precise** uses denser local analysis and transcribes each detected turn separately. Both modes use the same bundled models and support personal voice matching. Speaker names can appear in exports and AI note prompts. See [mode selection and provider-only labeling](long-audio.md#choose-a-processing-mode).
+
+## Reusing local analysis
+
+Finch reuses matching speaker turns and manual renames for the same recording. Changes to the audio, model manifest, processing mode, voiceprint, matching preferences, display name or interface language can trigger a fresh analysis. A fresh analysis can assign different speaker numbers.
+
+Speaker models load on demand. Initial speech detection can process the whole recording before the first measured progress update. See [performance measurements and regression tests](performance.md).
 
 ## Updating the models
 
@@ -14,5 +26,3 @@ The [manifest](../frontend/src-tauri/models/manifest.json) lists model sources, 
 2. Update the version, source, model name and SHA-256 of the actual ONNX file in the manifest. Use `shasum -a 256` on Mac or `Get-FileHash -Algorithm SHA256` on Windows. The embedding digest tags each stored voiceprint. A changed embedding model requires re-enrollment.
 3. From `frontend`, run `node scripts/sidecar.mjs` and `cargo test --manifest-path src-tauri/Cargo.toml speakers::tests::model_smoke`. Update the pinned sherpa-onnx dependency and Cargo lockfile only when the runtime needs to change.
 4. Check speaker count, timing, and false matches on representative meetings. A higher clustering threshold tends to merge more voices. A higher match threshold or larger runner-up margin makes personal matches more conservative. Rebuild the app after changes.
-
-For the optional regression test, download [the four-speaker test file](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav), set `FINCH_TEST_MEETING` to its absolute path and run `cargo test --manifest-path src-tauri/Cargo.toml speakers::tests::meeting -- --ignored --nocapture`. This fixture stays outside the app. The first utterance is compared with later speech, separately from the saved profile.

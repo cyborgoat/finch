@@ -38,6 +38,8 @@ import {
   useText,
   Locale,
   mod,
+  type Job,
+  type Segment,
   type Tab,
   type Settings,
   type Summary,
@@ -90,13 +92,28 @@ function groupDate(created: number, lang: string) {
     year: now.getFullYear() === date.getFullYear() ? undefined : "numeric",
   })
 }
+type LiveUpdate = {
+  id: string
+  job: Job
+  segments: Segment[]
+  replace: boolean
+}
+
 function Workspace({ prefs }: { prefs: Settings }) {
   const t = useText()
   const list = useQuery({
     queryKey: ["library"],
     queryFn: () => call("library"),
   })
-  const rows = list.data ?? []
+  const [live, setLive] = useState<Record<string, LiveUpdate>>({})
+  const rows = (list.data ?? []).map((row) => {
+    const update = live[row.id]
+    return update &&
+      row.job?.status === "running" &&
+      update.job.started === row.job.started
+      ? { ...row, job: update.job }
+      : row
+  })
   const hasJobs = rows.some((row) => row.job?.status === "running")
   const [selected, select] = useState(""),
     [query, search] = useState("")
@@ -106,7 +123,15 @@ function Workspace({ prefs }: { prefs: Settings }) {
     queryFn: () => call("detail", { id }),
     enabled: !!id,
   })
-  const r = detail.data
+  const data = detail.data
+  const update = data && live[data.id]
+  const current =
+    update &&
+    data.job?.status === "running" &&
+    update.job.started === data.job.started
+      ? update
+      : undefined
+  const r = data && current ? { ...data, job: current.job } : data
   const [settings, setup] = useState<Tab>(),
     [capture, setCapture] = useState<Action>(null),
     [recording, setRecording] = useState(false)
@@ -171,10 +196,30 @@ function Workspace({ prefs }: { prefs: Settings }) {
       document.documentElement.classList.toggle("dark", media.matches)
     sync()
     media.addEventListener("change", sync)
-    const off = listen<string>("job-update", (event) => refresh(event.payload))
+    const progress = listen<LiveUpdate>("job-progress", ({ payload }) => {
+      setLive((old) => {
+        const prior = old[payload.id]
+        const segments =
+          payload.replace || prior?.job.started !== payload.job.started
+            ? payload.segments
+            : payload.segments.length
+              ? prior.segments.concat(payload.segments)
+              : prior.segments
+        return { ...old, [payload.id]: { ...payload, segments } }
+      })
+    })
+    const off = listen<string>("job-update", ({ payload: id }) => {
+      setLive((old) => {
+        const next = { ...old }
+        delete next[id]
+        return next
+      })
+      refresh(id)
+    })
     const fail = listen<string>("job-error", (event) => report(event.payload))
     return () => {
       media.removeEventListener("change", sync)
+      void progress.then((fn) => fn())
       void off.then((fn) => fn())
       void fail.then((fn) => fn())
     }
@@ -244,12 +289,17 @@ function Workspace({ prefs }: { prefs: Settings }) {
     }
     const message =
       kind === "speech"
-        ? prefs.diarization
+        ? config.mode === "fast"
           ? t(
-              "Send each speaker turn as a separate transcription request? This may increase API usage.",
-              "将每个说话片段分别发送以转写？这可能增加 API 用量。",
+              "Send audio in chunks for fast transcription? Speaker timing may be approximate.",
+              "分段发送音频以快速转写？说话人时间可能为估算值。",
             )
-          : t("Send audio for transcription?", "发送音频进行转写？")
+          : prefs.diarization
+            ? t(
+                "Send each speaker turn as a separate transcription request? This may increase API usage.",
+                "将每个说话片段分别发送以转写？这可能增加 API 用量。",
+              )
+            : t("Send audio for transcription?", "发送音频进行转写？")
         : t("Send the transcript to generate a note?", "发送转写文本生成笔记？")
     if (
       !(await confirm(
@@ -621,6 +671,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   disabled={running}
                 />
                 <Transcript
+                  preview={current?.segments}
                   key={r.id}
                   r={r}
                   prefs={prefs}

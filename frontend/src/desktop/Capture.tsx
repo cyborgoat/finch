@@ -256,10 +256,15 @@ export function Capture({
                 </p>
                 {prefs.speech[0]?.model && prefs.diarization && (
                   <small>
-                    {t(
-                      "Separate requests per speaker turn may increase API usage.",
-                      "每个说话片段单独请求，可能增加 API 用量。",
-                    )}
+                    {prefs.speech[0].mode === "fast"
+                      ? t(
+                          "Fast mode sends audio in chunks. Speaker timing may be approximate.",
+                          "快速模式将分段发送音频，说话人时间可能为估算值。",
+                        )
+                      : t(
+                          "Separate requests per speaker turn may increase API usage.",
+                          "每个说话片段单独请求，可能增加 API 用量。",
+                        )}
                   </small>
                 )}
                 <footer>

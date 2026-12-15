@@ -1,0 +1,632 @@
+//! Independent ASR and diarization workers. Only the coordinator commits a transcript.
+use super::Api;
+use crate::{alignment, speakers, store::*};
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use serde::Serialize;
+use serde_json::json;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Serialize)]
+pub(super) struct Update {
+    id: String,
+    pub job: Job,
+    segments: Vec<Segment>,
+    replace: bool,
+}
+
+struct State {
+    job: Job,
+    timings: serde_json::Value,
+    turns: Option<Vec<Segment>>,
+    fragments: Vec<Vec<Segment>>,
+}
+pub(super) struct Tracker {
+    start: Instant,
+    id: String,
+    state: Mutex<State>,
+    emit: Box<dyn Fn(Update) + Send + Sync>,
+    cancel: CancellationToken,
+}
+impl Tracker {
+    pub fn new(
+        r: &Recording,
+        cancel: CancellationToken,
+        emit: impl Fn(Update) + Send + Sync + 'static,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            start: Instant::now(),
+            id: r.id.clone(),
+            cancel,
+            emit: Box::new(emit),
+            state: Mutex::new(State {
+                job: r.job.clone().unwrap(),
+                timings: json!({}),
+                turns: None,
+                fragments: vec![],
+            }),
+        })
+    }
+    pub fn snapshot(&self) -> Job {
+        let state = self.state.lock().unwrap();
+        let mut job = state.job.clone();
+        let mut timings = state.timings.clone();
+        timings["total_ms"] = json!(self.start.elapsed().as_millis());
+        job.timings = Some(timings);
+        job
+    }
+    fn update(&self, change: impl FnOnce(&mut State) -> (Vec<Segment>, bool)) {
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        let (segments, replace) = change(&mut state);
+        let job = &mut state.job;
+        let asr = job
+            .parts
+            .map_or(0, |(done, total)| (done * 100 / total.max(1)) as u32);
+        job.progress = match (&job.speaker_stage, job.kind.as_str()) {
+            (Some(_), "speakers") => job.speaker_progress,
+            (Some(_), _) => (asr * 2 + job.speaker_progress) / 3,
+            _ => asr,
+        }
+        .min(99);
+        (self.emit)(Update {
+            id: self.id.clone(),
+            job: job.clone(),
+            segments,
+            replace,
+        });
+    }
+    fn speakers(&self, stage: &str, value: u32) {
+        self.update(|s| {
+            if s.job.speaker_stage.as_deref() != Some(stage) {
+                s.timings[stage] = json!(self.start.elapsed().as_millis());
+            }
+            s.job.speaker_stage = Some(stage.into());
+            s.job.speaker_progress = value;
+            (vec![], false)
+        })
+    }
+    fn labeled(&self, turns: Vec<Segment>) {
+        self.update(|s| {
+            s.job.speaker_stage = Some("ready".into());
+            s.job.speaker_progress = 100;
+            s.timings["speakers_ms"] = json!(self.start.elapsed().as_millis());
+            s.turns = Some(turns);
+            let segments = s
+                .fragments
+                .iter()
+                .flat_map(|f| alignment::align(f, s.turns.as_deref()))
+                .collect();
+            (segments, true)
+        });
+    }
+}
+fn analysis_stamp(r: &Recording, p: &Settings, shift: f32) -> String {
+    json!([
+        r.audio.file,
+        include_str!("../../models/manifest.json"),
+        shift,
+        p.match_voice,
+        p.name,
+        p.language
+    ])
+    .to_string()
+}
+async fn analyze(
+    db: &Store,
+    r: &Recording,
+    p: &Settings,
+    dir: &Path,
+    shift: f32,
+    track: &Arc<Tracker>,
+) -> Result<Vec<Segment>> {
+    let stamp = analysis_stamp(r, p, shift);
+    if let Some(turns) = db.analysis(&r.id, &stamp)? {
+        track.speakers("cached", 100);
+        return Ok(turns);
+    }
+    let report = track.clone();
+    let turns = speakers::analyze(
+        dir.into(),
+        shift,
+        db.path(&r.audio),
+        p,
+        track.cancel.clone(),
+        move |stage, n| report.speakers(stage, n),
+    )
+    .await?;
+    db.save_analysis(&r.id, &stamp, &turns)?;
+    Ok(turns)
+}
+
+// Seek only near each boundary. Every sample belongs to exactly one upload.
+fn plan(path: &Path, fast: bool) -> Result<Vec<Segment>> {
+    let mut reader = hound::WavReader::open(path).map_err(err)?;
+    let rate = reader.spec().sample_rate;
+    let n = reader.duration();
+    let limit = rate * if fast { 30 } else { 720 };
+    let mut start = 0;
+    let mut parts = Vec::new();
+    while start < n {
+        let mut end = (start + limit).min(n);
+        if fast && end < n {
+            let scan = end - 2 * rate;
+            reader.seek(scan).map_err(err)?;
+            let width = rate / 10;
+            let mut energy = 0u64;
+            let mut best = u64::MAX;
+            for (i, v) in reader
+                .samples::<i16>()
+                .take((2 * rate) as usize)
+                .enumerate()
+            {
+                energy += v.map_err(err)?.unsigned_abs() as u64;
+                if (i as u32 + 1) % width == 0 {
+                    if energy <= best {
+                        best = energy;
+                        end = scan + i as u32 + 1 - width / 2;
+                    }
+                    energy = 0;
+                }
+            }
+            // Avoid a sub-second last request.
+            if n - end < rate {
+                end = n - rate;
+            }
+        }
+        parts.push(Segment {
+            start: start as f64 / rate as f64,
+            end: end as f64 / rate as f64,
+            ..Default::default()
+        });
+        start = end;
+    }
+    Ok(parts)
+}
+
+struct Batch<'a> {
+    api: &'a Api,
+    db: &'a Store,
+    recording: &'a Recording,
+    track: &'a Tracker,
+    local_labels: bool,
+    precise: bool,
+}
+impl Batch<'_> {
+    async fn fetch(
+        &self,
+        index: usize,
+        span: &Segment,
+        total: usize,
+    ) -> Result<(usize, Transcript, bool)> {
+        let id = &self.recording.id;
+        let c = &self.api.config;
+        let stamp = json!([
+            "v2",
+            self.recording.audio.file,
+            c.id,
+            c.model,
+            c.url,
+            c.format,
+            c.mode,
+            self.local_labels,
+            span.start,
+            span.end,
+            total
+        ])
+        .to_string();
+        if let Some(mut saved) = self.db.chunk(id, index, &stamp)? {
+            if self.precise {
+                for s in &mut saved.segments {
+                    s.speaker = span.speaker.clone();
+                }
+            }
+            return Ok((index, saved, true));
+        }
+        let path = self.db.path(&self.recording.audio);
+        let clip = span.clone();
+        let bytes = tokio::task::spawn_blocking(move || {
+            let reader = hound::WavReader::open(path).map_err(err)?;
+            speakers::clip(reader, &clip)
+        })
+        .await
+        .map_err(err)??;
+        if self.track.cancel.is_cancelled() {
+            return Err("Cancelled".into());
+        }
+        let mut response = self
+            .api
+            .transcribe(bytes)
+            .await
+            .map_err(|e| format!("Part {}/{} · {e}", index + 1, total))?;
+        if c.model.to_ascii_lowercase().contains("qwen3-asr") {
+            alignment::clean_qwen(&mut response);
+        }
+        let mut fragment = alignment::parse(
+            &response,
+            span,
+            if total > 1 { index + 1 } else { 0 },
+            self.local_labels,
+        )?;
+        if self.precise && !fragment.text.is_empty() {
+            fragment.segments = vec![Segment {
+                text: fragment.text.clone(),
+                ..span.clone()
+            }];
+        }
+        self.db.save_chunk(id, index, &stamp, &fragment)?;
+        Ok((index, fragment, false))
+    }
+    async fn run(&self, parts: &[Segment]) -> Result<Option<String>> {
+        let total = parts.len();
+        self.track.update(|s| {
+            s.job.stage = if self.precise { "turns" } else { "chunks" }.into();
+            s.job.parts = Some((0, total));
+            (vec![], false)
+        });
+        let mut queued = parts.iter().enumerate();
+        let mut active = FuturesUnordered::new();
+        let mut complete = vec![None; total];
+        let mut language = None;
+        let mut next = 0;
+        let mut cached = 0;
+        for done in 1..=total {
+            while active.len() < self.api.parallelism() && !self.track.cancel.is_cancelled() {
+                let Some((index, span)) = queued.next() else {
+                    break;
+                };
+                active.push(self.fetch(index, span, total));
+            }
+            let (index, fragment, hit) = active.next().await.ok_or("Cancelled")??;
+            cached += usize::from(hit);
+            complete[index] = Some(fragment);
+            self.track.update(|s| {
+                s.job.parts = Some((done, total));
+                let mut delta = Vec::new();
+                // Publish the contiguous prefix, irrespective of request completion order.
+                while let Some(Some(_)) = complete.get(next) {
+                    let fragment = complete[next].take().unwrap();
+                    if language.is_none() {
+                        language = fragment.language;
+                    }
+                    if !fragment.segments.is_empty() {
+                        if s.fragments.is_empty() {
+                            s.timings["first_text_ms"] =
+                                json!(self.track.start.elapsed().as_millis());
+                        }
+                        delta.extend(alignment::align(&fragment.segments, s.turns.as_deref()));
+                        s.fragments.push(fragment.segments);
+                    }
+                    next += 1;
+                }
+                if done == total {
+                    s.timings["asr_ms"] = json!(self.track.start.elapsed().as_millis());
+                    s.timings["cached_chunks"] = cached.into();
+                }
+                (delta, false)
+            });
+        }
+        Ok(language)
+    }
+}
+
+pub(super) async fn run(
+    db: &Store,
+    dir: PathBuf,
+    r: &Recording,
+    p: &Settings,
+    api: Option<&Api>,
+    track: &Arc<Tracker>,
+) -> Result<Transcript> {
+    let fast = api
+        .map(|a| a.config.mode)
+        .or_else(|| p.speech.first().map(|c| c.mode))
+        .unwrap_or_default()
+        == Mode::Fast;
+    let shift = if fast { speakers::FAST_SHIFT } else { 0.1 };
+    let speakers = analyze(db, r, p, &dir, shift, track);
+    let Some(api) = api else {
+        let turns = speakers.await?;
+        track.speakers("ready", 100);
+        return Ok(Transcript {
+            segments: turns,
+            ..Default::default()
+        });
+    };
+    let batch = Batch {
+        api,
+        db,
+        recording: r,
+        track,
+        local_labels: p.diarization,
+        precise: !fast && p.diarization,
+    };
+    let language = if batch.precise {
+        let turns = speakers.await?;
+        track.speakers("ready", 100);
+        batch.run(&turns).await?
+    } else {
+        let asr = async {
+            let path = db.path(&r.audio);
+            let parts = tokio::task::spawn_blocking(move || plan(&path, fast))
+                .await
+                .map_err(err)??;
+            batch.run(&parts).await
+        };
+        if p.diarization {
+            let label = async {
+                track.labeled(speakers.await?);
+                Ok::<(), String>(())
+            };
+            tokio::try_join!(asr, label)?.0
+        } else {
+            asr.await?
+        }
+    };
+    track.update(|s| {
+        s.job.stage = "align".into();
+        (vec![], false)
+    });
+    let s = track.state.lock().unwrap();
+    let segments: Vec<_> = s
+        .fragments
+        .iter()
+        .flat_map(|f| alignment::align(f, s.turns.as_deref()))
+        .collect();
+    if segments.is_empty() {
+        return Err("No speech detected.".into());
+    }
+    let mut transcript = Transcript {
+        segments,
+        language,
+        text: String::new(),
+    };
+    transcript.text = transcript.plain();
+    Ok(transcript)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recording(db: &Store, fixture: &Path) -> Recording {
+        let file = db.root.join("audio/meeting.wav");
+        std::fs::copy(fixture, &file).unwrap();
+        let mut audio = crate::media::inspect(file).unwrap();
+        audio.file = "meeting.wav".into();
+        let r = Recording {
+            id: "bench".into(),
+            title: "fixture".into(),
+            created: 0,
+            audio,
+            notes: vec![],
+            transcript: Transcript::default(),
+            job: Some(Job {
+                kind: "speech".into(),
+                status: "running".into(),
+                started: now(),
+                stage: "prepare".into(),
+                speaker_stage: Some("waiting".into()),
+                speaker_progress: 0,
+                parts: None,
+                progress: 0,
+                model: String::new(),
+                error: None,
+                timings: None,
+            }),
+        };
+        db.insert(&r).unwrap();
+        r
+    }
+    #[test]
+    fn spans_are_contiguous_and_end_at_the_original_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("audio.wav");
+        let mut writer =
+            hound::WavWriter::create(&file, hound::WavReader::open("check.wav").unwrap().spec())
+                .unwrap();
+        for i in 0..(61 * 16000 + 7) {
+            writer
+                .write_sample(if (448000..452000).contains(&i) {
+                    0i16
+                } else {
+                    1000i16
+                })
+                .unwrap();
+        }
+        writer.finalize().unwrap();
+        let parts = plan(&file, true).unwrap();
+        assert_eq!(parts.len(), 3);
+        assert!((28.0..28.3).contains(&parts[0].end));
+        let mut samples = 0;
+        for part in parts {
+            assert_eq!((part.start * 16000.).round() as u32, samples);
+            let bytes = speakers::clip(hound::WavReader::open(&file).unwrap(), &part).unwrap();
+            samples += hound::WavReader::new(std::io::Cursor::new(bytes))
+                .unwrap()
+                .duration();
+        }
+        assert_eq!(samples, 61 * 16000 + 7);
+    }
+
+    #[tokio::test]
+    async fn parallel_chunks_retry_in_order_and_resume() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::{TcpListener, TcpStream};
+        use std::time::Duration;
+        fn receive(listener: &TcpListener) -> (usize, TcpStream) {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut header = String::new();
+            while !header.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+            }
+            assert!(header.starts_with("POST /v1/audio/transcriptions "));
+            let len = header
+                .to_lowercase()
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length: ")?.parse().ok())
+                .unwrap();
+            let mut bytes = vec![0u8; len];
+            reader.read_exact(&mut bytes).unwrap();
+            let pos = bytes.windows(4).position(|v| v == b"RIFF").unwrap() + 4;
+            let frames = (u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) - 36) / 2;
+            ((frames / 800) as usize, socket)
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        let r = recording(&db, Path::new("check.wav"));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut api = Api::new(
+            "speech",
+            Config {
+                url: format!("http://{}/v1", listener.local_addr().unwrap()),
+                model: "mock".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        api.slots = &super::super::REMOTE;
+        api.parallelism
+            .store(4, std::sync::atomic::Ordering::Relaxed);
+        let server = std::thread::spawn(move || {
+            let mut requests: Vec<_> = (0..4).map(|_| receive(&listener)).collect();
+            requests.sort_by_key(|(n, _)| *n);
+            for (n, mut socket) in requests.into_iter().rev() {
+                if n == 1 {
+                    write!(
+                        socket,
+                        "HTTP/1.1 429 Slow down\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .unwrap();
+                    let (retry, stream) = receive(&listener);
+                    assert_eq!(retry, 1);
+                    socket = stream;
+                }
+                let body = json!({"text":format!("part {n}")}).to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+        });
+        let parts = [0.05, 0.1, 0.15, 0.2].map(|end| Segment {
+            end,
+            ..Default::default()
+        });
+        for pass in 0..3 {
+            let token = CancellationToken::new();
+            if pass == 2 {
+                token.cancel();
+            }
+            let tracker = Tracker::new(&r, token, |_| {});
+            let batch = Batch {
+                api: &api,
+                db: &db,
+                recording: &r,
+                track: &tracker,
+                local_labels: true,
+                precise: false,
+            };
+            let result = tokio::time::timeout(Duration::from_secs(8), batch.run(&parts))
+                .await
+                .unwrap();
+            if pass == 2 {
+                assert_eq!(result.unwrap_err(), "Cancelled");
+                break;
+            }
+            result.unwrap();
+            assert_eq!(api.parallelism(), 1);
+            let s = tracker.state.lock().unwrap();
+            assert_eq!(s.timings["cached_chunks"], pass * 4);
+            assert_eq!(
+                s.fragments
+                    .iter()
+                    .map(|f| f[0].text.as_str())
+                    .collect::<Vec<_>>(),
+                ["part 1", "part 2", "part 3", "part 4"]
+            );
+        }
+        server.join().unwrap();
+        db.save_analysis(&r.id, "revision", &parts).unwrap();
+        assert!(db.analysis(&r.id, "changed").unwrap().is_none());
+        db.change(&r.id, |rec| {
+            rec.audio.file = "edited.wav".into();
+            Ok(())
+        })
+        .unwrap();
+        assert!(db.analysis(&r.id, "revision").unwrap().is_none());
+    }
+    #[tokio::test]
+    #[ignore = "Only run explicitly with a public test fixture and local Ollama"]
+    async fn ollama_benchmark() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        let fixture = std::env::var("FINCH_BENCH_WAV").unwrap();
+        let r = recording(&db, Path::new(&fixture));
+        let mut api = Api::new(
+            "speech",
+            Config {
+                mode: if std::env::var_os("FINCH_PRECISE").is_some() {
+                    Mode::Precise
+                } else {
+                    Mode::Fast
+                },
+                model: "frozenlab/qwen3-asr:0.6b".into(),
+                url: "http://127.0.0.1:11434/v1".into(),
+                protocol: "openai".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        let concurrency = std::env::var("FINCH_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+            .clamp(1, 4);
+        if concurrency > 1 {
+            api.slots = &super::super::REMOTE;
+        }
+        api.parallelism
+            .store(concurrency, std::sync::atomic::Ordering::Relaxed);
+        let prefs = Settings::default();
+        let tracker = Tracker::new(&r, CancellationToken::new(), |e| {
+            if !e.segments.is_empty() && e.job.parts.is_some_and(|(n, _)| n == 1 || n % 10 == 0) {
+                println!("{} ms, {:?}", now() - e.job.started, e.job.parts);
+            }
+        });
+        let result = run(&db, "models".into(), &r, &prefs, Some(&api), &tracker)
+            .await
+            .unwrap();
+        assert!(!result.text.contains("<asr_text>"));
+        let job = tracker.snapshot();
+        println!("duration {:.2}, concurrency {concurrency}, total {:?}, {:?} requests, {} characters, {} segments, {} speakers, timings {}", r.audio.duration,tracker.start.elapsed(),job.parts,result.text.chars().count(),result.segments.len(), result.segments.iter().filter_map(|s|s.speaker.as_ref()).collect::<std::collections::HashSet<_>>().len(),job.timings.unwrap());
+        let start = Instant::now();
+        let cached = Tracker::new(&r, CancellationToken::new(), |_| {});
+        let replay = run(&db, "models".into(), &r, &prefs, Some(&api), &cached)
+            .await
+            .unwrap();
+        assert_eq!(result.text, replay.text);
+        println!(
+            "replay including cached ASR and speakers {:?}",
+            start.elapsed()
+        );
+    }
+}

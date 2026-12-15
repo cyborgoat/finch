@@ -1,17 +1,28 @@
-use crate::{media, profiles, store::*};
+mod pipeline;
+use crate::{profiles, store::*};
 use reqwest::{
     multipart::{Form, Part},
     Client,
 };
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
+
+// Shared across recordings, so parallel jobs cannot overwhelm a local server.
+static LOCAL: Semaphore = Semaphore::const_new(1);
+static REMOTE: Semaphore = Semaphore::const_new(4);
 
 struct Api {
     client: Client,
     config: Config,
     key: String,
+    parallelism: AtomicUsize,
+    slots: &'static Semaphore,
 }
 impl Api {
     fn new(kind: &str, config: Config, key: Option<String>) -> Result<Self> {
@@ -19,10 +30,11 @@ impl Api {
         let mut builder = Client::builder();
         // Never forward local recordings or credentials through a system proxy.
         let endpoint = reqwest::Url::parse(&config.url).map_err(err)?;
-        if matches!(
+        let local = matches!(
             endpoint.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]")
-        ) {
+        );
+        if local {
             builder = builder.no_proxy();
         }
         let client = builder
@@ -35,9 +47,24 @@ impl Api {
             client,
             config,
             key,
+            parallelism: AtomicUsize::new(if local { 1 } else { 4 }),
+            slots: if local { &LOCAL } else { &REMOTE },
         })
     }
+    fn parallelism(&self) -> usize {
+        self.parallelism.load(Ordering::Relaxed)
+    }
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value> {
+        let response = self
+            .request(request)
+            .await
+            .map_err(|e| err(e.without_url()))?;
+        self.decode(response).await
+    }
+    async fn request(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> reqwest::Result<reqwest::Response> {
         let request = if self.key.is_empty() {
             request
         } else if self.config.protocol == "anthropic" {
@@ -47,7 +74,9 @@ impl Api {
         } else {
             request.bearer_auth(&self.key)
         };
-        let res = request.send().await.map_err(|e| err(e.without_url()))?;
+        request.send().await
+    }
+    async fn decode(&self, res: reqwest::Response) -> Result<Value> {
         let status = res.status();
         if !status.is_success() {
             return Err(format!(
@@ -73,9 +102,43 @@ impl Api {
         }
     }
     async fn transcribe(&self, bytes: Vec<u8>) -> Result<Value> {
+        let bytes = bytes::Bytes::from(bytes);
+        for attempt in 0..=2 {
+            let mut delay = Duration::from_secs(1 << attempt);
+            let permit = self.slots.acquire().await.map_err(err)?;
+            let request = self.upload(bytes.clone())?;
+            match self.request(request).await {
+                Ok(res) => {
+                    let status = res.status().as_u16();
+                    if attempt == 2 || !matches!(status, 429 | 500 | 502 | 503 | 504) {
+                        return self.decode(res).await;
+                    }
+                    if status == 429 {
+                        self.parallelism.store(1, Ordering::Relaxed);
+                        if let Some(secs) = res
+                            .headers()
+                            .get("retry-after")
+                            .and_then(|h| h.to_str().ok()?.parse::<u64>().ok())
+                        {
+                            if secs > 60 {
+                                return self.decode(res).await;
+                            }
+                            delay = delay.max(Duration::from_secs(secs));
+                        }
+                    }
+                }
+                Err(e) if e.is_connect() && attempt < 2 => {}
+                Err(e) => return Err(err(e.without_url())),
+            }
+            drop(permit);
+            tokio::time::sleep(delay).await;
+        }
+        unreachable!()
+    }
+    fn upload(&self, bytes: bytes::Bytes) -> Result<reqwest::RequestBuilder> {
         let mut form = Form::new().text("model", self.config.model.clone()).part(
             "file",
-            Part::bytes(bytes)
+            Part::stream_with_length(bytes.clone(), bytes.len() as u64)
                 .file_name("audio.wav")
                 .mime_str("audio/wav")
                 .map_err(err)?,
@@ -87,15 +150,13 @@ impl Api {
         if format == "diarized_json" {
             form = form.text("chunking_strategy", "auto")
         }
-        self.send(
-            self.client
-                .post(format!(
-                    "{}/audio/transcriptions",
-                    self.config.url.trim_end_matches('/')
-                ))
-                .multipart(form),
-        )
-        .await
+        Ok(self
+            .client
+            .post(format!(
+                "{}/audio/transcriptions",
+                self.config.url.trim_end_matches('/')
+            ))
+            .multipart(form))
     }
     async fn complete(&self, text: &str) -> Result<String> {
         let anthropic = self.config.protocol == "anthropic";
@@ -150,65 +211,6 @@ pub async fn test_config(
     } else {
         api.complete("Reply with OK.").await?;
     }
-    Ok(())
-}
-fn append(out: &mut Transcript, v: &Value, offset: f64, chunk: usize, total: usize) -> Result<()> {
-    if !v["text"].is_string() && !v["segments"].is_array() {
-        return Err("Missing transcript in speech API response.".into());
-    }
-    if out.language.is_none() {
-        out.language = v["language"].as_str().map(String::from)
-    }
-    let mut timed = vec![];
-    for item in v["segments"].as_array().into_iter().flatten() {
-        if let (Some(start), Some(end), Some(text)) = (
-            item["start"].as_f64(),
-            item["end"].as_f64(),
-            item["text"].as_str(),
-        ) {
-            if start < 0. || end <= start || text.trim().is_empty() {
-                continue;
-            }
-            let speaker = item["speaker"].as_str().map(|s| {
-                if total > 1 {
-                    format!("{} · {}", chunk + 1, s)
-                } else {
-                    s.to_owned()
-                }
-            });
-            timed.push(Segment {
-                start: offset + start,
-                end: offset + end,
-                speaker,
-                text: text.trim().into(),
-            });
-        }
-    }
-    let text = v["text"]
-        .as_str()
-        .filter(|t| !t.trim().is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            timed
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
-    if text.trim().is_empty() {
-        return Ok(());
-    }
-    if out.text.is_empty() || !out.segments.is_empty() {
-        if timed.is_empty() {
-            out.segments.clear()
-        } else {
-            out.segments.extend(timed)
-        }
-    }
-    if !out.text.is_empty() {
-        out.text.push('\n')
-    }
-    out.text.push_str(text.trim());
     Ok(())
 }
 fn prompt(kind: &str, p: &Settings, transcript: &str) -> Result<String> {
@@ -270,150 +272,31 @@ enum Output {
     Text(Transcript),
     Generated(Note),
 }
-// Reserve the last percent for committing the result. Only new speaker analysis
-// occupies the first third of a combined job. Cached turns start at zero.
-fn transcription_progress(done: usize, total: usize, analyzed: bool) -> u32 {
-    let base = if analyzed { 33 } else { 0 };
-    (base + done * (100 - base) / total.max(1)).min(99) as u32
-}
-
-fn report_parts(
-    app: &AppHandle,
-    id: &str,
-    done: usize,
-    total: usize,
-    turns: bool,
-    analyzed: bool,
-) -> Result<()> {
-    let percent = transcription_progress(done, total, analyzed);
-    // Avoid rewriting a large recording for every short turn in a long meeting.
-    if done > 0 && done < total && percent == transcription_progress(done - 1, total, analyzed) {
-        return Ok(());
-    }
-    app.state::<Store>().change(id, |r| {
-        let job = r.job.as_mut().ok_or("Missing job")?;
-        job.stage = if turns { "turns" } else { "chunks" }.into();
-        job.parts = Some((done, total));
-        job.progress = percent;
-        Ok(())
-    })?;
-    let _ = app.emit("job-update", id);
-    Ok(())
-}
-
 async fn run(
     app: &AppHandle,
     r: &Recording,
     p: &Settings,
     api: Option<&Api>,
     kind: &str,
-    token: CancellationToken,
+    track: &std::sync::Arc<pipeline::Tracker>,
 ) -> Result<Output> {
-    let local_only = kind == "speakers";
-    let db = app.state::<Store>();
-    let path = db.path(&r.audio);
-    if local_only || (kind == "speech" && p.diarization) {
-        let reuse =
-            !local_only && r.transcript.text.is_empty() && !r.transcript.segments.is_empty();
-        let mut turns = if reuse {
-            r.transcript.segments.clone()
-        } else {
-            let handle = app.clone();
-            let key = r.id.clone();
-            let cancel = token.clone();
-            crate::speakers::analyze(app, path.clone(), p, token, move |percent| {
-                if cancel.is_cancelled() {
-                    return;
-                }
-                let db = handle.state::<Store>();
-                let _ = db.change(&key, |rec| {
-                    if let Some(j) = &mut rec.job {
-                        if !cancel.is_cancelled() && j.status == "running" {
-                            j.progress = if local_only {
-                                percent.min(99)
-                            } else {
-                                percent.min(100) / 3
-                            };
-                        }
-                    }
-                    Ok(())
-                });
-                let _ = handle.emit("job-update", &key);
-            })
-            .await?
-        };
-        if local_only {
-            return Ok(Output::Text(Transcript {
-                segments: turns,
-                ..Default::default()
-            }));
-        }
-        let api = api.ok_or("Missing speech API")?;
-        let count = turns.len();
-        report_parts(app, &r.id, 0, count, true, !reuse)?;
-        let mut reader = hound::WavReader::open(path).map_err(err)?;
-        let mut language = None;
-        for (index, turn) in turns.iter_mut().enumerate() {
-            let bytes = crate::speakers::clip(&mut reader, turn)?;
-            let response = api
-                .transcribe(bytes)
-                .await
-                .map_err(|e| format!("Turn {}/{} · {}", index + 1, count, e))?;
-            let mut fragment = Transcript::default();
-            append(&mut fragment, &response, 0., 0, 1)?;
-            turn.text = fragment.text;
-            if language.is_none() {
-                language = fragment.language
-            }
-            report_parts(app, &r.id, index + 1, count, true, !reuse)?;
-        }
-        turns.retain(|s| !s.text.trim().is_empty());
-        if turns.is_empty() {
-            return Err("No speech detected.".into());
-        }
-        let mut result = Transcript {
-            text: String::new(),
-            segments: turns,
-            language,
-        };
-        result.text = result.plain();
-        return Ok(Output::Text(result));
+    if kind == "speech" || kind == "speakers" {
+        return pipeline::run(
+            &app.state::<Store>(),
+            crate::speakers::root(app)?,
+            r,
+            p,
+            api,
+            track,
+        )
+        .await
+        .map(Output::Text);
     }
     let api = api.ok_or("Missing API configuration.")?;
-    if kind != "speech" {
-        let reply = api
-            .complete(&prompt(kind, p, &r.transcript.plain())?)
-            .await?;
-        return Ok(Output::Generated(parse_note(&reply, &api.config.model)?));
-    }
-    let mut result = Transcript::default();
-    let total = (r.audio.duration / 720.).ceil() as usize;
-    report_parts(app, &r.id, 0, total, false, false)?;
-    let dir = tempfile::tempdir().map_err(err)?;
-    for index in 0..total {
-        let offset = index as f64 * 720.;
-        let bytes = chunk(&path, dir.path(), total, offset).await?;
-        let v = api.transcribe(bytes).await?;
-        append(&mut result, &v, offset, index, total)?;
-        report_parts(app, &r.id, index + 1, total, false, false)?;
-    }
-    if result.text.is_empty() {
-        return Err("No speech detected.".into());
-    }
-    Ok(Output::Text(result))
-}
-async fn chunk(path: &Path, dir: &Path, total: usize, offset: f64) -> Result<Vec<u8>> {
-    if total == 1 {
-        return tokio::fs::read(path).await.map_err(err);
-    }
-    let part = dir.join("part.wav");
-    media::ffmpeg(
-        &[path],
-        &["-ss", &offset.to_string(), "-t", "720", "-c:a", "pcm_s16le"],
-        &part,
-    )
-    .await?;
-    tokio::fs::read(part).await.map_err(err)
+    let reply = api
+        .complete(&prompt(kind, p, &r.transcript.plain())?)
+        .await?;
+    Ok(Output::Generated(parse_note(&reply, &api.config.model)?))
 }
 #[tauri::command]
 pub async fn process(
@@ -455,11 +338,7 @@ pub async fn process(
             status: "running".into(),
             progress: 0,
             started: now(),
-            stage: if local_only
-                || (speech
-                    && p.diarization
-                    && (!r.transcript.text.is_empty() || r.transcript.segments.is_empty()))
-            {
+            stage: if local_only {
                 "speakers"
             } else if speech {
                 "prepare"
@@ -467,6 +346,9 @@ pub async fn process(
                 "note"
             }
             .into(),
+            speaker_stage: (local_only || (speech && p.diarization)).then(|| "waiting".into()),
+            speaker_progress: 0,
+            timings: None,
             parts: None,
             error: None,
             model: api
@@ -480,11 +362,19 @@ pub async fn process(
     let token = CancellationToken::new();
     db.tasks.lock().unwrap().insert(id.clone(), token.clone());
     tauri::async_runtime::spawn(async move {
-        let result = tokio::select! {biased; _=token.cancelled()=>Err("Cancelled".to_string()),output=run(&app,&r,&p,api.as_ref(),&kind,token.clone())=>output};
+        let handle = app.clone();
+        let track = pipeline::Tracker::new(&r, token.clone(), move |update| {
+            let _ = handle.emit("job-progress", update);
+        });
+        let result = tokio::select! {biased; _=token.cancelled()=>Err("Cancelled".to_string()),output=run(&app,&r,&p,api.as_ref(),&kind,&track)=>output};
+        let cancelled = token.is_cancelled();
+        // A dropped blocking inference future may still finish. Silence all late callbacks.
+        token.cancel();
         let db = app.state::<Store>();
         db.tasks.lock().unwrap().remove(&id);
         let saved = db.change(&id, |record| {
             let job = record.job.as_mut().ok_or("Missing job")?;
+            *job = track.snapshot();
             job.status = "completed".into();
             if result.is_ok() {
                 job.progress = 100;
@@ -493,12 +383,7 @@ pub async fn process(
                 Ok(Output::Text(text)) => record.transcript = text,
                 Ok(Output::Generated(note)) => record.notes.insert(0, note),
                 Err(e) => {
-                    job.status = if token.is_cancelled() {
-                        "cancelled"
-                    } else {
-                        "failed"
-                    }
-                    .into();
+                    job.status = if cancelled { "cancelled" } else { "failed" }.into();
                     job.error = Some(e)
                 }
             }
@@ -521,34 +406,21 @@ pub fn cancel(db: State<Store>, id: String) {
 mod tests {
     use super::*;
     #[test]
-    fn progress_reserves_completion_and_skips_cached_work() {
-        assert_eq!(transcription_progress(0, 10, true), 33);
-        assert_eq!(transcription_progress(0, 10, false), 0);
-        assert_eq!(transcription_progress(5, 10, false), 50);
-        for analyzed in [true, false] {
-            for total in [1, 10, 300] {
-                let mut previous = 0;
-                for done in 0..=total {
-                    let value = transcription_progress(done, total, analyzed);
-                    assert!(value >= previous && value < 100);
-                    previous = value;
-                }
-                assert_eq!(previous, 99);
-            }
-        }
-    }
-    #[test]
     fn responses() {
-        let mut out = Transcript::default();
         let chunk = json!({"segments":[{"speaker":"A","start":0.5,"end":2,"text":"Hello"}]});
-        for i in 0..2 {
-            append(&mut out, &chunk, 720. * i as f64, i, 2).unwrap();
-        }
-        assert_eq!(out.segments[1].start, 720.5);
-        assert_ne!(out.segments[0].speaker, out.segments[1].speaker);
-        append(&mut out, &json!({"text":"World"}), 1440., 2, 3).unwrap();
-        assert_eq!(out.plain(), "Hello\nHello\nWorld");
-        assert!(out.segments.is_empty());
+        let parsed = crate::alignment::parse(
+            &chunk,
+            &Segment {
+                start: 720.,
+                end: 730.,
+                ..Default::default()
+            },
+            2,
+            false,
+        )
+        .unwrap();
+        assert_eq!(parsed.segments[0].start, 720.5);
+        assert_eq!(parsed.segments[0].speaker.as_deref(), Some("2 · A"));
         assert_eq!(
             parse_note("TITLE: Finch\n# Notes", "example")
                 .unwrap()
@@ -621,13 +493,19 @@ mod workflow {
         let llm = Api::new("llm", config, None).unwrap();
         let file = db.root.join("audio/test.wav");
         std::fs::write(&file, include_bytes!("../check.wav")).unwrap();
-        let audio = media::inspect(file.clone()).unwrap();
-        let mut transcript = Transcript::default();
-        let response = stt
-            .transcribe(chunk(&file, dir.path(), 1, 0.).await.unwrap())
-            .await
-            .unwrap();
-        append(&mut transcript, &response, 0., 0, 1).unwrap();
+        let audio = crate::media::inspect(file.clone()).unwrap();
+        let response = stt.transcribe(std::fs::read(file).unwrap()).await.unwrap();
+        let transcript = crate::alignment::parse(
+            &response,
+            &Segment {
+                start: 0.,
+                end: audio.duration,
+                ..Default::default()
+            },
+            0,
+            false,
+        )
+        .unwrap();
         let request = prompt(
             "meeting_summary",
             &db.settings().unwrap(),

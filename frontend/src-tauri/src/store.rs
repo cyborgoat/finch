@@ -26,6 +26,8 @@ pub struct Segment {
     pub start: f64,
     pub end: f64,
     pub speaker: Option<String>,
+    #[serde(default)]
+    pub approximate: bool,
     pub text: String,
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -83,9 +85,23 @@ pub struct Job {
     pub stage: String,
     #[serde(default)]
     pub parts: Option<(usize, usize)>,
+    #[serde(default)]
+    pub speaker_stage: Option<String>,
+    #[serde(default)]
+    pub speaker_progress: u32,
+    #[serde(default)]
+    pub timings: Option<serde_json::Value>,
     pub error: Option<String>,
     pub model: String,
 }
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Fast,
+    Precise,
+}
+
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -93,6 +109,7 @@ pub struct Config {
     pub name: String,
     #[serde(alias = "provider")]
     pub protocol: String,
+    pub mode: Mode,
     pub credential: Option<String>,
     pub url: String,
     pub model: String,
@@ -149,6 +166,8 @@ impl Store {
         conn.execute_batch("PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS prefs(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS analysis(recording TEXT PRIMARY KEY,stamp TEXT NOT NULL,turns TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS chunks(recording TEXT,part INTEGER,stamp TEXT NOT NULL,fragment TEXT NOT NULL,PRIMARY KEY(recording,part));
  CREATE TABLE IF NOT EXISTS history(recording TEXT,completed INTEGER,job TEXT);
  UPDATE library SET data=json_set(data,'$.job.status','failed','$.job.error','Interrupted') WHERE json_extract(data,'$.job.status')='running';").map_err(err)?;
         Ok(Self {
@@ -219,13 +238,123 @@ impl Store {
             .map_err(err)?;
         Ok(())
     }
+    pub fn analysis(&self, id: &str, stamp: &str) -> Result<Option<Vec<Segment>>> {
+        let raw: Option<String> = self
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT turns FROM analysis WHERE recording=? AND stamp=?",
+                params![id, stamp],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        raw.map(|v| serde_json::from_str(&v).map_err(err))
+            .transpose()
+    }
+    pub fn save_analysis(&self, id: &str, stamp: &str, turns: &[Segment]) -> Result<()> {
+        self.db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO analysis VALUES(?,?,?)",
+                params![id, stamp, serde_json::to_string(turns).map_err(err)?],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+    pub fn invalidate_voice(&self) -> Result<()> {
+        self.db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM analysis", [])
+            .map_err(err)?;
+        Ok(())
+    }
+    pub fn rename_cached(&self, id: &str, old: &str, name: &str) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        let raw: Option<String> = db
+            .query_row(
+                "SELECT turns FROM analysis WHERE recording=?",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        if let Some(raw) = raw {
+            let mut turns: Vec<Segment> = serde_json::from_str(&raw).map_err(err)?;
+            for turn in &mut turns {
+                if turn.speaker.as_deref() == Some(old) {
+                    turn.speaker = Some(name.into());
+                }
+            }
+            db.execute(
+                "UPDATE analysis SET turns=? WHERE recording=?",
+                params![serde_json::to_string(&turns).map_err(err)?, id],
+            )
+            .map_err(err)?;
+        }
+        Ok(())
+    }
+    pub fn chunk(&self, id: &str, index: usize, stamp: &str) -> Result<Option<Transcript>> {
+        let raw: Option<String> = self
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT fragment FROM chunks WHERE recording=? AND part=? AND stamp=?",
+                params![id, index as i64, stamp],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        raw.map(|v| serde_json::from_str(&v).map_err(err))
+            .transpose()
+    }
+    pub fn save_chunk(
+        &self,
+        id: &str,
+        index: usize,
+        stamp: &str,
+        fragment: &Transcript,
+    ) -> Result<()> {
+        self.db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO chunks VALUES(?,?,?,?)",
+                params![
+                    id,
+                    index as i64,
+                    stamp,
+                    serde_json::to_string(fragment).map_err(err)?
+                ],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
     pub fn change(&self, id: &str, edit: impl FnOnce(&mut Recording) -> Result<()>) -> Result<()> {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction().map_err(err)?;
         let mut r = Self::read(&tx, id)?;
         let running = r.busy();
+        let old_audio = r.audio.file.clone();
         edit(&mut r)?;
+        if old_audio != r.audio.file {
+            tx.execute("DELETE FROM analysis WHERE recording=?", [id])
+                .map_err(err)?;
+            tx.execute("DELETE FROM chunks WHERE recording=?", [id])
+                .map_err(err)?;
+        }
         if running && !r.busy() {
+            if r.job
+                .as_ref()
+                .is_some_and(|j| j.kind == "speech" && j.status == "completed")
+            {
+                tx.execute("DELETE FROM chunks WHERE recording=?", [id])
+                    .map_err(err)?;
+            }
             tx.execute(
                 "INSERT INTO history VALUES(?,?,?)",
                 params![
@@ -248,6 +377,10 @@ impl Store {
         let tx = db.transaction().map_err(err)?;
         let r = Self::read(&tx, id)?;
         r.idle()?;
+        tx.execute("DELETE FROM analysis WHERE recording=?", [id])
+            .map_err(err)?;
+        tx.execute("DELETE FROM chunks WHERE recording=?", [id])
+            .map_err(err)?;
         tx.execute("DELETE FROM history WHERE recording=?", [id])
             .map_err(err)?;
         tx.execute("DELETE FROM library WHERE id=?", [id])
@@ -296,6 +429,9 @@ mod tests {
                 kind: "speech".into(),
                 status: "running".into(),
                 progress: 2,
+                speaker_stage: None,
+                speaker_progress: 0,
+                timings: None,
                 started: now(),
                 stage: "speakers".into(),
                 parts: None,

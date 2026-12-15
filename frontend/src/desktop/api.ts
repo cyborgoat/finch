@@ -10,7 +10,9 @@ export type Job = {
   error: string | null
   progress: number
   started: number
-  stage: "speakers" | "prepare" | "turns" | "chunks" | "note"
+  stage: "speakers" | "prepare" | "turns" | "chunks" | "note" | "align"
+  speaker_stage: string | null
+  speaker_progress: number
   parts: [number, number] | null
   model: string
 }
@@ -18,6 +20,7 @@ export type Segment = {
   start: number
   end: number
   speaker: string | null
+  approximate?: boolean
   text: string
 }
 export type Summary = {
@@ -37,6 +40,7 @@ export type Config = {
   id: string
   name: string
   protocol: string
+  mode: "fast" | "precise"
   credential: string | null
   url: string
   model: string

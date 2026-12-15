@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod alignment;
 mod capture;
 mod media;
 mod speakers;
@@ -47,8 +48,14 @@ fn speaker(db: State<Store>, id: String, old: String, name: String) -> Result<()
                 s.speaker = Some(name.clone())
             }
         }
+        r.transcript.text = if r.transcript.text.is_empty() {
+            String::new()
+        } else {
+            r.transcript.plain()
+        };
         Ok(())
-    })
+    })?;
+    db.rename_cached(&id, &old, &name)
 }
 #[tauri::command]
 fn delete_recording(db: State<Store>, id: String) -> Result<()> {
