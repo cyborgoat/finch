@@ -1,112 +1,35 @@
-# Quickstart
+# Finch desktop setup
 
-From a fresh clone to your first transcript.
+Run the commands in [the README](../README.md) from a native Mac or Windows development environment. The desktop shell starts Vite during development and embeds its static build in packaged apps. The browser preview alone cannot access the library.
 
-## 1. Install
+## Manage API profiles
 
-You need [uv](https://docs.astral.sh/uv/), [ffmpeg](https://ffmpeg.org/) on your PATH, and [Node.js](https://nodejs.org/) 20+. Allow disk space and RAM for the [Qwen3-ASR-1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) model.
+Open **Settings → Transcription** or **Settings → AI model** and select **Add profile** in the upper right. Give the profile a unique name within that category, then enter its base URL, model ID, and API key. **Save & use** makes it active. Existing single connections appear as profiles automatically.
 
-```bash
-cp .env.example .env
-(cd backend && uv sync)
-(cd frontend && cp .env.local.example .env.local && npm install)
-```
+The list marks the current profile as **Active**. Choose **Use profile** on another row to switch immediately. You can also switch when reviewing new audio, before transcribing a saved recording, or when creating an AI note. Switches apply to future requests. Transcription and AI notes remember their selections independently.
 
-Python dependencies (including torch and the ASR library) are installed by `uv sync`.
+Select the pencil beside any profile and choose **Save changes** to update it. Editing keeps the current selection. **Delete** removes the profile and its stored key. If you delete the active profile, Finch selects the most recently used remaining profile. Two profiles can share a base URL and keep different keys.
 
-## 2. Run
+## Connect a speech API
 
-Finch needs **three processes**, each in its own terminal:
+In **Settings → Transcription**, use the base URL up to the API version, such as `https://api.openai.com/v1`. Finch appends `/audio/transcriptions`. Enter a model available to your account. Leave response format at **Model default** unless your provider supports a specific alternative.
 
-```bash
-# Terminal 1: API
-cd backend && uv run uvicorn app.main:app --reload
+By default, Finch determines speaker turns on device and sends separate requests to the API. This also works for models with text-only responses. To use the provider’s timing or speaker labels instead, disable local separation in **Settings → Speakers**. For models that support it, choose `verbose_json` for timed segments or `diarized_json` for speaker turns. A text-only response still supports reading, export, and AI notes. Each 12-minute request has independent speaker identities.
 
-# Terminal 2: worker (runs transcription and AI notes)
-cd backend && uv run huey_consumer app.domains.jobs.queue.huey -w 1
+## Connect an AI model
 
-# Terminal 3: web app
-cd frontend && npm run dev
-```
+In **Settings → AI model**, Finch defaults to OpenAI Chat Completions and appends `/chat/completions` to the base URL. For the native Anthropic API, select **Advanced → API format → Anthropic Messages** and enter `https://api.anthropic.com`. Finch appends `/v1/messages`.
 
-Open http://localhost:3000.
+Use HTTPS for remote services. A custom model server running on this computer can use an HTTP loopback URL such as `http://127.0.0.1:8000/v1` and an empty key. Local connections bypass system proxies.
 
-**Why a separate worker?** Transcription takes minutes, so the API doesn't do it directly. It adds a job to a small queue (`backend/data/huey.db`) and the worker picks it up. Without the worker, jobs wait in "Queued"/"Preparing" forever. Queued jobs survive restarts.
+**Test connection** sends a bundled half-second audio fixture or a short text prompt. Your provider may charge for it. Save separately to apply the configuration. Stored keys stay in Keychain on macOS or Credential Manager on Windows. Changing endpoints requires entering the key for the new destination.
 
-## 3. Transcribe
+## Build and test
 
-In the app, click **New → Upload audio** (or **Record voice**). The first run downloads the ASR model, so expect a wait. Open the recording to see the transcript and notes.
+From `frontend`, run `npm run lint` and `npm run build`. Run `node scripts/sidecar.mjs` before `cargo test --locked --manifest-path src-tauri/Cargo.toml`. The provider test binds to a temporary loopback port and needs no real credentials.
 
-## Optional features
+The two ONNX files are included in the repository. The build verifies their checksums before packaging. The first Cargo build downloads the matching static sherpa-onnx runtime. For an offline native build, provide its release archive through SHERPA_ONNX_ARCHIVE_DIR.
 
-Configure these in **Settings**. All settings save automatically.
+The desktop scripts stage a native FFmpeg executable. To build the pinned, audio-only FFmpeg 9.1 used here, run `bash scripts/build-ffmpeg.sh` from `frontend` on macOS or Windows MSYS2 UCRT64 with GCC, make, tar, xz, and curl. Subsequent desktop builds automatically prefer that binary. Set `FINCH_FFMPEG_PATH` to use a specific self-contained binary for your platform. Without either override, the npm installer supplies a development binary. The Apple Silicon build reports `--enable-nonfree`. Before publishing, use a redistributable FFmpeg build, include its required notices and source materials, and sign the resulting packages. The repository does not configure distribution certificates or notarization.
 
-### AI notes
-
-Settings → **LLM provider**. Choose OpenRouter, OpenAI, Anthropic, or Custom (any OpenAI-compatible server such as Ollama or LM Studio; needs a base URL and model name). Keys are stored locally and never returned by the API.
-
-Then open a recording → **Notes** tab → create a note from a template (meeting summary, action items, key decisions, follow-up email) or a blank one.
-
-### Speaker labels
-
-1. Create a [Hugging Face](https://huggingface.co) token and add `HF_TOKEN=hf_...` to `.env`.
-2. Accept the terms for [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
-3. Enable it in Settings → **Transcription**.
-4. Optionally check your setup: `cd backend && uv run python scripts/validate_diarization.py`
-
-Details: [diarization.md](diarization.md).
-
-### Speaker names (voiceprints)
-
-Requires speaker labels. Enable in Settings → **Voiceprint profiles**, then click a speaker name on any transcript turn to name them. Details: [voiceprint-profiles.md](voiceprint-profiles.md).
-
-## Using the API directly
-
-Interactive docs are at http://localhost:8000/docs. A minimal flow:
-
-```bash
-# Upload
-curl -F "file=@your-audio.mp3" -F "source=upload" http://localhost:8000/api/audio/upload
-
-# Start transcription (use the audio id from above)
-curl -X POST http://localhost:8000/api/recordings \
-  -H "Content-Type: application/json" \
-  -d '{"audioAssetId": "audio_abc123", "language": "auto"}'
-
-# Check progress / read the result
-curl http://localhost:8000/api/jobs/job_abc123
-curl http://localhost:8000/api/recordings/recording_abc123
-```
-
-Or use the script, which uploads, waits, and saves a `.txt` next to your file:
-
-```bash
-cd backend && uv run python scripts/transcribe_file.py your-audio.mp3
-```
-
-## Long recordings
-
-Files up to 2 hours / 500 MB are supported. Upload a compressed file (MP3/M4A) rather than recording for hours in the browser. Transcription can take tens of minutes on CPU/MPS. See [long-audio.md](long-audio.md).
-
-## Tests
-
-```bash
-cd backend && uv run pytest
-```
-
-Tests mock ffmpeg, ASR, diarization, and LLMs, so nothing is downloaded.
-
-## Troubleshooting
-
-| Problem | Fix |
-|---------|-----|
-| Job stuck on "Preparing" or "Queued" | The worker isn't running. Start terminal 2 |
-| `ERR_CONNECTION_REFUSED` on `:8000` | The API isn't running. Start terminal 1 |
-| `ffmpeg is not installed` | `brew install ffmpeg` (macOS) |
-| `403` / `gated repo` | Accept the pyannote terms using the same Hugging Face account as your `HF_TOKEN` |
-| No speaker labels | Run `uv run python scripts/validate_diarization.py` |
-| Huey `TaskRegistry` errors | Restart the worker; if it persists, stop it and delete `backend/data/huey.db` |
-| Worker won't stop on Ctrl+C | It finishes the current step first. Send SIGTERM to stop immediately (interrupted jobs are re-queued) |
-| Transcript shorter than audio | Check worker logs for WARNING lines. See [long-audio.md](long-audio.md) |
-| Failed job still shows in the list | By design. Read the error message, fix the cause, and re-transcribe |
-| Old or corrupted local database | Delete `backend/finch.db` and restart the API. The schema is recreated |
+The GitHub Actions desktop workflow builds the Mac application and Windows NSIS installer on native runners. Local outputs appear under `frontend/src-tauri/target/release/bundle`.

@@ -1,0 +1,126 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod capture;
+mod media;
+mod speakers;
+mod store;
+use store::*;
+use tauri::{Manager, State};
+mod profiles;
+mod providers;
+#[tauri::command]
+fn settings(db: State<Store>) -> Result<Settings> {
+    db.settings()
+}
+#[tauri::command]
+fn preferences(db: State<Store>, mut prefs: Settings) -> Result<()> {
+    db.update_settings(|current| {
+        prefs.speech = std::mem::take(&mut current.speech);
+        prefs.llm = std::mem::take(&mut current.llm);
+        *current = prefs;
+        Ok(())
+    })
+    .map(|_| ())
+}
+#[tauri::command]
+fn library(db: State<Store>) -> Result<Vec<serde_json::Value>> {
+    db.list()
+}
+#[tauri::command]
+fn detail(db: State<Store>, id: String) -> Result<Recording> {
+    let mut r = db.get(&id)?;
+    r.audio.file = db.path(&r.audio).to_string_lossy().into_owned();
+    Ok(r)
+}
+#[tauri::command]
+fn rename(db: State<Store>, id: String, title: String) -> Result<()> {
+    db.change(&id, |r| {
+        r.title = title;
+        Ok(())
+    })
+}
+#[tauri::command]
+fn speaker(db: State<Store>, id: String, old: String, name: String) -> Result<()> {
+    db.change(&id, |r| {
+        r.idle()?;
+        for s in &mut r.transcript.segments {
+            if s.speaker.as_ref() == Some(&old) {
+                s.speaker = Some(name.clone())
+            }
+        }
+        Ok(())
+    })
+}
+#[tauri::command]
+fn delete_recording(db: State<Store>, id: String) -> Result<()> {
+    db.delete(&id)
+}
+#[tauri::command]
+fn save_note(db: State<Store>, id: String, mut note: Note) -> Result<String> {
+    let new = note.id.is_empty();
+    if new {
+        note.id = uid()
+    }
+    let key = note.id.clone();
+    db.change(&id, |r| {
+        if new {
+            r.notes.insert(0, note)
+        } else {
+            let existing = r
+                .notes
+                .iter_mut()
+                .find(|n| n.id == key)
+                .ok_or("Note missing")?;
+            *existing = note;
+        }
+        Ok(())
+    })?;
+    Ok(key)
+}
+#[tauri::command]
+fn delete_note(db: State<Store>, id: String, note: String) -> Result<()> {
+    db.change(&id, |r| {
+        r.notes.retain(|n| n.id != note);
+        Ok(())
+    })
+}
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(capture::Recorder::default())
+        .setup(|app| {
+            let root = app.path().app_data_dir()?;
+            app.manage(Store::open(root).map_err(std::io::Error::other)?);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            settings,
+            preferences,
+            library,
+            detail,
+            rename,
+            speaker,
+            delete_recording,
+            save_note,
+            delete_note,
+            media::import_audio,
+            media::save_audio,
+            media::discard_audio,
+            media::edit_audio,
+            media::export_file,
+            capture::start_capture,
+            capture::pause_capture,
+            capture::stop_capture,
+            capture::meter,
+            speakers::voice_status,
+            speakers::remove_voice,
+            speakers::enroll_voice,
+            profiles::save_config,
+            profiles::select_profile,
+            profiles::delete_profile,
+            providers::test_config,
+            providers::process,
+            providers::cancel
+        ])
+        .run(tauri::generate_context!())
+        .expect("Finch could not start");
+}

@@ -17,6 +17,6 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"],
+  "include": ["src/desktop", "src/desktop/env.d.ts", "vite.config.ts"],
   "exclude": ["node_modules", ".output"]
 }

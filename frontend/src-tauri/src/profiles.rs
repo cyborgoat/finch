@@ -1,0 +1,290 @@
+use crate::store::*;
+use serde::{Deserialize, Deserializer};
+use tauri::State;
+
+fn validate(c: &Config) -> Result<()> {
+    let url = reqwest::Url::parse(&c.url).map_err(err)?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.host().is_none()
+    {
+        return Err("Enter a base URL without credentials or query parameters.".into());
+    }
+    if url.scheme() != "https"
+        && !(url.scheme() == "http"
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+    {
+        return Err("Use HTTPS or a localhost endpoint.".into());
+    }
+    if c.model.trim().is_empty() {
+        return Err("Enter a model ID.".into());
+    }
+    Ok(())
+}
+
+// Most recently selected first. The first entry is the only active connection.
+pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<Config>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Profiles(Vec<Config>),
+        Legacy(Config),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Profiles(list) => list,
+        Stored::Legacy(c) if c.model.is_empty() => vec![],
+        Stored::Legacy(mut c) => {
+            c.id = "legacy".into();
+            c.name = match c.protocol.as_str() {
+                "openai" => "OpenAI".into(),
+                "openrouter" => "OpenRouter".into(),
+                "anthropic" => "Anthropic".into(),
+                _ => c.model.clone(),
+            };
+            if c.protocol != "anthropic" {
+                c.protocol = "openai".into();
+            }
+            vec![c]
+        }
+    })
+}
+
+fn list<'a>(prefs: &'a mut Settings, kind: &str) -> Result<&'a mut Vec<Config>> {
+    match kind {
+        "speech" => Ok(&mut prefs.speech),
+        "llm" => Ok(&mut prefs.llm),
+        _ => Err("Unknown profile category.".into()),
+    }
+}
+
+fn find(profiles: &[Config], id: &str) -> Result<usize> {
+    profiles
+        .iter()
+        .position(|c| c.id == id)
+        .ok_or("Profile no longer exists.".into())
+}
+
+// Derive credential access from the saved profile, never from client-supplied metadata.
+pub fn prepare(prefs: &mut Settings, kind: &str, draft: &mut Config) -> Result<Option<Config>> {
+    let profiles = list(prefs, kind)?;
+    draft.url = draft.url.trim().trim_end_matches('/').into();
+    draft.model = draft.model.trim().into();
+    draft.name = draft.name.trim().into();
+    if draft.protocol != "openai" && !(kind == "llm" && draft.protocol == "anthropic") {
+        return Err("Unsupported API format.".into());
+    }
+    validate(draft)?;
+    let old = if draft.id.is_empty() {
+        draft.id = uid();
+        None
+    } else {
+        Some(profiles[find(profiles, &draft.id)?].clone())
+    };
+    let same = old.as_ref().filter(|c| c.url == draft.url && c.keyed);
+    draft.keyed = same.is_some();
+    draft.credential = same.and_then(|c| c.credential.clone());
+    Ok(old)
+}
+
+fn vault(kind: &str, c: &Config) -> Result<keyring::Entry> {
+    // Older installs used the endpoint as the account until the first key rotation.
+    let account = c.credential.as_deref().unwrap_or(&c.url);
+    keyring::Entry::new("com.cyborgoat.finch", &format!("{kind}:{account}")).map_err(err)
+}
+
+fn forget(kind: &str, c: &Config) -> Result<()> {
+    match vault(kind, c)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(err(e)),
+    }
+}
+
+pub fn secret(kind: &str, c: &Config, input: Option<String>) -> Result<String> {
+    validate(c)?;
+    match input {
+        Some(s) => Ok(s.trim().into()),
+        None if c.keyed => vault(kind, c)?.get_password().map_err(err),
+        None => Ok(String::new()),
+    }
+}
+
+fn save(db: &Store, kind: &str, mut config: Config, key: Option<String>) -> Result<Settings> {
+    let mut retired = None;
+    let mut created = false;
+    let result = db.update_settings(|prefs| {
+        let old = prepare(prefs, kind, &mut config)?;
+        let profiles = list(prefs, kind)?;
+        if config.name.is_empty() {
+            return Err("Enter a profile name.".into());
+        }
+        if profiles
+            .iter()
+            .any(|p| p.id != config.id && p.name.to_lowercase() == config.name.to_lowercase())
+        {
+            return Err("Choose a different profile name.".into());
+        }
+        if old.as_ref().is_some_and(|p| p.keyed) && !config.keyed && key.is_none() {
+            return Err("Enter a new key or remove the old key before changing endpoints.".into());
+        }
+        if let Some(value) = key.as_deref().map(str::trim) {
+            config.keyed = !value.is_empty();
+            config.credential = config.keyed.then(uid);
+            if config.keyed {
+                vault(kind, &config)?.set_password(value).map_err(err)?;
+                created = true;
+            }
+            retired = old.filter(|p| p.keyed);
+        }
+        if let Some(saved) = profiles.iter_mut().find(|p| p.id == config.id) {
+            *saved = config.clone();
+        } else {
+            profiles.insert(0, config.clone());
+        }
+        Ok(())
+    });
+    // A failed database write must leave the previous credential usable.
+    if result.is_err() && created {
+        forget(kind, &config)?;
+    }
+    let prefs = result?;
+    if let Some(old) = retired {
+        forget(kind, &old)?;
+    }
+    Ok(prefs)
+}
+
+#[tauri::command]
+pub async fn save_config(
+    db: State<'_, Store>,
+    kind: String,
+    config: Config,
+    key: Option<String>,
+) -> Result<Settings> {
+    save(&db, &kind, config, key)
+}
+
+fn change_profile(db: &Store, kind: &str, id: &str, delete: bool) -> Result<Settings> {
+    let mut retired = None;
+    let prefs = db.update_settings(|prefs| {
+        let profiles = list(prefs, kind)?;
+        let selected = profiles.remove(find(profiles, id)?);
+        if !delete {
+            profiles.insert(0, selected);
+        } else if selected.keyed {
+            retired = Some(selected);
+        }
+        Ok(())
+    })?;
+    if let Some(old) = retired {
+        forget(kind, &old)?;
+    }
+    Ok(prefs)
+}
+
+#[tauri::command]
+pub async fn select_profile(db: State<'_, Store>, kind: String, id: String) -> Result<Settings> {
+    change_profile(&db, &kind, &id, false)
+}
+
+#[tauri::command]
+pub async fn delete_profile(db: State<'_, Store>, kind: String, id: String) -> Result<Settings> {
+    change_profile(&db, &kind, &id, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn profile(name: &str) -> Config {
+        Config {
+            name: name.into(),
+            protocol: "openai".into(),
+            url: "https://example.com/v1/".into(),
+            model: "example".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn legacy_connections_keep_their_credential_address_and_format() {
+        let mut raw = serde_json::to_value(Settings::default()).unwrap();
+        raw["speech"] = json!({"provider":"custom","url":"https://example.com/v1",
+            "model":"speech","keyed":true,"format":"verbose_json"});
+        raw["llm"] = json!({"provider":"anthropic","url":"https://api.anthropic.com",
+            "model":"claude","keyed":true});
+        let p: Settings = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(p.speech[0].protocol, "openai");
+        assert_eq!(p.speech[0].format, "verbose_json");
+        assert_eq!(p.llm[0].protocol, "anthropic");
+        assert!(p.llm[0].keyed && p.llm[0].credential.is_none());
+        raw["speech"] = json!({"provider":"","model":"","url":"","keyed":false});
+        assert!(serde_json::from_value::<Settings>(raw)
+            .unwrap()
+            .speech
+            .is_empty());
+    }
+
+    #[test]
+    fn saved_profiles_switch_independently_and_delete_with_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().to_owned()).unwrap();
+        let first = save(&db, "llm", profile("Home"), None)
+            .unwrap()
+            .llm
+            .remove(0);
+        save(&db, "speech", profile("Home"), None).unwrap();
+        let second = save(&db, "llm", profile("Work"), None)
+            .unwrap()
+            .llm
+            .remove(0);
+        assert_ne!(first.id, second.id);
+        let mut inactive = first.clone();
+        inactive.model = "different-model".into();
+        let updated = save(&db, "llm", inactive, None).unwrap();
+        assert_eq!(updated.llm[0].id, second.id);
+        assert_eq!(updated.llm[1].model, "different-model");
+        assert!(save(&db, "llm", profile(" work "), None).is_err());
+        change_profile(&db, "llm", &first.id, false).unwrap();
+        let mut edited = db.settings().unwrap().llm.remove(0);
+        assert_eq!(edited.id, first.id);
+        edited.name = "Personal".into();
+        let saved = save(&db, "llm", edited, None).unwrap();
+        assert_eq!(saved.llm.len(), 2);
+        assert_eq!(saved.llm[0].name, "Personal");
+        let p = change_profile(&db, "llm", &first.id, true).unwrap();
+        assert_eq!(p.llm[0].id, second.id);
+        assert!(change_profile(&db, "llm", &first.id, false).is_err());
+        let p = change_profile(&db, "llm", &second.id, true).unwrap();
+        assert!(p.llm.is_empty());
+        assert_eq!(p.speech[0].name, "Home");
+    }
+
+    #[test]
+    fn credential_lookup_requires_matching_category_id_and_url() {
+        let mut prefs = Settings::default();
+        for id in ["one", "two"] {
+            prefs.llm.push(Config {
+                id: id.into(),
+                keyed: true,
+                credential: Some(id.into()),
+                url: "https://example.com/v1".into(),
+                ..profile(id)
+            });
+        }
+        let mut draft = prefs.llm[0].clone();
+        draft.credential = Some("two".into());
+        prepare(&mut prefs, "llm", &mut draft).unwrap();
+        assert_eq!(draft.credential.as_deref(), Some("one"));
+        assert!(prepare(&mut prefs, "speech", &mut draft).is_err());
+        draft.url.push_str("/other");
+        prepare(&mut prefs, "llm", &mut draft).unwrap();
+        assert!(!draft.keyed && draft.credential.is_none());
+        let mut new = prefs.llm[0].clone();
+        new.id.clear();
+        prepare(&mut prefs, "llm", &mut new).unwrap();
+        assert!(!new.keyed && new.credential.is_none());
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "version": "1.0.0",
+  "sample_rate": 16000,
+  "clustering_threshold": 0.82,
+  "match_threshold": 0.55,
+  "match_margin": 0.08,
+  "segmentation": {
+    "name": "pyannote segmentation 3.0 INT8",
+    "file": "segmentation.onnx",
+    "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+    "archive_member": "sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx",
+    "sha256": "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d"
+  },
+  "embedding": {
+    "name": "3D-Speaker ERes2Net Base",
+    "file": "embedding.onnx",
+    "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+    "sha256": "f1ee61be04000b50392a63442e5dd9feaea7e81dddd494d3647cf1c3d88a1498"
+  }
+}

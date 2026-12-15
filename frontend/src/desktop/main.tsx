@@ -1,0 +1,710 @@
+import { JobProgress } from "./Progress"
+import { createRoot } from "react-dom/client"
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  type CSSProperties,
+} from "react"
+import { QueryClientProvider, useQuery } from "@tanstack/react-query"
+import { listen } from "@tauri-apps/api/event"
+import { getCurrentWindow } from "@tauri-apps/api/window"
+import { confirm, save } from "@tauri-apps/plugin-dialog"
+import { Toaster, toast } from "sonner"
+import {
+  AudioLines,
+  ArrowUpFromLine,
+  Check,
+  Download,
+  Ellipsis,
+  FileUp,
+  LoaderCircle,
+  Mic,
+  NotebookPen,
+  PanelLeft,
+  Pencil,
+  Search,
+  Settings2,
+  Trash2,
+  X,
+} from "lucide-react"
+import {
+  client,
+  call,
+  clock,
+  refresh,
+  report,
+  useText,
+  Locale,
+  mod,
+  type Tab,
+  type Settings,
+  type Summary,
+  type RecordingData,
+} from "./api"
+import { Icon, Divider, Menu, Rename } from "./controls"
+import { Capture, type Action } from "./Capture"
+import { Player, EditAudio } from "./Player"
+import { Preferences } from "./Settings"
+import { Notes, useDraft } from "./Notes"
+import { Transcript } from "./Transcript"
+import "./style.css"
+
+function App() {
+  const query = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => call("settings"),
+  })
+  if (query.error)
+    return (
+      <div className="center">
+        {String(query.error)}{" "}
+        <button onClick={() => void query.refetch()}>Retry</button>
+      </div>
+    )
+  if (!query.data)
+    return (
+      <div className="center">
+        <LoaderCircle className="spin" />
+      </div>
+    )
+  return (
+    <Locale.Provider value={query.data.language}>
+      <Workspace prefs={query.data} />
+      <Toaster theme="system" position="bottom-center" closeButton />
+    </Locale.Provider>
+  )
+}
+function groupDate(created: number, lang: string) {
+  const date = new Date(created),
+    now = new Date()
+  if (now.toDateString() === date.toDateString())
+    return lang === "zh" ? "今天" : "Today"
+  now.setDate(now.getDate() - 1)
+  if (now.toDateString() === date.toDateString())
+    return lang === "zh" ? "昨天" : "Yesterday"
+  return date.toLocaleDateString(lang, {
+    month: "long",
+    day: "numeric",
+    year: now.getFullYear() === date.getFullYear() ? undefined : "numeric",
+  })
+}
+function Workspace({ prefs }: { prefs: Settings }) {
+  const t = useText()
+  const list = useQuery({
+    queryKey: ["library"],
+    queryFn: () => call("library"),
+  })
+  const rows = list.data ?? []
+  const hasJobs = rows.some((row) => row.job?.status === "running")
+  const [selected, select] = useState(""),
+    [query, search] = useState("")
+  const id = rows.some((r) => r.id === selected) ? selected : rows[0]?.id
+  const detail = useQuery({
+    queryKey: ["detail", id],
+    queryFn: () => call("detail", { id }),
+    enabled: !!id,
+  })
+  const r = detail.data
+  const [settings, setup] = useState<Tab>(),
+    [capture, setCapture] = useState<Action>(null),
+    [recording, setRecording] = useState(false)
+  const [editing, edit] = useState(false),
+    [renaming, rename] = useState<{
+      id: string
+      title: string
+      speaker?: boolean
+    }>()
+  const [showNotes, toggleNotes] = useState(false),
+    [noteId, choose] = useState(""),
+    [collapsed, collapse] = useState(false)
+  const [sidebar, left] = useState(264),
+    [notesWidth, right] = useState(354)
+  const [time, setTime] = useState(0),
+    [seek, jump] = useState<{ at: number }>()
+  const editor = useDraft(prefs.autosave)
+  const field = useRef<HTMLInputElement>(null)
+  const selectedNote = r?.notes.find((n) => n.id === noteId) ?? r?.notes[0]
+  const guard = useCallback(async () => {
+    if (editor.saving) return false
+    if (!editor.draft) return true
+    if (
+      !(await confirm(
+        t("Discard unsaved note changes?", "丢弃未保存的更改？"),
+        { kind: "warning" },
+      ))
+    )
+      return false
+    editor.change()
+    return true
+  }, [editor, t])
+  const change = (next: string) => {
+    if (next !== id) {
+      select(next)
+      jump(undefined)
+      setTime(0)
+      choose("")
+    }
+  }
+  async function switchTo(next: string) {
+    if (next !== id && (await guard())) change(next)
+  }
+  const saved = (next: string) => {
+    search("")
+    refresh(next)
+    void switchTo(next)
+    setCapture(null)
+    edit(false)
+  }
+  function openCapture(action: Action) {
+    if (recording) {
+      setCapture("record")
+      return
+    }
+    setCapture(action)
+  }
+  useEffect(() => {
+    document.documentElement.lang = prefs.language
+    const media = matchMedia("(prefers-color-scheme: dark)")
+    const sync = () =>
+      document.documentElement.classList.toggle("dark", media.matches)
+    sync()
+    media.addEventListener("change", sync)
+    const off = listen<string>("job-update", (event) => refresh(event.payload))
+    const fail = listen<string>("job-error", (event) => report(event.payload))
+    return () => {
+      media.removeEventListener("change", sync)
+      void off.then((fn) => fn())
+      void fail.then((fn) => fn())
+    }
+  }, [prefs.language])
+  useEffect(() => {
+    if (!recording && !editor.draft && !hasJobs) return
+    const off = getCurrentWindow().onCloseRequested(async (event) => {
+      event.preventDefault()
+      if (
+        await confirm(
+          t(
+            "Quit Finch? Unsaved audio or notes will be lost and active requests will stop.",
+            "退出 Finch？未保存的录音或笔记将丢失，正在处理的请求将停止。",
+          ),
+          { kind: "warning" },
+        )
+      )
+        await getCurrentWindow().destroy()
+    })
+    return () => {
+      void off.then((fn) => fn())
+    }
+  }, [recording, editor.draft, hasJobs, t])
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || document.querySelector("dialog[open]"))
+        return
+      switch (e.key.toLowerCase()) {
+        case ",":
+          setup("general")
+          break
+        case "f":
+          collapse(false)
+          requestAnimationFrame(() => field.current?.focus())
+          break
+        case "n":
+          openCapture("record")
+          break
+        case "o":
+          openCapture("import")
+          break
+        case "s":
+          void editor.persist()
+          break
+        default:
+          return
+      }
+      e.preventDefault()
+    }
+    window.addEventListener("keydown", key)
+    return () => window.removeEventListener("keydown", key)
+  })
+  const visible = rows.filter((row) =>
+    row.title.toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  async function run(kind: string) {
+    if (!r) return
+    if (kind === "speakers") {
+      await call("process", { id: r.id, kind })
+      refresh(r.id)
+      return
+    }
+    const config = kind === "speech" ? prefs.speech[0] : prefs.llm[0]
+    if (!config) {
+      setup(kind === "speech" ? "speech" : "llm")
+      return
+    }
+    const message =
+      kind === "speech"
+        ? prefs.diarization
+          ? t(
+              "Send each speaker turn as a separate transcription request? This may increase API usage.",
+              "将每个说话片段分别发送以转写？这可能增加 API 用量。",
+            )
+          : t("Send audio for transcription?", "发送音频进行转写？")
+        : t("Send the transcript to generate a note?", "发送转写文本生成笔记？")
+    if (
+      !(await confirm(
+        message +
+          "\n\n" +
+          config.name +
+          "\n" +
+          config.url +
+          "\n" +
+          config.model,
+        {
+          title: "Finch",
+        },
+      ))
+    )
+      return
+    if (kind !== "speech") {
+      choose("")
+      toggleNotes(true)
+    }
+    await call("process", { id: r.id, kind, profile: config })
+    refresh(r.id)
+  }
+  async function remove(row: Summary | RecordingData) {
+    if (
+      !(await confirm(
+        t(
+          "Delete this recording, transcript and all its notes?",
+          "删除录音、转写文本和所有笔记？",
+        ) +
+          "\n\n" +
+          row.title,
+        { kind: "warning" },
+      ))
+    )
+      return
+    await call("delete_recording", { id: row.id })
+    if (id === row.id) {
+      editor.change()
+      change("")
+    }
+    refresh()
+  }
+  function actions(row: Summary | RecordingData) {
+    return (
+      <Menu label={t("More actions", "更多操作")} icon={<Ellipsis />}>
+        <button onClick={() => rename({ id: row.id, title: row.title })}>
+          <Pencil />
+          {t("Rename", "重命名")}
+        </button>
+        <button
+          disabled={row.job?.status === "running"}
+          className="danger"
+          onClick={() => void remove(row).catch(report)}
+        >
+          <Trash2 />
+          {t("Delete", "删除")}
+        </button>
+      </Menu>
+    )
+  }
+  async function download(ext: string) {
+    if (!r) return
+    const markdown = ext === "md"
+    const name = markdown ? selectedNote!.title : r.title
+    const path = await save({
+      defaultPath: name.replace(/[<>:"/\\|?*]/g, "-") + "." + ext,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    })
+    if (!path) return
+    const pending = toast.loading(t("Exporting…", "正在导出…"))
+    try {
+      await call("export_file", {
+        id: r.id,
+        kind: markdown ? selectedNote!.id : ext,
+        path,
+      })
+      toast.success(t("Exported", "已导出"), { id: pending })
+    } catch (error) {
+      toast.dismiss(pending)
+      throw error
+    }
+  }
+  const group = (x: Summary) => groupDate(x.created, prefs.language)
+  const job = r?.job,
+    running = job?.status === "running"
+  const style = {
+    "--sidebar": collapsed ? "0px" : sidebar + "px",
+    "--notes": notesWidth + "px",
+  } as CSSProperties
+  const primary = (
+    <button className="primary" onClick={() => openCapture("record")}>
+      <b className="red" />
+      {recording ? t("Recording", "录音中") : t("Record", "录音")}
+    </button>
+  )
+  const secondary = (
+    <button disabled={recording} onClick={() => openCapture("import")}>
+      <FileUp />
+      {t("Import", "导入")}
+    </button>
+  )
+  return (
+    <div className="app" style={style}>
+      {!collapsed && (
+        <aside className="library">
+          <header>
+            <strong>
+              <img src="/finch.svg" alt="" />
+              Finch
+            </strong>
+            <Icon
+              label={t("Hide sidebar", "隐藏侧栏")}
+              onClick={() => collapse(true)}
+            >
+              <PanelLeft />
+            </Icon>
+          </header>
+          <div className="libTools">
+            <div className="row">
+              {primary}
+              {secondary}
+            </div>
+            <div className="search">
+              <Search />
+              <input
+                ref={field}
+                value={query}
+                onChange={(e) => search(e.target.value)}
+                placeholder={t("Search recordings", "搜索录音")}
+              />
+              {query ? (
+                <Icon label={t("Clear", "清除")} onClick={() => search("")}>
+                  <X />
+                </Icon>
+              ) : (
+                <kbd>{mod}F</kbd>
+              )}
+            </div>
+          </div>
+          <div className="entries">
+            {!visible.length && (
+              <small>
+                {query
+                  ? t("No matching recordings", "没有匹配的录音")
+                  : t("No recordings yet", "暂无录音")}
+              </small>
+            )}
+            {visible.map((row, i) => (
+              <div key={row.id}>
+                {(!i || group(visible[i - 1]) !== group(row)) && (
+                  <h4>{group(row)}</h4>
+                )}
+                <div className={"entry " + (id === row.id ? "selected" : "")}>
+                  <button
+                    className="entryButton"
+                    aria-current={id === row.id}
+                    onClick={() => void switchTo(row.id)}
+                  >
+                    <span>{row.title}</span>
+                    {row.job?.status === "running" ? (
+                      <JobProgress job={row.job} compact />
+                    ) : (
+                      <small>
+                        {clock(row.audio.duration)} ·{" "}
+                        {new Date(row.created).toLocaleTimeString(
+                          prefs.language,
+                          { hour: "2-digit", minute: "2-digit" },
+                        )}
+                        {row.job?.status === "failed" ? (
+                          <em className="danger">{t("Failed", "失败")}</em>
+                        ) : row.ready ? (
+                          <Check />
+                        ) : null}
+                      </small>
+                    )}
+                  </button>
+                  {actions(row)}
+                </div>
+              </div>
+            ))}
+          </div>
+          <button className="prefs" onClick={() => setup("general")}>
+            <Settings2 />
+            {t("Settings", "设置")}
+            <kbd>{mod},</kbd>
+          </button>
+          <Divider
+            side="left"
+            resize={(n) => left((v) => Math.max(224, Math.min(345, v + n)))}
+          />
+        </aside>
+      )}
+      <main className={r && showNotes ? "withNotes" : ""}>
+        <header className="toolbar">
+          {collapsed && (
+            <>
+              <Icon
+                label={t("Show sidebar", "显示侧栏")}
+                onClick={() => collapse(false)}
+              >
+                <PanelLeft />
+              </Icon>
+              <Icon
+                label={t("Settings", "设置")}
+                onClick={() => setup("general")}
+              >
+                <Settings2 />
+              </Icon>
+              <Icon
+                label={t("Record", "录音")}
+                onClick={() => openCapture("record")}
+              >
+                <Mic />
+              </Icon>
+              <Icon
+                label={t("Import", "导入")}
+                onClick={() => openCapture("import")}
+              >
+                <FileUp />
+              </Icon>
+            </>
+          )}
+          {r ? (
+            <>
+              <div className="heading">
+                <h1
+                  title={r.title}
+                  onDoubleClick={() => rename({ id: r.id, title: r.title })}
+                >
+                  {r.title}
+                </h1>
+                <small>
+                  {new Date(r.created).toLocaleString(prefs.language, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}{" "}
+                  · {clock(r.audio.duration)}
+                </small>
+              </div>
+              <button
+                className={"plain switchNotes " + (showNotes ? "active" : "")}
+                onClick={() => toggleNotes(!showNotes)}
+              >
+                <NotebookPen />
+                {showNotes ? (
+                  <>
+                    <span className="narrow">{t("Transcript", "转写")}</span>
+                    <span className="large">{t("Notes", "笔记")}</span>
+                  </>
+                ) : (
+                  t("Notes", "笔记")
+                )}
+              </button>
+              <Menu label={t("Export", "导出")} icon={<Download />}>
+                {["wav", "txt", "md"].map((ext) => (
+                  <button
+                    key={ext}
+                    disabled={
+                      ext === "txt"
+                        ? !r.transcript.text
+                        : ext === "md" && (!selectedNote || !!editor.draft)
+                    }
+                    onClick={() => void download(ext).catch(report)}
+                  >
+                    <ArrowUpFromLine />
+                    {ext === "wav"
+                      ? t("Audio", "音频")
+                      : ext === "txt"
+                        ? t("Transcript", "转写")
+                        : t("Note", "笔记")}{" "}
+                    .{ext}
+                  </button>
+                ))}
+              </Menu>
+              {actions(r)}
+            </>
+          ) : (
+            <h2>{t("Library", "录音库")}</h2>
+          )}
+        </header>
+        {list.error || detail.error ? (
+          <div className="center">
+            <p>{String(list.error || detail.error)}</p>
+            <button onClick={() => refresh(id)}>{t("Retry", "重试")}</button>
+          </div>
+        ) : list.isLoading || detail.isLoading ? (
+          <div className="center">
+            <LoaderCircle className="spin" />
+          </div>
+        ) : !r ? (
+          <section className="welcome">
+            <div className="welcomeArt" aria-hidden>
+              {Array.from({ length: 53 }, (_, i) => (
+                <i
+                  key={i}
+                  style={{
+                    height:
+                      5 +
+                      Math.abs(Math.sin(i * 2.41)) *
+                        Math.pow(Math.sin((i * Math.PI) / 52), 1.8) *
+                        90,
+                  }}
+                />
+              ))}
+              <div>
+                <Mic />
+              </div>
+            </div>
+            <h1>{t("Make your first recording", "创建第一条录音")}</h1>
+            <p>
+              {t(
+                "Record a conversation or drop an audio file here.",
+                "录制对话，或将音频文件拖放到这里。",
+              )}
+              <br />
+              {t("Your library stays on this computer.", "录音库存储在本机。")}
+            </p>
+            <div className="row">
+              {primary}
+              {secondary}
+            </div>
+            {!prefs.speech.length && (
+              <button className="link" onClick={() => setup("speech")}>
+                <AudioLines />
+                {t("Set up transcription", "配置转写")}
+              </button>
+            )}
+          </section>
+        ) : (
+          <>
+            {(running ||
+              job?.status === "failed" ||
+              job?.status === "cancelled") && (
+              <div className="job">
+                {running ? (
+                  <>
+                    <JobProgress job={job} />
+                    <button
+                      onClick={() =>
+                        void call("cancel", { id: r.id }).catch(report)
+                      }
+                    >
+                      {t("Cancel", "取消")}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      {job.status === "cancelled"
+                        ? t("Cancelled", "已取消")
+                        : job.error}
+                    </span>
+                    <button onClick={() => void run(job.kind).catch(report)}>
+                      {t("Retry", "重试")}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+            <div className="work">
+              <div className="source">
+                <Player
+                  key={r.audio.file}
+                  audio={r.audio}
+                  update={setTime}
+                  seek={seek}
+                  edit={() => edit(true)}
+                  disabled={running}
+                />
+                <Transcript
+                  key={r.id}
+                  r={r}
+                  prefs={prefs}
+                  time={time}
+                  seek={(at) => jump({ at })}
+                  rename={(title) => rename({ id: r.id, title, speaker: true })}
+                  run={() => void run("speech").catch(report)}
+                  setup={() => setup("speech")}
+                  analyze={() => void run("speakers").catch(report)}
+                  speakers={() => setup("speakers")}
+                />
+              </div>
+              {showNotes && (
+                <div className="notesPane">
+                  <Divider
+                    side="right"
+                    resize={(n) =>
+                      right((v) => Math.max(305, Math.min(v + n, 510)))
+                    }
+                  />
+                  <Notes
+                    r={r}
+                    prefs={prefs}
+                    note={selectedNote}
+                    choose={choose}
+                    settings={() => setup("llm")}
+                    generate={(kind) => void run(kind).catch(report)}
+                    editor={editor}
+                    guard={guard}
+                  />
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </main>
+      {settings && (
+        <Preferences
+          prefs={prefs}
+          initial={settings}
+          close={() => setup(undefined)}
+        />
+      )}
+      {editing && r && (
+        <EditAudio r={r} close={() => edit(false)} done={saved} />
+      )}
+      {renaming && (
+        <Rename
+          title={
+            renaming.speaker
+              ? t("Rename speaker", "重命名说话人")
+              : t("Rename recording", "重命名录音")
+          }
+          initial={renaming.title}
+          close={() => rename(undefined)}
+          save={async (title) => {
+            try {
+              if (renaming.speaker)
+                await call("speaker", {
+                  id: renaming.id,
+                  old: renaming.title,
+                  name: title,
+                })
+              else await call("rename", { id: renaming.id, title })
+              refresh(renaming.id)
+              rename(undefined)
+            } catch (e) {
+              report(e)
+            }
+          }}
+        />
+      )}
+      <Capture
+        action={capture}
+        setAction={setCapture}
+        done={saved}
+        prefs={prefs}
+        busyChanged={setRecording}
+      />
+    </div>
+  )
+}
+createRoot(document.getElementById("root")!).render(
+  <QueryClientProvider client={client}>
+    <App />
+  </QueryClientProvider>,
+)

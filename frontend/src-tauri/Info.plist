@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>NSMicrophoneUsageDescription</key><string>Record speech for your Finch library.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Include audio from other apps in your recording when you choose system audio.</string>
+</dict></plist>

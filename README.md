@@ -1,129 +1,36 @@
 <div align="center">
-
-<img src="frontend/public/logo.png" alt="Finch logo" width="110" />
+<img src="frontend/public/finch.svg" alt="Finch" width="96" />
 
 # Finch
 
-**Local-first voice transcription with optional speaker labels and AI notes.**
-
-[![License: MIT](https://img.shields.io/github/license/cyborgoat/finch?style=flat-square)](LICENSE)
-![Python](https://img.shields.io/badge/python-3.13%2B-3776AB?style=flat-square&logo=python&logoColor=white)
-![Node](https://img.shields.io/badge/node-20%2B-339933?style=flat-square&logo=node.js&logoColor=white)
-![Privacy](https://img.shields.io/badge/audio-never%20leaves%20your%20machine-2ea44f?style=flat-square)
-
-[Quick start](#quick-start) ·
-[Features](#features) ·
-[Documentation](#documentation) ·
-[Report a bug](https://github.com/cyborgoat/finch/issues)
-
+Record, transcribe, and write notes on macOS and Windows.
 </div>
 
----
+Finch is a Tauri 2 desktop app. Your library lives on your computer. Record from the microphone, include system audio for a meeting, or import an audio file. Listen, trim, and write Markdown notes offline.
 
-## What is Finch?
+**Transcription sends audio to the speech API you choose.** Generating a note sends transcript text and relevant writing preferences to your language model API. Each connection is optional. Finch bundles CPU models for local speaker separation and an optional personal voiceprint. Speech recognition and text generation use only the APIs you configure.
 
-Finch turns recordings into searchable transcripts and notes without sending your
-audio anywhere. Upload a file or record in the browser, and Finch transcribes it
-on your own machine with an open speech model. If you want a meeting summary or a
-list of action items, Finch can draft them with an LLM provider you choose. Only
-the **transcript text** is sent, and only when you ask for it.
+## Run from source
 
-## Features
+Install Node.js 22.12+ and stable Rust, then follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Use macOS 14.2 or later with Xcode, or Windows 10/11 x64 with Visual Studio C++ Build Tools, the Windows SDK, and WebView2.
 
-- **Local transcription.** Powered by
-  [Qwen3-ASR](https://huggingface.co/Qwen/Qwen3-ASR-1.7B), running on your
-  machine. Long recordings (up to 2 hours / 500 MB) are chunked automatically.
-- **Upload or record.** `.wav`, `.mp3`, `.m4a`, `.webm`, `.ogg`, and `.flac`, or
-  record straight from the browser with a live waveform.
-- **Speaker labels (optional).** Diarization with
-  [pyannote](https://huggingface.co/pyannote/speaker-diarization-community-1)
-  produces `Speaker 1`, `Speaker 2`, and so on.
-- **Remembered speakers (optional).** Save voiceprints locally so known people are
-  recognized in future recordings.
-- **Notes.** Write Markdown notes by hand or generate them from templates such as
-  meeting summary, action items, key decisions, and follow-up email. Edit them in
-  a rich Markdown editor.
-- **Bring your own LLM.** OpenRouter, OpenAI, Anthropic, or any
-  OpenAI-compatible endpoint such as Ollama, LM Studio, or vLLM.
-- **Review workspace.** Built-in audio player with seek and playback speed, a
-  transcript that follows playback, and downloads for audio, transcript, and
-  notes.
-- **English and 中文** interface.
-
-## Quick start
-
-**You need:** [uv](https://docs.astral.sh/uv/), [ffmpeg](https://ffmpeg.org/) on
-your `PATH`, and [Node.js](https://nodejs.org/) 20+.
-
-Finch runs as **three processes**, so open three terminals.
-
-```bash
-# One-time setup
-cp .env.example .env
-(cd backend && uv sync)
-(cd frontend && cp .env.local.example .env.local && npm install)
+```sh
+cd frontend
+npm ci
+npm run desktop
 ```
 
-| Terminal | Command | What it does |
-|----------|---------|--------------|
-| 1. API | `cd backend && uv run uvicorn app.main:app --reload` | Receives uploads, serves data |
-| 2. Worker | `cd backend && uv run huey_consumer app.domains.jobs.queue.huey -w 1` | Runs transcription and AI note generation |
-| 3. Web app | `cd frontend && npm run dev` | The UI at http://localhost:3000 |
+For a native bundle, run `npm run package -- --bundles app` on macOS or `npm run package -- --bundles nsis` on Windows. See [build and release notes](docs/quickstart.md) before distribution.
 
-> **Stuck on "Preparing" or "Queued"?** The worker (terminal 2) isn't running.
-> The API only adds jobs to a queue; the worker processes them.
+## Use Finch
 
-The first transcription downloads the speech model, so it takes a while.
+1. Choose **Record** or **Import**. Select **Save** to keep the recording local.
+2. Open **Settings → Transcription** and click **Add profile**. Give the profile a name, enter the base URL, model ID, and API key, then choose **Save & use**.
+3. Choose **Transcribe** on a recording, or **Save & transcribe** for new audio. Local speaker separation is on by default. Finch sends a separate request per speaker turn. You can disable this in **Settings → Speakers**.
+4. Open **Notes** to write a blank note. Create a profile in **Settings → AI model** to generate summaries, action items, decisions, or follow-up emails.
 
-## Optional features
+Use **Add profile** to add more endpoints or models. Transcription and AI notes each remember their own active profile. [Manage API profiles](docs/quickstart.md#manage-api-profiles)
 
-Turn these on in **Settings** in the app.
+Use ⌘ on Mac or Ctrl on Windows with N to record, O to import, F to search, comma for preferences, and S to save a note. Space toggles playback and the arrow keys skip 15 seconds when focus is outside controls.
 
-| Feature | Extra step |
-|---------|-----------|
-| AI notes | Settings → LLM provider: pick a provider and enter an API key (or a local Ollama URL) |
-| Speaker labels | Put `HF_TOKEN=hf_...` in `.env`, accept the [pyannote model terms](https://huggingface.co/pyannote/speaker-diarization-community-1), then enable in Settings → Transcription. See [diarization](docs/diarization.md) |
-| Speaker names | Requires speaker labels. Enable in Settings → Voiceprint profiles. See [voiceprints](docs/voiceprint-profiles.md) |
-
-## Troubleshooting
-
-| Problem | Fix |
-|---------|-----|
-| Job stays on "Preparing" / "Queued" | Start the worker (terminal 2) |
-| `ERR_CONNECTION_REFUSED` on `:8000` | Start the API (terminal 1) |
-| `ffmpeg is not installed` | `brew install ffmpeg` |
-| `403` / `gated repo` | Accept the pyannote terms with the same Hugging Face account as your `HF_TOKEN` |
-
-More in [docs/quickstart.md](docs/quickstart.md#troubleshooting).
-
-## Privacy
-
-Audio never leaves your machine. LLM features send transcript text to the provider
-you configured, and only when you run them. API keys and settings are stored
-locally in SQLite.
-
-## Documentation
-
-- [Quickstart](docs/quickstart.md): setup, API usage, troubleshooting
-- [Features and roadmap](docs/features.md): what works today and what doesn't yet
-- [Diarization](docs/diarization.md) · [Voiceprints](docs/voiceprint-profiles.md) · [Long audio](docs/long-audio.md)
-- [Architecture](docs/architecture.md) · [Backend modules](docs/modules.md)
-
-## Tech stack
-
-| Layer | Choice |
-|-------|--------|
-| Backend | Python 3.13, FastAPI, SQLAlchemy, Alembic, SQLite |
-| Jobs | Huey worker with a SQLite-backed queue |
-| Speech | Qwen3-ASR, pyannote (diarization and speaker embeddings), ffmpeg |
-| Frontend | React, TanStack Start / Router / Query, Vite, MDXEditor, react-i18next |
-
-## Contributing
-
-Issues and pull requests are welcome. Please open an issue first for larger
-changes. [docs/architecture.md](docs/architecture.md) and
-[docs/modules.md](docs/modules.md) describe how the backend is organized.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+[Speaker setup](docs/diarization.md) · [User guide](docs/features.md) · [Architecture](docs/architecture.md) · [License](LICENSE)

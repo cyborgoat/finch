@@ -1,0 +1,59 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Finch",
+  "identifier": "com.cyborgoat.finch",
+  "version": "0.2.0",
+  "build": {
+    "beforeDevCommand": "node scripts/sidecar.mjs && npm run dev",
+    "beforeBuildCommand": "node scripts/sidecar.mjs && npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Finch",
+        "width": 1216,
+        "height": 790,
+        "minWidth": 800,
+        "minHeight": 540
+      }
+    ],
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "main",
+          "windows": ["main"],
+          "permissions": [
+            "core:default",
+            "core:window:allow-destroy",
+            "dialog:allow-open",
+            "dialog:allow-save",
+            "dialog:allow-message"
+          ]
+        }
+      ],
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPDATA/audio/*", "$APPDATA/staging/*"]
+      },
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' asset: http://asset.localhost https://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "externalBin": ["bin/ffmpeg"],
+    "resources": ["models/*", "FFmpeg-LGPL.txt"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "14.2",
+      "entitlements": "Entitlements.plist"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+Speaker segmentation: pyannote/segmentation-3.0, copyright 2022 CNRS, MIT (pyannote-LICENSE.txt).
+Speaker embedding: ERes2Net Base from ModelScope 3D-Speaker, Apache 2.0 (Apache-2.0.txt).
+https://github.com/modelscope/3D-Speaker
+ONNX conversion and runtime: k2-fsa/sherpa-onnx, Apache 2.0.
+https://github.com/k2-fsa/sherpa-onnx
+The model sources and file checksums are recorded in manifest.json.

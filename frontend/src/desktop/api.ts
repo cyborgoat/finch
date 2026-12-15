@@ -1,0 +1,143 @@
+import { invoke } from "@tauri-apps/api/core"
+import { createContext, useContext, useCallback } from "react"
+import { QueryClient } from "@tanstack/react-query"
+import { toast } from "sonner"
+export type AudioData = { file: string; duration: number; peaks: number[] }
+export type Note = { id: string; title: string; body: string; model: string }
+export type Job = {
+  kind: string
+  status: "running" | "completed" | "cancelled" | "failed"
+  error: string | null
+  progress: number
+  started: number
+  stage: "speakers" | "prepare" | "turns" | "chunks" | "note"
+  parts: [number, number] | null
+  model: string
+}
+export type Segment = {
+  start: number
+  end: number
+  speaker: string | null
+  text: string
+}
+export type Summary = {
+  id: string
+  title: string
+  created: number
+  audio: Pick<AudioData, "duration">
+  job: Job | null
+  ready: boolean
+}
+export type RecordingData = Omit<Summary, "ready" | "audio"> & {
+  audio: AudioData
+  notes: Note[]
+  transcript: { text: string; language: string | null; segments: Segment[] }
+}
+export type Config = {
+  id: string
+  name: string
+  protocol: string
+  credential: string | null
+  url: string
+  model: string
+  keyed: boolean
+  format: string
+}
+export type Settings = {
+  language: string
+  output: string
+  name: string
+  format: string
+  style: string
+  autosave: boolean
+  diarization: boolean
+  match_voice: boolean
+  speech: Config[]
+  llm: Config[]
+}
+export type Category = "speech" | "llm"
+export type Tab = Category | "general" | "notes" | "speakers"
+type Id = { id: string }
+type Connection = { kind: Category; config: Config; key: string | null }
+type Commands = {
+  settings: [void, Settings]
+  preferences: [{ prefs: Settings }, void]
+  library: [void, Summary[]]
+  detail: [Id, RecordingData]
+  rename: [Id & { title: string }, void]
+  speaker: [Id & { old: string; name: string }, void]
+  delete_recording: [Id, void]
+  save_note: [Id & { note: Note }, string]
+  delete_note: [Id & { note: string }, void]
+  import_audio: [{ path: string }, AudioData]
+  save_audio: [{ file: string; title: string }, string]
+  discard_audio: [{ file: string }, void]
+  edit_audio: [
+    Id & {
+      edit: { start: number; end: number; replace: boolean; silence: boolean }
+    },
+    string,
+  ]
+  export_file: [Id & { kind: string; path: string }, void]
+  voice_status: [
+    void,
+    {
+      enrolled: boolean
+      stale: boolean
+      version: string
+      segmentation: string
+      embedding: string
+    },
+  ]
+  enroll_voice: [{ file: string }, void]
+  remove_voice: [void, void]
+  start_capture: [{ system: boolean }, void]
+  pause_capture: [{ paused: boolean }, void]
+  stop_capture: [void, AudioData]
+  meter: [void, [number, number]]
+  process: [Id & { kind: string; profile?: Config }, void]
+  cancel: [Id, void]
+  save_config: [Connection, Settings]
+  select_profile: [Id & { kind: Category }, Settings]
+  delete_profile: [Id & { kind: Category }, Settings]
+  test_config: [Connection, void]
+}
+export function call<K extends keyof Commands>(
+  cmd: K,
+  ...args: Commands[K][0] extends void ? [] : [Commands[K][0]]
+) {
+  return invoke<Commands[K][1]>(
+    cmd,
+    args[0] as Record<string, unknown> | undefined,
+  )
+}
+export const client = new QueryClient({
+  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+})
+export function refresh(id?: string) {
+  void client.invalidateQueries({ queryKey: ["library"] })
+  if (id) void client.invalidateQueries({ queryKey: ["detail", id] })
+}
+export const report = (e: unknown) => {
+  toast.error(String(e))
+}
+export const Locale = createContext("en")
+export function useText() {
+  const lang = useContext(Locale)
+  return useCallback(
+    (en: string, zh: string) => (lang === "zh" ? zh : en),
+    [lang],
+  )
+}
+export function clock(seconds: number) {
+  const s = Math.max(0, Math.floor(seconds || 0))
+  return [
+    ...(s >= 3600 ? [Math.floor(s / 3600)] : []),
+    Math.floor(s / 60) % 60,
+    s % 60,
+  ]
+    .map((v) => String(v).padStart(2, "0"))
+    .join(":")
+}
+export const mac = navigator.userAgent.includes("Macintosh")
+export const mod = mac ? "⌘" : "Ctrl+"

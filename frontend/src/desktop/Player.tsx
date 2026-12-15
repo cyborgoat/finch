@@ -1,0 +1,294 @@
+import { Progress } from "./Progress"
+import { useEffect, useRef, useState } from "react"
+import { convertFileSrc } from "@tauri-apps/api/core"
+import {
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Scissors,
+  AudioLines,
+} from "lucide-react"
+import { confirm } from "@tauri-apps/plugin-dialog"
+import { call, clock, type AudioData, type RecordingData, useText } from "./api"
+import { shouldIgnoreKeyboardShortcut } from "@/lib/keyboardShortcuts"
+import { Icon, Modal } from "./controls"
+
+export function Player({
+  audio,
+  seek,
+  update,
+  edit,
+  disabled = false,
+}: {
+  audio: AudioData
+  seek?: { at: number }
+  update?: (n: number) => void
+  edit?: () => void
+  disabled?: boolean
+}) {
+  const player = useRef<HTMLAudioElement>(null)
+  const t = useText()
+  const [time, setTime] = useState(0),
+    [playing, setPlaying] = useState(false),
+    [rate, setRate] = useState(1),
+    [broken, fail] = useState(false)
+  const duration = audio.duration
+  useEffect(() => {
+    const el = player.current!
+    if (seek) {
+      el.currentTime = seek.at
+      void el.play().catch(() => fail(true))
+    }
+  }, [seek])
+  useEffect(() => {
+    if (!update) return
+    function key(e: KeyboardEvent) {
+      if (
+        document.querySelector("dialog[open]") ||
+        shouldIgnoreKeyboardShortcut(e) ||
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey
+      )
+        return
+      const el = player.current!
+      if (e.code === "Space") {
+        e.preventDefault()
+        if (el.paused) void el.play().catch(() => fail(true))
+        else el.pause()
+      }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault()
+        el.currentTime += e.key === "ArrowLeft" ? -15 : 15
+      }
+    }
+    document.addEventListener("keydown", key)
+    return () => document.removeEventListener("keydown", key)
+  }, [update])
+  const bars = Array.from({ length: 190 }, (_, i) =>
+    Math.max(
+      ...audio.peaks.slice(
+        Math.floor((i * 1024) / 190),
+        Math.floor(((i + 1) * 1024) / 190),
+      ),
+    ),
+  )
+  const maximum = Math.max(...bars, 0.01)
+  return (
+    <div className="player">
+      <audio
+        ref={player}
+        src={convertFileSrc(audio.file)}
+        onTimeUpdate={(e) => {
+          setTime(e.currentTarget.currentTime)
+          update?.(e.currentTarget.currentTime)
+        }}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onError={() => fail(true)}
+      />
+      <div className="wave">
+        {bars.map((n, i) => (
+          <i
+            key={i}
+            className={i / 190 <= time / duration ? "played" : ""}
+            style={{
+              height: Math.max(4, 100 * Math.pow(n / maximum, 0.65)) + "%",
+            }}
+          />
+        ))}
+        <input
+          aria-label={t("Seek", "跳转")}
+          type="range"
+          min={0}
+          max={duration}
+          step=".01"
+          value={time}
+          onChange={(e) => {
+            player.current!.currentTime = Number(e.target.value)
+            setTime(Number(e.target.value))
+          }}
+        />
+      </div>
+      <div className="transport">
+        <span>
+          {clock(time)} <em>/ {clock(duration)}</em>
+        </span>
+        <div>
+          <Icon
+            label={t("Back 15 seconds", "后退 15 秒")}
+            onClick={() => (player.current!.currentTime -= 15)}
+          >
+            <RotateCcw />
+          </Icon>
+          <button
+            className="play"
+            aria-label={playing ? t("Pause", "暂停") : t("Play", "播放")}
+            onClick={() =>
+              playing
+                ? player.current!.pause()
+                : void player.current!.play().catch(() => fail(true))
+            }
+          >
+            {playing ? (
+              <Pause fill="currentColor" />
+            ) : (
+              <Play fill="currentColor" />
+            )}
+          </button>
+          <Icon
+            label={t("Forward 15 seconds", "前进 15 秒")}
+            onClick={() => (player.current!.currentTime += 15)}
+          >
+            <RotateCw />
+          </Icon>
+        </div>
+        <div>
+          <select
+            className="rate"
+            value={rate}
+            aria-label={t("Playback speed", "播放速度")}
+            onChange={(e) => {
+              player.current!.playbackRate = Number(e.target.value)
+              setRate(Number(e.target.value))
+            }}
+          >
+            {[0.5, 0.75, 1, 1.25, 1.5, 2, 5].map((v) => (
+              <option key={v} value={v}>
+                {v}×
+              </option>
+            ))}
+          </select>
+          {edit && (
+            <Icon
+              disabled={disabled}
+              label={t("Edit audio", "编辑音频")}
+              onClick={() => {
+                player.current?.pause()
+                edit()
+              }}
+            >
+              <Scissors />
+            </Icon>
+          )}
+        </div>
+      </div>
+      {broken && (
+        <p className="danger">
+          {t(
+            "Cannot play this audio. Check that the file is available.",
+            "无法播放，请确认音频文件存在。",
+          )}
+        </p>
+      )}
+    </div>
+  )
+}
+export function EditAudio({
+  r,
+  close,
+  done,
+}: {
+  r: RecordingData
+  close: () => void
+  done: (id: string) => void
+}) {
+  const [start, left] = useState(0),
+    [end, right] = useState(r.audio.duration),
+    [silence, toggle] = useState(false)
+  const [seek, jump] = useState<{ at: number }>(),
+    [busy, set] = useState(false),
+    [error, fail] = useState("")
+  const t = useText()
+  async function submit(replace: boolean) {
+    if (
+      replace &&
+      !(await confirm(
+        t(
+          "Replace the audio and clear its transcript? Existing notes will be kept.",
+          "替换音频并清除转写文本？已有笔记将保留。",
+        ),
+        { kind: "warning" },
+      ))
+    )
+      return
+    fail("")
+    set(true)
+    try {
+      done(
+        await call("edit_audio", {
+          id: r.id,
+          edit: { start, end, silence, replace },
+        }),
+      )
+    } catch (e) {
+      fail(String(e))
+      set(false)
+    }
+  }
+  return (
+    <Modal
+      title={t("Edit audio", "编辑音频")}
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      <div className="stack">
+        <Player audio={r.audio} seek={seek} />
+        <div className="row">
+          <label>
+            {t("Start (seconds)", "开始（秒）")}
+            <input
+              type="number"
+              min={0}
+              max={end - 0.5}
+              step=".1"
+              value={start}
+              onChange={(e) => left(Number(e.target.value))}
+            />
+          </label>
+          <label>
+            {t("End (seconds)", "结束（秒）")}
+            <input
+              type="number"
+              max={r.audio.duration}
+              min={start + 0.5}
+              step=".1"
+              value={end}
+              onChange={(e) => right(Number(e.target.value))}
+            />
+          </label>
+        </div>
+        <button onClick={() => jump({ at: start })}>
+          <AudioLines />
+          {t("Play from start point", "从起点播放")}
+        </button>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={silence}
+            onChange={(e) => toggle(e.target.checked)}
+          />
+          {t("Remove silence", "移除静音")}
+        </label>
+        {error && <span className="danger">{error}</span>}
+        {busy && (
+          <Progress label={t("Processing audio edits", "正在处理音频编辑")} />
+        )}
+        <footer>
+          <button disabled={busy} onClick={() => void submit(true)}>
+            {t("Replace", "替换")}
+          </button>
+          <button
+            disabled={busy}
+            className="primary"
+            onClick={() => void submit(false)}
+          >
+            {t("Save as new", "另存为新录音")}
+          </button>
+        </footer>
+      </div>
+    </Modal>
+  )
+}
