@@ -41,9 +41,11 @@ FINCH_THREADS=4 FINCH_SHIFT=0.3 cargo test --locked --manifest-path frontend/src
 
 For a shorter speaker regression test, set `FINCH_TEST_MEETING` to the original `voices.wav`. The test checks for four speakers and compares the first utterance against later turns without using your enrolled voiceprint.
 
-To include speech recognition, start Ollama on port 11434 with the exact model tag above installed. The benchmark uses an isolated temporary library and sends the fixture to the loopback transcription endpoint. Leave `FINCH_PRECISE` and `FINCH_CONCURRENCY` unset for the Fast default.
+To include speech recognition, start [your local Ollama service](local-ollama.md) with a speech model installed. Set the base URL and exact model ID for your installation. These example environment variables affect only the benchmark. The benchmark uses an isolated temporary library and sends the fixture to the loopback transcription endpoint. Leave `FINCH_PRECISE` and `FINCH_CONCURRENCY` unset for the Fast default.
 
 ```sh
+export FINCH_BENCH_BASE_URL="http://127.0.0.1:11434/v1"
+export FINCH_BENCH_MODEL="frozenlab/qwen3-asr:0.6b"
 export FINCH_BENCH_WAV="$work/meeting.wav"
 cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml ollama_benchmark -- --ignored --nocapture
 FINCH_PRECISE=1 cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml ollama_benchmark -- --ignored --nocapture

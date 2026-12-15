@@ -10,6 +10,8 @@ Finch is a Tauri 2 desktop app. Your library lives on your computer. Record from
 
 **Transcription sends audio to the speech API you choose.** Generating a note sends transcript text and relevant writing preferences to your language model API. Each connection is optional. Finch bundles CPU models for local speaker separation and an optional personal voiceprint. Speech recognition and text generation use only the APIs you configure.
 
+**Working offline?** [Configure local transcription and AI notes with Ollama](docs/local-ollama.md). You choose the address and model for each profile. After setup, both can run on this computer without an internet connection.
+
 ## Run from source
 
 Install Node.js 22.12+ and stable Rust, then follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Use macOS 14.2 or later with Xcode, or Windows 10/11 x64 with Visual Studio C++ Build Tools, the Windows SDK, and WebView2.
@@ -25,9 +27,9 @@ For a native bundle, run `npm run package -- --bundles app` on macOS or `npm run
 ## Use Finch
 
 1. Choose **Record** or **Import**. Select **Save** to keep the recording local.
-2. Open **Settings → Transcription** and click **Add profile**. Give the profile a name, enter the base URL, model ID, and API key, then choose **Save & use**.
+2. Open **Settings → Models → Transcription** and click **Add profile**. Give the profile a name, enter the base URL, model ID, and API key, then choose **Save & use**.
 3. Choose **Transcribe** on a recording, or **Save & transcribe** for new audio. Fast mode previews text while Finch identifies speakers locally. An ≈ marks estimated timing. Check these boundaries against the audio before quoting a speaker.
-4. Open **Notes** to write a blank note. Create a profile in **Settings → AI model** to generate summaries, action items, decisions, or follow-up emails.
+4. Open **Notes** to write a blank note. Create a profile in **Settings → Models → AI model** to generate notes with eight built-in templates or [create your own](docs/features.md#make-a-template).
 
 Save multiple profiles and switch speech recognition and AI notes independently. See [OpenRouter and local Ollama setup](docs/quickstart.md#connect-a-speech-api) for the exact base URLs and model IDs.
 

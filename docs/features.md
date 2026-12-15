@@ -17,7 +17,17 @@ Choose **Save** to keep the recording local. **Save & transcribe** saves it and 
 
 ## Write and export
 
-Open **Notes** beside the transcript. At narrower widths, switch between tabs. Each recording can have multiple Markdown notes. Start a blank note offline, or choose an AI profile to generate a meeting summary, action items, key decisions or a follow-up email from the saved transcript. Review names and edits before sending transcript text to the model.
+Open **Notes** to write Markdown. In a wide window, drag the divider to adjust the space beside the transcript. At smaller widths, **Notes** and **Transcript** switch views. Choose **Expand note** to hide the sidebar and player for a full-width writing surface. **Restore layout** brings them back without closing the note.
+
+Each recording can have multiple notes. Choose **Blank note** to write offline. Choose **Browse templates** on an empty page or **Templates** beside an existing note to preview the instructions. Select the AI profile, choose **Generate note** and review the destination before confirming. Finch sends the saved transcript, template instructions and relevant writing preferences to that model.
+
+### Make a template
+
+Choose **Settings → Notes → Manage note templates** or **Notes → Templates**. Browse meeting summaries, action items, key decisions, follow-up emails, project updates, interview insights, study notes and open questions. You can browse and edit templates without an AI profile.
+
+Select **New template** or duplicate an existing template. Name it and describe the desired output. For example, try “List each customer request, the reason behind it and any promised next step. Group by customer.” Finch appends the transcript automatically. Place `{{TRANSCRIPT}}` once in the instructions to position it yourself. **Save template** adds it to **My templates** on this computer. You can edit or delete your copies without changing existing notes.
+
+### Preferences and exports
 
 Use **Settings → Notes** for output language, summary style, format and autosave. Export WAV audio, a TXT transcript or a saved Markdown note from the toolbar. Deleting a recording removes the managed audio, transcript, notes and cached analysis from the library. Exported copies and data already received by a provider are separate.
 

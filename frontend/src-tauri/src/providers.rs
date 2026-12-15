@@ -214,13 +214,7 @@ pub async fn test_config(
     Ok(())
 }
 fn prompt(kind: &str, p: &Settings, transcript: &str) -> Result<String> {
-    let template = match kind {
-        "meeting_summary" => include_str!("../prompts/meeting_summary.md"),
-        "follow_up_email" => include_str!("../prompts/follow_up_email.md"),
-        "action_items" => include_str!("../prompts/action_items.md"),
-        "key_decisions" => include_str!("../prompts/key_decisions.md"),
-        _ => return Err("Unknown note template".into()),
-    };
+    let template = crate::templates::render(kind, p, transcript)?;
     let language = if p.output == "zh" {
         "Chinese"
     } else {
@@ -234,10 +228,7 @@ fn prompt(kind: &str, p: &Settings, transcript: &str) -> Result<String> {
     } else {
         String::new()
     };
-    Ok(format!(
-        "Write in {language}. {style}\n{}",
-        template.replace("{{TRANSCRIPT}}", transcript)
-    ))
+    Ok(format!("Write in {language}. {style}\n{}", template))
 }
 fn parse_note(value: &str, model: &str) -> Result<Note> {
     let mut body = value.trim();

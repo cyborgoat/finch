@@ -47,7 +47,9 @@ export type Config = {
   keyed: boolean
   format: string
 }
+export type Template = { id: string; name: string; body: string }
 export type Settings = {
+  templates: Template[]
   language: string
   output: string
   name: string
@@ -65,6 +67,9 @@ type Id = { id: string }
 type Connection = { kind: Category; config: Config; key: string | null }
 type Commands = {
   settings: [void, Settings]
+  built_in_templates: [void, Template[]]
+  save_template: [{ item: Template }, Settings]
+  delete_template: [Id, Settings]
   preferences: [{ prefs: Settings }, void]
   library: [void, Summary[]]
   detail: [Id, RecordingData]

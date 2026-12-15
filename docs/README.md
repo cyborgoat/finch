@@ -6,6 +6,7 @@ Finch runs on macOS and Windows. Recording, playback, editing, manual notes and 
 
 | I want to… | Guide |
 | --- | --- |
+| Keep speech recognition and AI notes on my computer | [Offline setup with Ollama](local-ollama.md) |
 | Run the app, connect OpenRouter or Ollama, or fix a failed connection test | [Setup and API profiles](quickstart.md) |
 | Record a meeting, review a transcript or export notes | [Recording and review](features.md) |
 | Choose Fast or Precise, interpret progress or retry a job | [Long recordings](long-audio.md) |

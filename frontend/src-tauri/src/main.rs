@@ -4,6 +4,7 @@ mod capture;
 mod media;
 mod speakers;
 mod store;
+mod templates;
 use store::*;
 use tauri::{Manager, State};
 mod profiles;
@@ -15,6 +16,7 @@ fn settings(db: State<Store>) -> Result<Settings> {
 #[tauri::command]
 fn preferences(db: State<Store>, mut prefs: Settings) -> Result<()> {
     db.update_settings(|current| {
+        prefs.templates = std::mem::take(&mut current.templates);
         prefs.speech = std::mem::take(&mut current.speech);
         prefs.llm = std::mem::take(&mut current.llm);
         *current = prefs;
@@ -102,6 +104,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             settings,
             preferences,
+            templates::built_in_templates,
+            templates::save_template,
+            templates::delete_template,
             library,
             detail,
             rename,

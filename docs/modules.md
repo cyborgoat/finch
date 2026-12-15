@@ -27,6 +27,8 @@ Paths are relative to [frontend](../frontend/). Start with the [architecture](ar
 | [alignment.rs](../frontend/src-tauri/src/alignment.rs) | Qwen output cleanup, response timing, speaker overlap and estimated splits |
 | [speakers.rs](../frontend/src-tauri/src/speakers.rs) | Local segmentation, clustering, enrollment, voice matching and WAV slicing |
 
+[templates.rs](../frontend/src-tauri/src/templates.rs) exposes the bundled prompts, persists custom instructions and inserts the transcript. [Templates.tsx](../frontend/src/desktop/Templates.tsx) provides preview, editing and selection.
+
 ## Packaging
 
 [tauri.conf.json](../frontend/src-tauri/tauri.conf.json) defines the window, asset scope, bundle resources and FFmpeg sidecar. [sidecar.mjs](../frontend/scripts/sidecar.mjs) stages FFmpeg and checks the [model manifest](../frontend/src-tauri/models/manifest.json). [build.rs](../frontend/src-tauri/build.rs) compiles the macOS capture bridge. See [build and test](quickstart.md#build-and-test).

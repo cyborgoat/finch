@@ -118,6 +118,8 @@ pub struct Config {
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
+    #[serde(default)]
+    pub templates: Vec<crate::templates::Template>,
     #[serde(default = "enabled")]
     pub diarization: bool,
     #[serde(default)]
@@ -139,6 +141,7 @@ fn enabled() -> bool {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            templates: vec![],
             diarization: true,
             match_voice: false,
             language: "en".into(),

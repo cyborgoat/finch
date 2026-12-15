@@ -1,6 +1,14 @@
-import { QuickProfile } from "./Profiles"
+import { Templates } from "./Templates"
 import { lazy, Suspense, useState, useEffect, useCallback } from "react"
-import { Plus, NotebookPen, Trash2, Sparkles, FileText } from "lucide-react"
+import {
+  Plus,
+  NotebookPen,
+  Trash2,
+  LayoutTemplate,
+  FileText,
+  Maximize2,
+  Minimize2,
+} from "lucide-react"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import {
   type RecordingData,
@@ -11,7 +19,7 @@ import {
   refresh,
   report,
 } from "./api"
-import { Icon, Menu } from "./controls"
+import { Icon } from "./controls"
 const Editor = lazy(() =>
   import("@/components/documents/MdxEditorCore").then((m) => ({
     default: m.InitializedMDXEditor,
@@ -61,6 +69,8 @@ export function Notes({
   settings,
   editor,
   guard,
+  expanded,
+  expand,
 }: {
   r: RecordingData
   prefs: Settings
@@ -70,8 +80,11 @@ export function Notes({
   settings: () => void
   editor: ReturnType<typeof useDraft>
   guard: () => Promise<boolean>
+  expanded: boolean
+  expand: () => void
 }) {
   const t = useText()
+  const [templates, showTemplates] = useState(false)
   const { draft, change, persist, saving } = editor
   const current = draft?.note.id === note?.id ? draft?.note : note
   const update = (patch: Partial<Note>) => {
@@ -110,52 +123,66 @@ export function Notes({
         <FileText />
         {t("Blank note", "空白笔记")}
       </button>
-      {prefs.llm[0]?.model ? (
-        <>
-          <QuickProfile kind="llm" profiles={prefs.llm} />
-          <small>
-            {t("Generate with", "生成模型")} {prefs.llm[0]?.model}
-          </small>
-          {[
-            ["meeting_summary", t("Meeting summary", "会议摘要")],
-            ["action_items", t("Action items", "待办事项")],
-            ["key_decisions", t("Key decisions", "关键决策")],
-            ["follow_up_email", t("Follow-up email", "跟进邮件")],
-          ].map(([kind, label]) => (
-            <button
-              key={kind}
-              disabled={!r.transcript.text || r.job?.status === "running"}
-              onClick={() =>
-                void guard().then((ok) => {
-                  if (ok) generate(kind)
-                })
-              }
-            >
-              <Sparkles />
-              {label}
-            </button>
-          ))}
-          {!r.transcript.text && (
-            <small>
-              {t("Transcribe first to generate notes.", "先转写，再生成笔记。")}
-            </small>
-          )}
-        </>
-      ) : (
-        <button onClick={settings}>
-          <Sparkles />
-          {t("Set up AI notes", "配置 AI 笔记")}
-        </button>
-      )}
+      <button onClick={() => showTemplates(true)}>
+        <LayoutTemplate />
+        {t("Browse templates", "浏览模板")}
+      </button>
     </>
   )
   return (
     <aside className="notes">
+      {templates && (
+        <Templates
+          prefs={prefs}
+          close={() => showTemplates(false)}
+          setup={settings}
+          unavailable={
+            !r.transcript.text
+              ? t("Transcribe first to generate notes.", "先转写，再生成笔记。")
+              : r.job?.status === "running"
+                ? t(
+                    "Wait for the current job to finish.",
+                    "请等待当前任务完成。",
+                  )
+                : ""
+          }
+          generate={async (kind) => {
+            if (await guard()) {
+              showTemplates(false)
+              generate(kind)
+            }
+          }}
+        />
+      )}
       <header>
         <h2>{t("Notes", "笔记")}</h2>
-        <Menu label={t("New note", "新建笔记")} icon={<Plus />}>
-          {options}
-        </Menu>
+        {current && (
+          <button
+            className="link templatesLink"
+            onClick={() => showTemplates(true)}
+          >
+            <LayoutTemplate />
+            {t("Templates", "模板")}
+          </button>
+        )}
+        <Icon
+          label={
+            expanded
+              ? t("Restore layout", "恢复布局")
+              : t("Expand note", "展开笔记")
+          }
+          onClick={expand}
+        >
+          {expanded ? <Minimize2 /> : <Maximize2 />}
+        </Icon>
+        {current && (
+          <Icon
+            label={t("Blank note", "空白笔记")}
+            onClick={() => void create().catch(report)}
+          >
+            <Plus />
+          </Icon>
+        )}
       </header>
       {current ? (
         <>

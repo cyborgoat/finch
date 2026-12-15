@@ -7,7 +7,7 @@ npm ci
 npm run desktop
 ```
 
-The desktop command starts Vite and the native shell together. It also stages FFmpeg. Use **Settings → Transcription** and **Settings → AI model** to configure optional endpoints. No credentials are required to build Finch.
+The desktop command starts Vite and the native shell together. It also stages FFmpeg. Use **Settings → Models → Transcription** and **Settings → Models → AI model** to configure optional endpoints. No credentials are required to build Finch.
 
 ## Checks and packaging
 

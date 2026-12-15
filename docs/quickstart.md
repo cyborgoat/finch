@@ -10,9 +10,11 @@ npm run desktop
 
 The desktop shell starts Vite during development. Running Vite alone cannot access the library. You can record, import, identify speakers and write notes before adding any API profiles.
 
+For a fully local setup, follow [Run Finch offline with Ollama](local-ollama.md) to start the service and configure both speech and AI notes.
+
 ## Manage API profiles
 
-Open **Settings → Transcription** or **Settings → AI model** and select **Add profile** in the upper right. Give the profile a unique name within that category, then enter its base URL, model ID, and API key. **Save & use** makes it active. Existing single connections appear as profiles automatically.
+Open **Settings → Models → Transcription** or **Settings → Models → AI model** and select **Add profile** in the upper right. Give the profile a unique name within that category, then enter its base URL, model ID, and API key. **Save & use** makes it active. Existing single connections appear as profiles automatically.
 
 The list marks the current profile as **Active**. Choose **Use profile** on another row to switch immediately. You can also switch when reviewing new audio, before transcribing a saved recording, or when creating an AI note. Switches apply to future requests. Transcription and AI notes remember their selections independently.
 
@@ -36,7 +38,7 @@ If supported by your provider, select `verbose_json` for timestamps, `diarized_j
 
 ## Connect an AI model
 
-In **Settings → AI model**, Finch defaults to OpenAI Chat Completions and appends `/chat/completions` to the base URL. For the native Anthropic API, select **Advanced → API format → Anthropic Messages** and enter `https://api.anthropic.com`. Finch appends `/v1/messages`.
+In **Settings → Models → AI model**, Finch defaults to OpenAI Chat Completions and appends `/chat/completions` to the base URL. For the native Anthropic API, select **Advanced → API format → Anthropic Messages** and enter `https://api.anthropic.com`. Finch appends `/v1/messages`.
 
 ## Test and save
 

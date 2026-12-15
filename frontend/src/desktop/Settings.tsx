@@ -1,13 +1,13 @@
 import { Connection, discardChanges } from "./Profiles"
+import { Templates } from "./Templates"
 import { Voices } from "./Voices"
 import { useState } from "react"
 import {
   UsersRound,
-  AudioLines,
+  Cpu,
   SlidersHorizontal,
-  Sparkles,
+  LayoutTemplate,
   NotebookPen,
-  Check,
 } from "lucide-react"
 import { call, client, type Settings, type Tab, useText } from "./api"
 import { Modal } from "./controls"
@@ -21,6 +21,7 @@ export function Preferences({
   initial: Tab
   close: () => void
 }) {
+  const [templates, showTemplates] = useState(false)
   const [dirty, markDirty] = useState(false)
   const [locked, lock] = useState(false)
   const [tab, setTab] = useState<Tab>(initial)
@@ -35,9 +36,9 @@ export function Preferences({
   }
   const tabs = [
     ["general", t("General", "通用"), SlidersHorizontal],
-    ["speech", t("Transcription", "转写"), AudioLines],
+    ["speech", t("Models", "模型"), Cpu],
     ["speakers", t("Speakers", "说话人"), UsersRound],
-    ["llm", t("AI model", "AI 模型"), Sparkles],
+
     ["notes", t("Notes", "笔记"), NotebookPen],
   ] as const
   const langs = [
@@ -72,15 +73,16 @@ export function Preferences({
           {tabs.map(([id, title, Symbol]) => (
             <button
               key={id}
-              className={tab === id ? "active" : ""}
+              className={
+                tab === id || (id === "speech" && tab === "llm") ? "active" : ""
+              }
               disabled={locked}
-              onClick={() => void leave(id)}
+              onClick={() =>
+                void leave(id === "speech" && tab === "llm" ? tab : id)
+              }
             >
               <Symbol />
               {title}
-              {(id === "speech" || id === "llm") && prefs[id].length > 0 && (
-                <Check />
-              )}
             </button>
           ))}
         </nav>
@@ -91,13 +93,33 @@ export function Preferences({
           {tab === "speakers" ? (
             <Voices prefs={prefs} lock={lock} />
           ) : tab === "speech" || tab === "llm" ? (
-            <Connection
-              profiles={prefs[tab]}
-              kind={tab}
-              lock={lock}
-              dirty={dirty}
-              markDirty={markDirty}
-            />
+            <>
+              <div
+                className="modelTabs"
+                role="group"
+                aria-label={t("Models", "模型")}
+              >
+                {(["speech", "llm"] as const).map((category) => (
+                  <button
+                    key={category}
+                    aria-pressed={category === tab}
+                    disabled={locked}
+                    onClick={() => void leave(category)}
+                  >
+                    {category === "speech"
+                      ? t("Transcription", "转写")
+                      : t("AI model", "AI 模型")}
+                  </button>
+                ))}
+              </div>
+              <Connection
+                profiles={prefs[tab]}
+                kind={tab}
+                lock={lock}
+                dirty={dirty}
+                markDirty={markDirty}
+              />
+            </>
           ) : (
             <div className="stack">
               {tab === "general" ? (
@@ -123,6 +145,16 @@ export function Preferences({
                 </>
               ) : (
                 <>
+                  <button onClick={() => showTemplates(true)}>
+                    <LayoutTemplate />
+                    {t("Manage note templates", "管理笔记模板")}
+                  </button>
+                  {templates && (
+                    <Templates
+                      prefs={prefs}
+                      close={() => showTemplates(false)}
+                    />
+                  )}
                   {select("output", t("Note language", "笔记语言"), langs)}
                   {select("style", t("Summary style", "摘要风格"), [
                     ["concise", t("Concise", "简短")],

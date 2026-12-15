@@ -23,7 +23,7 @@ The local `library.sqlite` database contains five tables.
 
 | Table | Contents and lifetime |
 | --- | --- |
-| `prefs` | Preferences and ordered speech and AI profile lists. The first entry in each list is active. |
+| `prefs` | Preferences, custom templates and ordered speech and AI profile lists. The first entry in each list is active. |
 | `library` | Recording metadata, audio reference, saved transcript, notes and latest job. A failed run preserves the saved result. |
 | `history` | Finished job snapshots, including available [timings](performance.md). Deleting a recording clears its history. |
 | `analysis` | Local speaker turns keyed by recording, audio revision, model manifest, analysis shift, matching preference, display name and language. Renames update cached labels. Replacing or removing a voiceprint invalidates the cache. |
@@ -35,4 +35,4 @@ Replacing audio or deleting a recording clears both processing caches. Treat the
 
 The bundled speaker models run through a statically linked sherpa-onnx runtime. The diarizer uses half the available parallelism, limited to one through four threads. Fast and Precise use window shift ratios of 0.3 and 0.1 respectively. Idle engines are released after about 15 minutes. See [speaker analysis and model upgrades](diarization.md).
 
-API keys and the optional model-tagged personal embedding use macOS Keychain or Windows Credential Manager. Rust checks the saved URL before reusing a key. Loopback endpoints bypass system proxies. Speech requests carry WAV audio. AI note requests use the saved transcript, relevant preferences and one of four bundled prompts. See [API setup](quickstart.md) and [voiceprint privacy](voiceprint-profiles.md).
+API keys and the optional model-tagged personal embedding use macOS Keychain or Windows Credential Manager. Rust checks the saved URL before reusing a key. Loopback endpoints bypass system proxies. Speech requests carry WAV audio. AI note requests use the saved transcript, relevant preferences and the selected built-in or custom template. See [API setup](quickstart.md) and [voiceprint privacy](voiceprint-profiles.md).

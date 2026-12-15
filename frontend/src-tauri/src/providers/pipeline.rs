@@ -580,6 +580,16 @@ mod tests {
         let db = Store::open(dir.path().into()).unwrap();
         let fixture = std::env::var("FINCH_BENCH_WAV").unwrap();
         let r = recording(&db, Path::new(&fixture));
+        let url = std::env::var("FINCH_BENCH_BASE_URL")
+            .expect("Set FINCH_BENCH_BASE_URL to your local speech API base URL");
+        let endpoint = reqwest::Url::parse(&url).expect("Invalid FINCH_BENCH_BASE_URL");
+        assert!(
+            matches!(
+                endpoint.host_str(),
+                Some("localhost" | "127.0.0.1" | "[::1]")
+            ),
+            "The Ollama benchmark only accepts a loopback URL"
+        );
         let mut api = Api::new(
             "speech",
             Config {
@@ -588,8 +598,9 @@ mod tests {
                 } else {
                     Mode::Fast
                 },
-                model: "frozenlab/qwen3-asr:0.6b".into(),
-                url: "http://127.0.0.1:11434/v1".into(),
+                model: std::env::var("FINCH_BENCH_MODEL")
+                    .expect("Set FINCH_BENCH_MODEL to your installed speech model ID"),
+                url,
                 protocol: "openai".into(),
                 ..Default::default()
             },

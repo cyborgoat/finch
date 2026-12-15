@@ -50,6 +50,7 @@ export function Modal({
       ref={ref}
       className={wide ? "wide" : ""}
       onCancel={(e) => {
+        e.stopPropagation()
         e.preventDefault()
         close()
       }}

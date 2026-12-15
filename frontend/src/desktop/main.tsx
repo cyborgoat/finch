@@ -145,7 +145,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
     [noteId, choose] = useState(""),
     [collapsed, collapse] = useState(false)
   const [sidebar, left] = useState(264),
-    [notesWidth, right] = useState(354)
+    [notesWidth, right] = useState(570)
+  const [expanded, expand] = useState(false)
   const [time, setTime] = useState(0),
     [seek, jump] = useState<{ at: number }>()
   const editor = useDraft(prefs.autosave)
@@ -252,6 +253,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
           setup("general")
           break
         case "f":
+          expand(false)
           collapse(false)
           requestAnimationFrame(() => field.current?.focus())
           break
@@ -403,7 +405,10 @@ function Workspace({ prefs }: { prefs: Settings }) {
     </button>
   )
   return (
-    <div className="app" style={style}>
+    <div
+      className={showNotes && r && expanded ? "app focusNote" : "app"}
+      style={style}
+    >
       {!collapsed && (
         <aside className="library">
           <header>
@@ -542,7 +547,10 @@ function Workspace({ prefs }: { prefs: Settings }) {
               </div>
               <button
                 className={"plain switchNotes " + (showNotes ? "active" : "")}
-                onClick={() => toggleNotes(!showNotes)}
+                onClick={() => {
+                  expand(false)
+                  toggleNotes(!showNotes)
+                }}
               >
                 <NotebookPen />
                 {showNotes ? (
@@ -689,10 +697,12 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   <Divider
                     side="right"
                     resize={(n) =>
-                      right((v) => Math.max(305, Math.min(v + n, 510)))
+                      right((v) => Math.max(460, Math.min(v + n, 860)))
                     }
                   />
                   <Notes
+                    expanded={expanded}
+                    expand={() => expand(!expanded)}
                     r={r}
                     prefs={prefs}
                     note={selectedNote}

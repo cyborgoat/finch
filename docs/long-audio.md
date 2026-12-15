@@ -4,7 +4,7 @@ Finch handles up to two hours of audio. Imported files also have a 500 MB limit.
 
 ## Choose a processing mode
 
-Open **Settings → Transcription**, edit a profile with the pencil and choose **Processing mode**. New profiles and older profiles without a mode use **Fast**. The speaker switch in **Settings → Speakers** applies across profiles.
+Open **Settings → Models → Transcription**, edit a profile with the pencil and choose **Processing mode**. New profiles and older profiles without a mode use **Fast**. The speaker switch in **Settings → Speakers** applies across profiles.
 
 | Mode | Local speakers on | Local speakers off |
 | --- | --- | --- |
