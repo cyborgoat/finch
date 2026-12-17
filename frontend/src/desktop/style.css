@@ -996,8 +996,23 @@ main {
   margin-bottom: 8px;
   font-size: 14px;
 }
-.emptyNotes .link {
+.emptyNotes > button {
   margin-bottom: auto;
+}
+.noteChoices button {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  padding: 14px 16px;
+  gap: 14px;
+}
+.noteChoices button > svg.lucide {
+  color: var(--accent);
+  width: 20px;
+  height: 20px;
+}
+.noteChoices small {
+  margin-top: 3px;
 }
 .notes .backNotes {
   margin-right: auto;

@@ -23,13 +23,17 @@ Use **Transcript** and **Notes** in the recording header to switch views without
 
 **Notes** shows a grid of this recording’s notes, newest first. Open a card to read the note, then choose **Edit** to change the title or Markdown. **Done** saves your changes and returns to reading. **All notes** takes you back to the grid. With autosave off, choose **Save** or **Done** before leaving to keep your edits. Use the note’s **⋯** menu to export or delete it.
 
-For a blank note, choose **Write a blank note** or **New note**. This opens the editor immediately, even without a transcript.
+Choose **New note** to get started.
 
-To generate a note, transcribe the recording first. Choose **Choose a template** on the empty page or **Templates** above the grid. Select the AI profile, choose **Generate note** and review the destination before confirming. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. The finished note opens for reading if you stay on the grid. If you move on, you can find it later in the same recording’s grid.
+- **Choose a template** lets you pick or create a template, select an AI profile and choose **Generate note**.
+- **Generate AI summary** uses the meeting summary template, your note settings and the active AI profile.
+- **Write a blank note** opens the editor immediately, even without a transcript.
+
+AI notes require a transcript. Review the destination before confirming. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. The finished note opens for reading if you stay on the grid. If you move on, you can find it later in the same recording’s grid.
 
 ### Make a template
 
-Choose **Settings → Notes → Manage note templates** or **Notes → Templates**. Browse meeting summaries, action items, key decisions, follow-up emails, project updates, interview insights, study notes and open questions. You can browse and edit templates without an AI profile.
+Choose **Settings → Notes → Manage note templates** or **Notes → New note → Choose a template**. Browse meeting summaries, action items, key decisions, follow-up emails, project updates, interview insights, study notes and open questions. You can browse and edit templates without an AI profile.
 
 Select **New template** or duplicate an existing template. Give it a name and describe who will read the note, what to include and how to organize it. If the instructions are blank, **Use example prompt** inserts a meeting handoff you can adapt. Finch appends the transcript automatically. Place `{{TRANSCRIPT}}` once in the instructions to position it yourself. **Save template** adds it to **My templates** on this computer. You can edit or delete your copies without changing existing notes.
 
