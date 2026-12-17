@@ -16,6 +16,7 @@ Finch runs on macOS and Windows. Recording, playback, editing, manual notes and 
 
 ## Developing Finch
 
+- [Run and deploy the product website](website.md)
 - [Build and package the desktop app](quickstart.md#build-and-test)
 - [Publish a version through GitHub Actions](releases.md)
 - [Follow a recording through the desktop architecture](architecture.md)

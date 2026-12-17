@@ -4,4 +4,4 @@ releases under the GNU LGPL version 2.1 or later. See FFmpeg-LGPL.txt.
 
 Release packages include the unmodified FFmpeg source archive and the
 build script in this directory. For build instructions, see
-https://github.com/cyborgoat/finch/blob/main/docs/quickstart.md#build-and-test
+https://github.com/x21labs/finch/blob/main/docs/quickstart.md#build-and-test

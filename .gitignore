@@ -23,3 +23,6 @@ __pycache__/
 .output/
 .tanstack/
 .next/
+
+# Local Cloudflare CLI state
+.wrangler/

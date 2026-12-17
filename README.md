@@ -8,7 +8,7 @@ Record, transcribe, and write notes on macOS and Windows.
 
 Finch is a Tauri 2 desktop app. Your library lives on your computer. Record from the microphone, include system audio for a meeting, or import an audio file. Listen, trim, and write Markdown notes offline.
 
-**[Download for Mac](https://github.com/cyborgoat/finch/releases/latest/download/Finch.dmg)** · **[Download for Windows](https://github.com/cyborgoat/finch/releases/latest/download/Finch-Setup.exe)** · [Install guide](docs/quickstart.md#install-a-release)
+[Website](https://finch.x21labs.com) · **[Download for Mac](https://github.com/x21labs/finch/releases/latest/download/Finch.dmg)** · **[Download for Windows](https://github.com/x21labs/finch/releases/latest/download/Finch-Setup.exe)** · [Install guide](docs/quickstart.md#install-a-release)
 
 **Transcription sends audio to the speech API you choose.** Generating a note sends transcript text and relevant writing preferences to your language model API. Each connection is optional. Finch bundles CPU models for local speaker separation and an optional personal voiceprint. Speech recognition and text generation use only the APIs you configure.
 

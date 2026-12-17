@@ -2,7 +2,17 @@ name: Desktop
 on:
   push:
     branches: ['**']
+    paths-ignore:
+      - 'apps/website/**'
+      - '.github/workflows/website.yml'
+      - 'docs/**'
+      - 'README.md'
   pull_request:
+    paths-ignore:
+      - 'apps/website/**'
+      - '.github/workflows/website.yml'
+      - 'docs/**'
+      - 'README.md'
   workflow_dispatch:
     inputs:
       retry_release:
@@ -118,7 +128,7 @@ jobs:
 
   publish:
     needs: [version, build]
-    if: github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true'
+    if: github.repository == 'x21labs/finch' && github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true'
     runs-on: macos-15
     permissions:
       contents: write
