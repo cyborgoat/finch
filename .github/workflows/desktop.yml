@@ -1,31 +1,151 @@
 name: Desktop
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      retry_release:
+        description: Publish the current main version after fixing a failed release
+        type: boolean
+        default: false
+
 permissions:
   contents: read
+
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        name: Check version and detect a change on main
+        env:
+          BEFORE: ${{ github.event.before }}
+          RETRY: ${{ inputs.retry_release }}
+        run: python3 .github/version.py
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
+            platform: windows-x64
             bundle: nsis
-          - os: macos-latest
+          - os: macos-15
+            platform: macos-arm64
+            bundle: app
+          - os: macos-15-intel
+            platform: macos-x64
             bundle: app
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: frontend
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PLATFORM: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
-      - run: node scripts/sidecar.mjs
       - run: npm run lint
+
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows' && needs.version.outputs.publish == 'true'
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc make diffutils tar xz curl
+      - name: Build audio-only FFmpeg for Windows
+        if: runner.os == 'Windows' && needs.version.outputs.publish == 'true'
+        shell: msys2 {0}
+        run: bash scripts/build-ffmpeg.sh ffmpeg-9.1.tar.xz
+      - name: Build audio-only FFmpeg for macOS
+        if: runner.os == 'macOS' && needs.version.outputs.publish == 'true'
+        run: bash scripts/build-ffmpeg.sh ffmpeg-9.1.tar.xz
+      - name: Test and require the release binary for both staging steps
+        if: needs.version.outputs.publish == 'true'
+        shell: bash
+        run: |
+          exe=src-tauri/bin/audio-ffmpeg
+          if [[ "$RUNNER_OS" == Windows ]]; then exe+=.exe; fi
+          "$exe" -nostdin -loglevel error -i src-tauri/check.wav -i src-tauri/check.wav \
+            -filter_complex 'amix=inputs=2,atrim=end=1' -ac 1 -ar 16000 -c:a pcm_s16le test.wav
+          test -s test.wav
+          echo "FINCH_FFMPEG_PATH=$exe" >> "$GITHUB_ENV"
+      - run: node scripts/sidecar.mjs
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - run: npm run package -- --bundles ${{ matrix.bundle }}
+
+      - name: Prepare macOS download
+        if: runner.os == 'macOS' && needs.version.outputs.publish == 'true'
+        run: |
+          mkdir release
+          app=src-tauri/target/release/bundle/macos/Finch.app
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$VERSION"
+          codesign --force --sign - "$app/Contents/MacOS/ffmpeg"
+          codesign --force --sign - --entitlements src-tauri/Entitlements.plist "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "release/Finch-$VERSION-$PLATFORM.zip"
+          if [[ "$PLATFORM" == macos-arm64 ]]; then
+            cp ffmpeg-9.1.tar.xz src-tauri/FFmpeg-LGPL.txt release/
+          fi
+      - name: Prepare Windows installer
+        if: runner.os == 'Windows' && needs.version.outputs.publish == 'true'
+        shell: bash
+        run: |
+          mkdir release
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "release/Finch-$VERSION-$PLATFORM-setup.exe"
+      - uses: actions/upload-artifact@v7
+        if: needs.version.outputs.publish == 'true'
+        with:
+          name: finch-${{ matrix.platform }}
+          path: frontend/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [version, build]
+    if: github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: finch-*
+          merge-multiple: true
+          path: release
+      - name: Verify downloads and publish the tested commit
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          assets=("Finch-$VERSION-macos-arm64.zip" "Finch-$VERSION-macos-x64.zip"
+                  "Finch-$VERSION-windows-x64-setup.exe" ffmpeg-9.1.tar.xz FFmpeg-LGPL.txt)
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          sha256sum "${assets[@]}" > SHA256SUMS.txt
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Finch v$VERSION" \
+            --notes-file ../docs/release-notes.md "${assets[@]}" SHA256SUMS.txt

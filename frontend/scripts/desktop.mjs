@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 
 const require = createRequire(import.meta.url)
 const env = { ...process.env }
-// Xcode 27.2 can emit unaligned Mach-O string pools for Rust proc macros.
+// Xcode 27.2 and 27.3 can emit unaligned Mach-O string pools for Rust proc macros.
 // Use the previous SDK with Rust's linker when both are installed.
 if (process.platform === "darwin" && !env.RUSTFLAGS && !env.SDKROOT) {
   const sdk = "/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk"
@@ -21,7 +21,7 @@ if (process.platform === "darwin" && !env.RUSTFLAGS && !env.SDKROOT) {
     existsSync(lld) &&
     execFileSync("xcrun", ["--sdk", "macosx", "--show-sdk-version"], {
       encoding: "utf8",
-    }).startsWith("27.2")
+    }).match(/^27\.[23]\b/)
   ) {
     env.SDKROOT = sdk
     env.RUSTFLAGS = "-C link-arg=-fuse-ld=" + lld

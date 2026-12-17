@@ -4,9 +4,10 @@ set -euo pipefail
 dest="$PWD/src-tauri/bin"
 mkdir -p "$dest"
 source_dir="$(mktemp -d)"
+trap 'rm -rf "$source_dir"' EXIT
 archive="${1:-$source_dir/ffmpeg.tar.xz}"
 if [[ ! -f "$archive" ]]; then
-  curl -fsSL https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz -o "$archive"
+  curl -fsSL --retry 3 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz -o "$archive"
 fi
 checksum=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 if command -v sha256sum >/dev/null; then
@@ -18,6 +19,9 @@ tar -xf "$archive" -C "$source_dir"
 cd "$source_dir/ffmpeg-9.1"
 if [[ $(uname -s) == Darwin ]]; then
   export MACOSX_DEPLOYMENT_TARGET=14.2
+elif [[ ${MSYSTEM:-} == UCRT64 ]]; then
+  # The installed app won't have MSYS2's runtime DLLs on its path.
+  export LDFLAGS="-static ${LDFLAGS:-}"
 fi
 ./configure --disable-autodetect --disable-network --disable-doc --disable-debug \
   --disable-ffplay --disable-ffprobe --disable-devices --disable-x86asm \
@@ -27,9 +31,9 @@ fi
   --enable-muxer=wav --enable-parser=aac,aac_latm,flac,mpegaudio,opus,vorbis \
   --enable-filter=aresample,amix,atrim,silenceremove,asetpts,aformat,anull,volume,pan
 make -j8
+cmp COPYING.LGPLv2.1 "$dest/../FFmpeg-LGPL.txt"
 if [[ -e ffmpeg.exe ]]; then
   cp ffmpeg.exe "$dest/audio-ffmpeg.exe"
 else
   cp ffmpeg "$dest/audio-ffmpeg"
 fi
-cp COPYING.LGPLv2.1 "$dest/FFmpeg-LGPL.txt"

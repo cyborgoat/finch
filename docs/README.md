@@ -6,6 +6,7 @@ Finch runs on macOS and Windows. Recording, playback, editing, manual notes and 
 
 | I want to… | Guide |
 | --- | --- |
+| Download the correct build for my computer | [Install a release](quickstart.md#install-a-release) |
 | Keep speech recognition and AI notes on my computer | [Offline setup with Ollama](local-ollama.md) |
 | Run the app, connect OpenRouter or Ollama, or fix a failed connection test | [Setup and API profiles](quickstart.md) |
 | Record a meeting, review a transcript or export notes | [Recording and review](features.md) |
@@ -16,6 +17,7 @@ Finch runs on macOS and Windows. Recording, playback, editing, manual notes and 
 ## Developing Finch
 
 - [Build and package the desktop app](quickstart.md#build-and-test)
+- [Publish a version through GitHub Actions](releases.md)
 - [Follow a recording through the desktop architecture](architecture.md)
 - [Find the responsible Rust module or React component](modules.md)
 - [Reproduce the performance measurements](performance.md)

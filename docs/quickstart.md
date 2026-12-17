@@ -1,5 +1,23 @@
 # Finch desktop setup
 
+## Install a release
+
+Download your platform's package and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/cyborgoat/finch/releases/latest). FFmpeg and the speaker models are included. The separate FFmpeg source archive is for rebuilding the audio tool.
+
+| System | Package | Install |
+| --- | --- | --- |
+| macOS 14.2+ with an Apple chip | `macos-arm64.zip` | Unzip and move Finch to Applications. |
+| macOS 14.2+ with an Intel processor | `macos-x64.zip` | Unzip and move Finch to Applications. |
+| Windows 10/11 x64 | `windows-x64-setup.exe` | Run the installer. Finch uses Microsoft Edge WebView2. |
+
+Before installing, compare the hash of your download with the corresponding line in `SHA256SUMS.txt`. In the download folder, use `shasum -a 256 Finch-*.zip` on macOS or `Get-FileHash .\Finch-*-setup.exe -Algorithm SHA256` in Windows PowerShell. Discard a download if the hashes differ.
+
+The Mac apps have an ad hoc signature and no Apple notarization. The Windows installer has no publisher signature. Your system may warn you or block the app. A matching checksum verifies that the file matches the release assets. It does not verify the publisher's identity.
+
+Open Finch to record or import audio. Grant microphone or system audio access when you use those features. Set up API profiles below if you want transcription or AI notes.
+
+## Run from source
+
 Install Node.js 22.12 or newer, stable Rust and the [Tauri native prerequisites](https://v2.tauri.app/start/prerequisites/). Use macOS 14.2+ with Xcode or Windows 10/11 x64 with Visual Studio C++ Build Tools, the Windows SDK and WebView2. From the repository root, run the following commands.
 
 ```sh
@@ -62,8 +80,10 @@ From `frontend`, run `npm run lint` and `npm run build`. Run `node scripts/sidec
 
 The two ONNX files are included in the repository. The build verifies their checksums before packaging. The first Cargo build downloads the matching static sherpa-onnx runtime. For an offline native build, provide its release archive through `SHERPA_ONNX_ARCHIVE_DIR`.
 
-The desktop scripts stage a native FFmpeg executable. To build the pinned, audio-only FFmpeg 9.1 used here, run `bash scripts/build-ffmpeg.sh` from `frontend` on macOS or Windows MSYS2 UCRT64 with GCC, make, tar, xz, and curl. Subsequent desktop builds automatically prefer that binary. Set `FINCH_FFMPEG_PATH` to use a specific self-contained binary for your platform. Without either override, the npm installer supplies a development binary. The Apple Silicon build reports `--enable-nonfree`. Before publishing, use a redistributable FFmpeg build, include its required notices and source materials, and sign the resulting packages. The repository does not configure distribution certificates or notarization.
+Finch calls a local FFmpeg executable to import audio, mix microphone and system sound, trim recordings, remove silence and convert audio to 16 kHz mono WAV. Release builds use the pinned audio-only FFmpeg 9.1. To reproduce it, run `bash scripts/build-ffmpeg.sh` from `frontend` on macOS with Xcode or Windows MSYS2 UCRT64 with GCC, make, diffutils, tar, xz and curl. You can pass the downloaded source archive as the first argument. The script checks its SHA-256 and the bundled license.
+
+The desktop build prefers `FINCH_FFMPEG_PATH`, then the locally built binary, then a development binary from npm. Keep that npm fallback out of releases. The Apple Silicon fallback reports `--enable-nonfree`.
 
 From `frontend`, run `npm run package -- --bundles app` on macOS or `npm run package -- --bundles nsis` on Windows.
 
-The [GitHub Actions desktop workflow](../.github/workflows/desktop.yml) builds the Mac application and Windows NSIS installer on native runners. Local outputs appear under `frontend/src-tauri/target/release/bundle`.
+Local outputs appear under `frontend/src-tauri/target/release/bundle`. Follow the [release guide](releases.md) to publish all platforms with a version change on `main`.

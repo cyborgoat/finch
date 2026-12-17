@@ -20,4 +20,4 @@ The desktop command starts Vite and the native shell together. It also stages FF
 | `npm run package -- --bundles app` | Build a macOS application on a Mac |
 | `npm run package -- --bundles nsis` | Build the Windows installer on Windows |
 
-Read the [FFmpeg and distribution notes](../docs/quickstart.md#build-and-test) before publishing. For development, see the [module map](../docs/modules.md), [benchmark instructions](../docs/performance.md) and [model update checklist](../docs/diarization.md#updating-the-models).
+Before publishing, read the [FFmpeg build instructions](../docs/quickstart.md#build-and-test) and [version and release checklist](../docs/releases.md). For development, see the [module map](../docs/modules.md), [benchmark instructions](../docs/performance.md) and [model update checklist](../docs/diarization.md#updating-the-models).
