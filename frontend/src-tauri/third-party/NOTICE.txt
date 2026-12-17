@@ -1,0 +1,7 @@
+Finch runs FFmpeg as a separate executable to process audio.
+FFmpeg is copyright the FFmpeg developers and is distributed in Finch
+releases under the GNU LGPL version 2.1 or later. See FFmpeg-LGPL.txt.
+
+Release packages include the unmodified FFmpeg source archive and the
+build script in this directory. For build instructions, see
+https://github.com/cyborgoat/finch/blob/main/docs/quickstart.md#build-and-test

@@ -6,3 +6,6 @@
 /icons/android
 /icons/Square*
 /icons/StoreLogo.png
+
+/third-party/ffmpeg-*.tar.xz
+/third-party/build-ffmpeg.sh

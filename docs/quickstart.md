@@ -2,19 +2,12 @@
 
 ## Install a release
 
-Download your platform's package and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/cyborgoat/finch/releases/latest). FFmpeg and the speaker models are included. The separate FFmpeg source archive is for rebuilding the audio tool.
+- **[Download for Mac](https://github.com/cyborgoat/finch/releases/latest/download/Finch.dmg)** — Open the DMG and drag Finch to Applications. The same download works on Apple Silicon and Intel Macs running macOS 14.2 or later.
+- **[Download for Windows](https://github.com/cyborgoat/finch/releases/latest/download/Finch-Setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
-| System | Package | Install |
-| --- | --- | --- |
-| macOS 14.2+ with an Apple chip | `macos-arm64.zip` | Unzip and move Finch to Applications. |
-| macOS 14.2+ with an Intel processor | `macos-x64.zip` | Unzip and move Finch to Applications. |
-| Windows 10/11 x64 | `windows-x64-setup.exe` | Run the installer. Finch uses Microsoft Edge WebView2. |
+You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
 
-Before installing, compare the hash of your download with the corresponding line in `SHA256SUMS.txt`. In the download folder, use `shasum -a 256 Finch-*.zip` on macOS or `Get-FileHash .\Finch-*-setup.exe -Algorithm SHA256` in Windows PowerShell. Discard a download if the hashes differ.
-
-The Mac apps have an ad hoc signature and no Apple notarization. The Windows installer has no publisher signature. Your system may warn you or block the app. A matching checksum verifies that the file matches the release assets. It does not verify the publisher's identity.
-
-Open Finch to record or import audio. Grant microphone or system audio access when you use those features. Set up API profiles below if you want transcription or AI notes.
+Open Finch to record or import audio. Set up API profiles below if you want transcription or AI notes.
 
 ## Run from source
 

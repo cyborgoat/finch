@@ -11,9 +11,9 @@ The [Desktop workflow](../.github/workflows/desktop.yml) publishes a GitHub Rele
 
 ## What gets published
 
-Native runners build on Apple Silicon, Intel macOS and x64 Windows. Release builds compile [audio-only FFmpeg](../frontend/scripts/build-ffmpeg.sh) from a SHA-256 verified archive, exercise the mixer on a fixture, verify the speaker models, lint the UI, run Rust tests and package Finch. The Mac apps are ad hoc signed and verified. There are no distribution certificates or notarization credentials in this workflow.
+Native runners build on Apple Silicon, Intel macOS and x64 Windows. Release builds compile [audio-only FFmpeg](../frontend/scripts/build-ffmpeg.sh) from a SHA-256 verified archive, exercise the mixer on a fixture, verify the speaker models, lint the UI, run Rust tests and package Finch. The [DMG script](../frontend/scripts/universal-dmg.sh) combines the two native builds of Finch and FFmpeg with `lipo`, checks both architectures, ad hoc signs the app and verifies the disk image. There are no distribution certificates or notarization credentials in this workflow.
 
-Only the final job has repository write access. It waits for all three builds and checks for both ZIP files, the NSIS installer, the FFmpeg source archive and its license before computing `SHA256SUMS.txt`. GitHub creates the version tag at the tested commit and publishes the assets with the release notes.
+The FFmpeg source, build script and license ship in each app’s `third-party` resources. Only the final job has repository write access. It waits for all three builds, creates the universal disk image and publishes `Finch.dmg` and `Finch-Setup.exe` at the tested commit. Keep these filenames stable for the direct download links.
 
 ## Recovery
 

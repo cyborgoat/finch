@@ -31,7 +31,7 @@ fi
   --enable-muxer=wav --enable-parser=aac,aac_latm,flac,mpegaudio,opus,vorbis \
   --enable-filter=aresample,amix,atrim,silenceremove,asetpts,aformat,anull,volume,pan
 make -j8
-cmp COPYING.LGPLv2.1 "$dest/../FFmpeg-LGPL.txt"
+cmp COPYING.LGPLv2.1 "$dest/../third-party/FFmpeg-LGPL.txt"
 if [[ -e ffmpeg.exe ]]; then
   cp ffmpeg.exe "$dest/audio-ffmpeg.exe"
 else
