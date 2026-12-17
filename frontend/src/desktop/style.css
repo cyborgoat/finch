@@ -113,7 +113,6 @@ footer,
 small,
 .mini,
 .job,
-.notechoice,
 .library > header strong,
 .search,
 .wave,
@@ -185,8 +184,36 @@ input[type="checkbox"] {
 .picker[aria-expanded="true"] {
   border-color: var(--accent);
 }
-.pickerPosition {
+.pickerPosition,
+.helpPosition {
   z-index: 20;
+}
+.nameLabel {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-bottom: 4px;
+}
+button.helpTip {
+  padding: 3px;
+  min-height: 22px;
+  border-radius: 50%;
+  cursor: help;
+}
+.helpTip[data-popup-open] {
+  color: var(--accent);
+  background: var(--tint);
+}
+.helpPopup {
+  max-width: min(310px, var(--available-width));
+  padding: 10px 12px;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: var(--popup-shadow);
 }
 .pickerPopup {
   min-width: var(--anchor-width);
@@ -305,8 +332,7 @@ button.link,
 .speaker,
 .stamp,
 .preferences > nav button,
-.entryButton,
-.options button {
+.entryButton {
   border: 0;
   background: none;
   box-shadow: none;
@@ -358,12 +384,10 @@ button.active,
 }
 .library,
 main,
-.source,
 .notes,
 .transcript,
 .stack,
 .welcome,
-.options,
 .preferences > nav,
 .filepick,
 .notext {
@@ -516,12 +540,7 @@ main {
   cursor: col-resize;
   z-index: 4;
   touch-action: none;
-}
-.divider.left {
   right: -4px;
-}
-.divider.right {
-  left: -4px;
 }
 .divider:hover {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
@@ -540,11 +559,29 @@ main {
   font-size: 18px;
   margin: 0 5px 3px 0;
 }
-.toolbar .switchNotes {
-  padding-inline: 11px;
+.workspaceTabs {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  margin-right: 6px;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
-.narrow {
-  display: none;
+.workspaceTabs button {
+  color: var(--sub);
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 7px;
+  box-shadow: none;
+  background: transparent;
+}
+.workspaceTabs button[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: var(--lift);
 }
 .welcome {
   flex: 1;
@@ -625,24 +662,14 @@ main {
   width: max-content;
 }
 .popover button,
-.options button,
 .preferences > nav button {
   justify-content: flex-start;
   width: 100%;
   gap: 10px;
   padding: 7px 10px;
 }
-.popover small,
-.options small {
+.popover small {
   padding: 9px 10px 4px;
-}
-.work {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-}
-.source {
-  flex: 1;
 }
 .player {
   padding: 18px 26px;
@@ -665,6 +692,7 @@ main {
 .wave.live i {
   background: var(--accent);
 }
+.slimSeek input,
 .wave input {
   position: absolute;
   inset: 0;
@@ -674,6 +702,7 @@ main {
   cursor: pointer;
   margin: 0;
 }
+.slimSeek:focus-within,
 .wave:focus-within {
   outline: 2px solid var(--accent);
 }
@@ -713,7 +742,78 @@ main {
 .rate:hover {
   background: var(--hover);
 }
-.transcript {
+.player.compactPlayer {
+  display: grid;
+  grid-template-columns: auto auto minmax(42px, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-block: 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.compactPlayer .transport {
+  display: contents;
+}
+.compactPlayer .playControls {
+  grid-area: 1 / 1;
+}
+.compactPlayer .playerTime {
+  grid-area: 1 / 2;
+}
+.compactPlayer .playerTools {
+  grid-area: 1 / 4;
+}
+.compactPlayer .playerTools > span {
+  color: var(--sub);
+  margin-right: 6px;
+}
+.compactPlayer .danger {
+  grid-column: 1 / -1;
+}
+.compactPlayer .play {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+}
+.slimSeek {
+  position: relative;
+  grid-area: 1 / 3;
+  height: 26px;
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.slimSeek::before,
+.slimSeek span {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--wave);
+}
+.slimSeek::before {
+  content: "";
+  position: absolute;
+  width: 100%;
+}
+.slimSeek span {
+  position: relative;
+  background: var(--accent);
+}
+.slimSeek span::after {
+  content: "";
+  position: absolute;
+  right: -5px;
+  top: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.slimSeek input {
+  min-height: 0;
+  padding: 0;
+}
+.transcript,
+.notes {
   flex: 1;
 }
 .transcript header,
@@ -728,7 +828,7 @@ main {
   gap: 8px;
 }
 .turns,
-.editor {
+.noteScroll {
   min-height: 0;
   overflow: auto;
   flex: 1;
@@ -780,8 +880,7 @@ main {
   overflow: auto;
   flex: 1;
 }
-.notext > svg.lucide,
-.options > svg.lucide {
+.notext > svg.lucide {
   color: var(--accent);
   width: 26px;
   height: 26px;
@@ -789,47 +888,152 @@ main {
 .notext button {
   margin-top: 7px;
 }
-.notesPane {
-  position: relative;
-  width: min(var(--notes), 62%, calc(100% - 430px));
-  min-width: 0;
-  border-left: 1px solid var(--line);
-}
 .notes {
-  height: 100%;
+  --gutter: clamp(18px, 3cqw, 36px);
 }
 .notes > header {
-  padding: 0 14px 0 20px;
+  height: 70px;
+  padding-inline: var(--gutter);
 }
-.notechoice {
-  padding: 0 14px;
+.notes > header h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 19px;
+  margin-right: auto;
+}
+.noteCount {
+  padding: 1px 7px;
+  border-radius: 12px;
+  background: var(--hover);
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.noteGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  align-content: start;
+  overflow: auto;
+  gap: 16px;
+  padding: 4px var(--gutter) 28px;
+}
+.noteGrid .noteCard {
+  height: 180px;
+  align-items: flex-start;
+  flex-direction: column;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  padding: 18px;
+  border-radius: 13px;
+  gap: 8px;
+}
+.noteGrid .noteCard:hover:not(:disabled),
+.noteGrid .noteCard:focus-visible {
+  background: color-mix(in srgb, var(--panel) 74%, var(--tint));
+  border-color: var(--wave);
+}
+.noteCard > svg.lucide {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+.cardTitle,
+.cardPreview {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+}
+.cardTitle {
+  font-weight: 620;
+  font-size: 16px;
+  line-height: 1.35;
+  -webkit-line-clamp: 2;
+}
+.cardPreview {
+  color: var(--sub);
+  font-weight: 400;
+  line-height: 1.55;
+  -webkit-line-clamp: 3;
+}
+.emptyNotes {
+  flex: 1;
+  min-height: 0;
+  padding: 12px 20px 40px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+.emptyNotes > * {
+  flex-shrink: 0;
+}
+.emptyNotesIcon {
+  margin: auto 0 6px;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 17px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.emptyNotesIcon > svg.lucide {
+  width: 26px;
+  height: 26px;
+}
+.emptyNotes h3 {
+  font-size: 20px;
+  letter-spacing: -0.45px;
+}
+.emptyNotes p {
+  max-width: 335px;
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.emptyNotes .link {
+  margin-bottom: auto;
+}
+.notes .backNotes {
+  margin-right: auto;
+  margin-left: -8px;
+}
+.noteScroll {
+  padding: 6px var(--gutter) 48px;
+}
+.notePage {
+  max-width: 800px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
 }
 .noteTitle {
-  flex-shrink: 0;
-  font-size: 17px;
-  font-weight: 600;
-  background: none;
-  box-shadow: none;
+  width: 100%;
+  padding: 4px 0;
+  margin-bottom: 20px;
+  font-size: clamp(23px, 3cqw, 30px);
+  font-weight: 650;
+  letter-spacing: -0.6px;
+  line-height: 1.3;
   border: 0;
-  margin: 8px 10px;
-  width: calc(100% - 20px);
+  box-shadow: none;
+  background: transparent;
 }
-.notes > footer {
-  padding: 10px 18px;
-  border-top: 1px solid var(--line);
-  min-height: 45px;
-  justify-content: space-between;
+.editor .prose h2 {
+  font-size: 19px;
 }
-.options {
-  margin: auto;
-  width: min(300px, 100%);
-  padding: 24px 14px;
-  gap: 4px;
+.editor .prose h3 {
+  font-size: 16px;
+}
+.editor .prose pre {
+  padding: 14px;
   overflow: auto;
-}
-.options h3,
-.options > svg {
-  margin: 0 10px 6px;
+  background: var(--side);
+  border-radius: 8px;
 }
 /* MDXEditor renders toolbar popups in a separate container under body. */
 .mdxeditor.mdx-note-mdxeditor,
@@ -873,7 +1077,12 @@ main {
   border-radius: 0;
   border-block: 1px solid var(--line);
   background: var(--side);
-  padding: 5px 10px;
+  padding: 6px;
+  margin-bottom: 14px;
+}
+.editor .mdx-note-toolbar > div {
+  flex-wrap: wrap;
+  align-items: center;
 }
 .editor .mdx-note-toolbar button {
   min-height: 26px;
@@ -884,8 +1093,8 @@ main {
 .editor .prose {
   font-size: 15px;
   min-height: 220px;
-  padding: 20px 28px;
-  line-height: 1.7;
+  padding: 4px 0;
+  line-height: 1.75;
 }
 .prose p {
   color: inherit;
@@ -1100,29 +1309,6 @@ dialog.wide {
   gap: 12px;
   pointer-events: none;
 }
-@container (max-width: 1040px) {
-  .withNotes .work {
-    flex-direction: column;
-  }
-  .withNotes .source {
-    flex: none;
-  }
-  .withNotes .player .wave,
-  .withNotes .transcript,
-  .notesPane .divider,
-  .switchNotes .large {
-    display: none;
-  }
-  .switchNotes .narrow {
-    display: inline;
-  }
-  .notesPane {
-    flex: 1;
-    min-height: 0;
-    width: 100%;
-    border: none;
-  }
-}
 @container (max-width: 770px) {
   .wave {
     height: 46px;
@@ -1143,6 +1329,27 @@ dialog.wide {
   }
   .transport em {
     display: none;
+  }
+  .workspaceTabs button {
+    padding-inline: 8px;
+  }
+  .workspaceTabs svg,
+  .playerTools .rate > span:last-child {
+    display: none;
+  }
+  .player.compactPlayer {
+    gap: 11px;
+    padding-inline: 10px;
+  }
+  .playerTools .icon,
+  .playControls .icon {
+    padding-inline: 5px;
+  }
+  .heading small {
+    overflow: hidden;
+    display: block;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .toolbar {
     gap: 1px;
@@ -1416,8 +1623,7 @@ dialog.wide {
 .notext .quickProfile {
   width: min(240px, 100%);
 }
-.popover .quickProfile,
-.options .quickProfile {
+.popover .quickProfile {
   margin: 4px 6px 0;
 }
 .jobTracks {
@@ -1445,77 +1651,6 @@ dialog.wide {
   gap: 2px;
 }
 
-/* Keep the title, note picker and writing surface aligned when reading full width. */
-.notes > header h2 {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-right: auto;
-}
-.noteCount {
-  padding: 1px 6px;
-  border-radius: 10px;
-  background: var(--hover);
-  color: var(--sub);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.notes .newNote {
-  background: var(--tint);
-  border-color: transparent;
-  color: var(--accent);
-  box-shadow: none;
-}
-.notes .newNote:hover:not(:disabled) {
-  background: var(--wave);
-  color: var(--ink);
-}
-.notes > header .templatesLink {
-  margin-left: auto;
-}
-.focusNote {
-  grid-template-columns: 0 1fr;
-}
-.focusNote .library,
-.focusNote .source,
-.focusNote .notesPane .divider,
-.focusNote .switchNotes .large {
-  display: none;
-}
-.focusNote .switchNotes .narrow {
-  display: inline;
-}
-.focusNote .notesPane {
-  width: 100%;
-  border: none;
-  flex: 1;
-  min-height: 0;
-}
-.notes {
-  width: min(100%, 880px);
-  margin-inline: auto;
-}
-.notes .notechoice,
-.notes > header {
-  padding-inline: 26px;
-}
-.notechoice .picker {
-  flex: 1;
-}
-.notes .noteTitle {
-  margin-inline: 17px;
-  width: calc(100% - 34px);
-  font-size: 20px;
-}
-.editor .mdx-note-toolbar {
-  padding-inline: 20px;
-}
-.editor .prose h2 {
-  font-size: 19px;
-}
-.editor .prose h3 {
-  font-size: 16px;
-}
 .modelTabs {
   display: flex;
   padding: 3px;
@@ -1594,8 +1729,23 @@ dialog.wide {
 .templateBody header {
   gap: 3px;
 }
-.templateBody header h3 {
+.templateLabel {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 26px;
+}
+.templateBody header .templateLabel {
   flex: 1;
+}
+.templateLabel .helpTip {
+  flex-shrink: 0;
+}
+.templateLabel .link {
+  margin-left: auto;
+}
+.templateBody header h3 {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

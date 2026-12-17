@@ -1,9 +1,9 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { confirm } from "@tauri-apps/plugin-dialog"
-import { Copy, Pencil, Plus, Sparkles, Trash2 } from "lucide-react"
+import { Copy, Feather, Pencil, Plus, Trash2 } from "lucide-react"
 import { call, client, type Settings, type Template, useText } from "./api"
-import { Modal, Icon } from "./controls"
+import { HelpTip, Modal, Icon } from "./controls"
 import { QuickProfile } from "./Profiles"
 
 const labels: Record<string, string> = {
@@ -47,6 +47,10 @@ export function Templates({
   const custom = prefs.templates.some((item) => item.id === selected)
   const title = (item: Template) => t(item.name, labels[item.id] ?? item.name)
   const name = current ? title(current) : ""
+  const example = t(
+    "Write a brief handoff for a teammate who missed the meeting. Start with a one-sentence summary, then list decisions and next steps. Include owners and due dates only when someone mentioned them.",
+    "给没参会的同事写一份简短的交接笔记。先用一句话概括会议内容，再分点列出已做的决定和下一步计划。只写会上明确提到的负责人和截止日期。",
+  )
   async function leave(action: () => void) {
     if (busy) return
     if (
@@ -135,18 +139,35 @@ export function Templates({
                   onChange={(e) => edit({ ...draft, name: e.target.value })}
                 />
               </label>
-              <label className="templateInstructions">
-                {t("Instructions", "提示词")}
+              <div className="templateInstructions">
+                <div className="templateLabel">
+                  <label htmlFor="templatePrompt">
+                    {t("Instructions", "提示词")}
+                  </label>
+                  <HelpTip label={t("How to write a prompt", "如何编写提示词")}>
+                    {t(
+                      "Tell the model who will read the note, what to include and how to organize it. Finch already asks for a short title and Markdown. Save the template to reuse it on other recordings.",
+                      "告诉模型这篇笔记写给谁、需要哪些内容，以及如何组织。Finch 会自动要求模型生成简短标题并使用 Markdown 格式。保存后就能在其他录音中复用。",
+                    )}
+                  </HelpTip>
+                  {!draft.body.trim() && (
+                    <button
+                      className="link"
+                      disabled={busy}
+                      onClick={() => edit({ ...draft, body: example })}
+                    >
+                      {t("Use example prompt", "使用示例提示词")}
+                    </button>
+                  )}
+                </div>
                 <textarea
+                  id="templatePrompt"
                   disabled={busy}
                   value={draft.body}
-                  placeholder={t(
-                    "Describe the structure, details and tone of the note…",
-                    "描述笔记结构、重点和语气…",
-                  )}
+                  placeholder={example}
                   onChange={(e) => edit({ ...draft, body: e.target.value })}
                 />
-              </label>
+              </div>
               <p>
                 {t(
                   "Finch adds the transcript at the end. Use {{TRANSCRIPT}} once to place it elsewhere.",
@@ -174,7 +195,15 @@ export function Templates({
           ) : current ? (
             <>
               <header>
-                <h3>{name}</h3>
+                <div className="templateLabel">
+                  <h3>{name}</h3>
+                  <HelpTip label={t("How templates work", "如何使用模板")}>
+                    {t(
+                      "A template is a reusable prompt. When you generate a note, Finch sends the prompt and transcript to your AI model. Choose New template or duplicate this one, give it a name, write your instructions and save it under My templates.",
+                      "模板是可以重复使用的提示词。生成笔记时，Finch 会把提示词和转写文本一起发送给你的 AI 模型。选择「新建模板」或复制当前模板，填写名称和提示词，保存后就能在「我的模板」中找到它。",
+                    )}
+                  </HelpTip>
+                </div>
                 <Icon
                   label={t("Duplicate template", "复制模板")}
                   onClick={() =>
@@ -226,7 +255,7 @@ export function Templates({
                           disabled={busy || !!unavailable}
                           onClick={() => void generate(current.id)}
                         >
-                          <Sparkles />
+                          <Feather />
                           {t("Generate note", "生成笔记")}
                         </button>
                       </footer>

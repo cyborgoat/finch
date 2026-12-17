@@ -69,7 +69,7 @@ Under **Settings → Speakers**, enable **Separate speakers on this device**. Op
 1. Check that **Local speech** and **Local notes** are both marked **Active**. Existing remote profiles remain available. Check the selection before each operation if you switch between providers.
 2. Disconnect from the internet while leaving Ollama running. Record and save a short test such as “Morgan will send the announcement by Thursday.”
 3. Select **Transcribe** and check the text. In Fast mode, speaker labels can appear later.
-4. Open **Notes**, choose **Browse templates** (or **Templates** beside an existing note), select **Action items**, choose **Generate note** and check that the note captures the task and deadline. This tests both models without using a private meeting.
+4. Open **Notes**, click **Choose a template** (or **Templates** above the grid), select **Action items**, choose **Generate note** and check that the note captures the task and deadline. This tests both models without using a private meeting.
 5. Run `ollama ps` to see recently loaded models. A model can leave memory when idle and stay installed on disk.
 
 For an extra safeguard, you can disable Ollama cloud models and web search for **all** apps using that server. Follow [Ollama's local-only configuration](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features) and restart Ollama. This setting does not prevent Finch from using a separate remote profile if you select one.

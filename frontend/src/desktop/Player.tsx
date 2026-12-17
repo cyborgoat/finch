@@ -8,6 +8,8 @@ import {
   RotateCw,
   Scissors,
   AudioLines,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { call, clock, type AudioData, type RecordingData, useText } from "./api"
@@ -19,12 +21,16 @@ export function Player({
   seek,
   update,
   edit,
+  compact = false,
+  toggleCompact,
   disabled = false,
 }: {
   audio: AudioData
   seek?: { at: number }
   update?: (n: number) => void
   edit?: () => void
+  compact?: boolean
+  toggleCompact?: () => void
   disabled?: boolean
 }) {
   const player = useRef<HTMLAudioElement>(null)
@@ -34,6 +40,9 @@ export function Player({
     [rate, setRate] = useState(1),
     [broken, fail] = useState(false)
   const duration = audio.duration
+  const toggleLabel = compact
+    ? t("Expand player", "展开播放器")
+    : t("Collapse player", "收起播放器")
   useEffect(() => {
     const el = player.current!
     if (seek) {
@@ -66,7 +75,7 @@ export function Player({
     document.addEventListener("keydown", key)
     return () => document.removeEventListener("keydown", key)
   }, [update])
-  const bars = Array.from({ length: 190 }, (_, i) =>
+  const bars = Array.from({ length: compact ? 0 : 190 }, (_, i) =>
     Math.max(
       ...audio.peaks.slice(
         Math.floor((i * 1024) / 190),
@@ -76,7 +85,7 @@ export function Player({
   )
   const maximum = Math.max(...bars, 0.01)
   return (
-    <div className="player">
+    <div className={compact ? "player compactPlayer" : "player"}>
       <audio
         ref={player}
         src={convertFileSrc(audio.file)}
@@ -88,7 +97,8 @@ export function Player({
         onPause={() => setPlaying(false)}
         onError={() => fail(true)}
       />
-      <div className="wave">
+      <div className={compact ? "slimSeek" : "wave"}>
+        {compact && <span style={{ width: `${(100 * time) / duration}%` }} />}
         {bars.map((n, i) => (
           <i
             key={i}
@@ -112,10 +122,10 @@ export function Player({
         />
       </div>
       <div className="transport">
-        <span>
-          {clock(time)} <em>/ {clock(duration)}</em>
+        <span className="playerTime">
+          {clock(time)} {!compact && <em>/ {clock(duration)}</em>}
         </span>
-        <div>
+        <div className="playControls">
           <Icon
             label={t("Back 15 seconds", "后退 15 秒")}
             onClick={() => (player.current!.currentTime -= 15)}
@@ -144,7 +154,8 @@ export function Player({
             <RotateCw />
           </Icon>
         </div>
-        <div>
+        <div className="playerTools">
+          {compact && <span>{clock(duration)}</span>}
           <Picker
             className="rate"
             value={String(rate)}
@@ -169,6 +180,18 @@ export function Player({
             >
               <Scissors />
             </Icon>
+          )}
+          {toggleCompact && (
+            <button
+              type="button"
+              className="icon"
+              aria-expanded={!compact}
+              aria-label={toggleLabel}
+              title={toggleLabel}
+              onClick={toggleCompact}
+            >
+              {compact ? <ChevronDown /> : <ChevronUp />}
+            </button>
           )}
         </div>
       </div>

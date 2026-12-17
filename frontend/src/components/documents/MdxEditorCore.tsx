@@ -25,6 +25,7 @@ import {
   thematicBreakPlugin,
   toolbarPlugin,
   UndoRedo,
+  type CodeBlockEditorDescriptor,
   type MDXEditorMethods,
 } from "@mdxeditor/editor"
 import { forwardRef, useEffect, useState } from "react"
@@ -42,6 +43,12 @@ const CODE_BLOCK_LANGUAGES = {
   bash: "Bash",
   json: "JSON",
 } as const
+
+const readOnlyCode: CodeBlockEditorDescriptor = {
+  priority: 1,
+  match: () => true,
+  Editor: ({ code }) => <pre><code>{code}</code></pre>,
+}
 
 function NoteEditorToolbar() {
   return (
@@ -109,13 +116,17 @@ const InitializedMDXEditor = forwardRef<MDXEditorMethods, React.ComponentProps<t
           linkDialogPlugin(),
           tablePlugin(),
           imagePlugin(),
-          codeBlockPlugin({ defaultCodeBlockLanguage: "text" }),
-          codeMirrorPlugin({ codeBlockLanguages: CODE_BLOCK_LANGUAGES }),
-          markdownShortcutPlugin(),
-          toolbarPlugin({
-            toolbarClassName: "mdxeditor-toolbar mdx-note-toolbar",
-            toolbarContents: () => <NoteEditorToolbar />,
-          }),
+          ...(props.readOnly
+            ? [codeBlockPlugin({ codeBlockEditorDescriptors: [readOnlyCode] })]
+            : [
+                codeBlockPlugin({ defaultCodeBlockLanguage: "text" }),
+                codeMirrorPlugin({ codeBlockLanguages: CODE_BLOCK_LANGUAGES }),
+                markdownShortcutPlugin(),
+                toolbarPlugin({
+                  toolbarClassName: "mdxeditor-toolbar mdx-note-toolbar",
+                  toolbarContents: () => <NoteEditorToolbar />,
+                }),
+              ]),
         ]}
       />
     )

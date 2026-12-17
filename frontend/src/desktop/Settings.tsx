@@ -10,7 +10,7 @@ import {
   NotebookPen,
 } from "lucide-react"
 import { call, client, type Settings, type Tab, useText } from "./api"
-import { Modal, Picker } from "./controls"
+import { HelpTip, Modal, Picker } from "./controls"
 
 export function Preferences({
   prefs,
@@ -117,13 +117,29 @@ export function Preferences({
             <div className="stack">
               {tab === "general" ? (
                 <>
-                  <label>
-                    {t("Display name", "显示名称")}
+                  <div className="nameField">
+                    <div className="nameLabel">
+                      <label htmlFor="yourName">
+                        {t("Your name", "你的名字")}
+                      </label>
+                      <HelpTip
+                        label={t(
+                          "How Finch uses your name",
+                          "Finch 如何使用你的名字",
+                        )}
+                      >
+                        {t(
+                          "With voice matching on, Finch labels your speech with this name. Leave it blank to use “Me”. Finch also sends your name to your AI model when you generate a meeting summary.",
+                          "开启声纹匹配后，Finch 会用这个名字标记你的发言。留空时显示“我”。生成会议摘要时，Finch 也会将你的名字发送给所选的 AI 模型。",
+                        )}
+                      </HelpTip>
+                    </div>
                     <input
+                      id="yourName"
                       value={draft.name}
                       onChange={(e) => set({ ...draft, name: e.target.value })}
                     />
-                  </label>
+                  </div>
                   {select(
                     "language",
                     t("Interface language", "界面语言"),

@@ -8,13 +8,45 @@ import {
   type RefObject,
 } from "react"
 import { Select } from "@base-ui/react/select"
-import { Check, ChevronDown, X } from "lucide-react"
+import { Tooltip } from "@base-ui/react/tooltip"
+import { Check, ChevronDown, CircleQuestionMark, X } from "lucide-react"
 import { useText } from "./api"
 
 // A modal dialog makes popups mounted outside it inert.
 const DialogContainer = createContext<
   RefObject<HTMLDialogElement | null> | undefined
 >(undefined)
+
+export function HelpTip({
+  label,
+  children,
+}: {
+  label: string
+  children: string
+}) {
+  const container = useContext(DialogContainer)
+  return (
+    <Tooltip.Root>
+      <Tooltip.Trigger
+        className="icon helpTip"
+        aria-label={label}
+        delay={0}
+        closeOnClick={false}
+      >
+        <CircleQuestionMark />
+      </Tooltip.Trigger>
+      <Tooltip.Portal container={container}>
+        <Tooltip.Positioner
+          positionMethod="fixed"
+          sideOffset={6}
+          className="helpPosition"
+        >
+          <Tooltip.Popup className="helpPopup">{children}</Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  )
+}
 
 export function Picker<T extends string>({
   value,
@@ -47,8 +79,10 @@ export function Picker<T extends string>({
       </Select.Icon>
     </Select.Trigger>
   )
+  // A native dialog already isolates the page. A second scroll lock can resize it.
   return (
     <Select.Root<T>
+      modal={!container}
       items={items}
       value={value}
       onValueChange={(next) => {
@@ -66,6 +100,7 @@ export function Picker<T extends string>({
       <Select.Portal container={container}>
         <Select.Positioner
           className="pickerPosition"
+          positionMethod={container ? "fixed" : "absolute"}
           align="start"
           sideOffset={4}
           alignItemWithTrigger={false}
@@ -139,10 +174,12 @@ export function Modal({
       ref={ref}
       className={wide ? "wide" : ""}
       onKeyDownCapture={(e) => {
-        // Let the picker handle Escape without also dismissing the native dialog.
+        // Let the open popup handle Escape before dismissing the native dialog.
         if (
           e.key === "Escape" &&
-          e.currentTarget.querySelector('.picker[aria-expanded="true"]')
+          e.currentTarget.querySelector(
+            '.picker[aria-expanded="true"], .helpTip[data-popup-open]',
+          )
         )
           e.preventDefault()
       }}
@@ -212,13 +249,7 @@ export function Menu({
     </div>
   )
 }
-export function Divider({
-  side,
-  resize,
-}: {
-  side: "left" | "right"
-  resize: (n: number) => void
-}) {
+export function Divider({ resize }: { resize: (n: number) => void }) {
   const t = useText()
   return (
     <div
@@ -226,21 +257,18 @@ export function Divider({
       aria-orientation="vertical"
       aria-label={t("Resize pane", "调整面板宽度")}
       tabIndex={0}
-      className={"divider " + side}
+      className="divider"
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
           e.stopPropagation()
-          resize(
-            (side === "left" ? 1 : -1) * (e.key === "ArrowRight" ? 10 : -10),
-          )
+          resize(e.key === "ArrowRight" ? 10 : -10)
         }
       }}
       onPointerDown={(e) => {
         e.currentTarget.setPointerCapture(e.pointerId)
       }}
       onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId))
-          resize((side === "left" ? 1 : -1) * e.movementX)
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.movementX)
       }}
     />
   )

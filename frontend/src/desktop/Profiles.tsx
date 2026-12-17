@@ -6,10 +6,10 @@ import {
   AudioLines,
   Check,
   ChevronLeft,
+  Feather,
   Pencil,
   Plus,
   ShieldCheck,
-  Sparkles,
   Trash2,
 } from "lucide-react"
 import {
@@ -191,7 +191,7 @@ export function Connection({
         </header>
         {profiles.length === 0 ? (
           <div className="emptyProfiles">
-            {speech ? <AudioLines /> : <Sparkles />}
+            {speech ? <AudioLines /> : <Feather />}
             <h3>{t("No profiles yet", "暂无配置")}</h3>
             <p>
               {speech

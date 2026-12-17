@@ -22,6 +22,7 @@ import {
   LoaderCircle,
   Mic,
   NotebookPen,
+  TextAlignStart,
   PanelLeft,
   Pencil,
   Search,
@@ -49,7 +50,7 @@ import { Icon, Divider, Menu, Rename } from "./controls"
 import { Capture, type Action } from "./Capture"
 import { Player, EditAudio } from "./Player"
 import { Preferences } from "./Settings"
-import { Notes, useDraft } from "./Notes"
+import { Notes, useDraft, type NotesPage } from "./Notes"
 import { Transcript } from "./Transcript"
 import "./style.css"
 
@@ -141,17 +142,39 @@ function Workspace({ prefs }: { prefs: Settings }) {
       title: string
       speaker?: boolean
     }>()
-  const [showNotes, toggleNotes] = useState(false),
-    [noteId, choose] = useState(""),
-    [collapsed, collapse] = useState(false)
-  const [sidebar, left] = useState(264),
-    [notesWidth, right] = useState(570)
-  const [expanded, expand] = useState(false)
+  const [page, setPage] = useState<NotesPage | { mode: "transcript" }>({
+    mode: "transcript",
+  })
+  const [collapsed, collapse] = useState(false)
+  const [sidebar, left] = useState(264)
+  const [compactPlayer, setCompactPlayer] = useState(false)
   const [time, setTime] = useState(0),
     [seek, jump] = useState<{ at: number }>()
   const editor = useDraft(prefs.autosave)
   const field = useRef<HTMLInputElement>(null)
-  const selectedNote = r?.notes.find((n) => n.id === noteId) ?? r?.notes[0]
+  const selectedNote =
+    "noteId" in page ? r?.notes.find((n) => n.id === page.noteId) : undefined
+  // Only the grid that started this job may open the result. Any navigation
+  // replaces that page, so a background result cannot displace an editor.
+  if (
+    page.mode === "notes-grid" &&
+    page.waiting &&
+    r?.job &&
+    r.id === page.waiting.record &&
+    r.job.started !== page.waiting.previousStart &&
+    r.job.status !== "running"
+  ) {
+    const { previousIds, kind } = page.waiting
+    const result =
+      r.job.kind === kind && r.job.status === "completed"
+        ? r.notes.find((n) => n.model && !previousIds.has(n.id))
+        : undefined
+    setPage(
+      result
+        ? { mode: "note-view", noteId: result.id }
+        : { mode: "notes-grid" },
+    )
+  }
   const guard = useCallback(async () => {
     if (!editor.draft) return true
     if (prefs.autosave || editor.saving) return editor.persist()
@@ -170,7 +193,13 @@ function Workspace({ prefs }: { prefs: Settings }) {
       select(next)
       jump(undefined)
       setTime(0)
-      choose("")
+      setPage({ mode: "transcript" })
+    }
+  }
+  async function navigate(next: NotesPage | { mode: "transcript" }) {
+    const done = page.mode === "note-edit" && next.mode === "note-view"
+    if (await (done ? editor.persist() : guard())) {
+      setPage((active) => (active === page ? next : active))
     }
   }
   async function switchTo(next: string) {
@@ -253,7 +282,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
           setup("general")
           break
         case "f":
-          expand(false)
           collapse(false)
           requestAnimationFrame(() => field.current?.focus())
           break
@@ -318,11 +346,19 @@ function Workspace({ prefs }: { prefs: Settings }) {
       ))
     )
       return
-    if (kind !== "speech") {
-      choose("")
-      toggleNotes(true)
-    }
+    if (kind !== "speech" && !(await guard())) return
     await call("process", { id: r.id, kind, profile: config })
+    if (kind !== "speech") {
+      const waiting = {
+        record: r.id,
+        kind,
+        previousStart: r.job?.started,
+        previousIds: new Set(r.notes.map((n) => n.id)),
+      }
+      setPage((active) =>
+        active === page ? { mode: "notes-grid", waiting } : active,
+      )
+    }
     refresh(r.id)
   }
   async function remove(row: Summary | RecordingData) {
@@ -390,7 +426,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
     running = job?.status === "running"
   const style = {
     "--sidebar": collapsed ? "0px" : sidebar + "px",
-    "--notes": notesWidth + "px",
   } as CSSProperties
   const primary = (
     <button className="primary" onClick={() => openCapture("record")}>
@@ -405,10 +440,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     </button>
   )
   return (
-    <div
-      className={showNotes && r && expanded ? "app focusNote" : "app"}
-      style={style}
-    >
+    <div className="app" style={style}>
       {!collapsed && (
         <aside className="library">
           <header>
@@ -493,12 +525,11 @@ function Workspace({ prefs }: { prefs: Settings }) {
             <kbd>{mod},</kbd>
           </button>
           <Divider
-            side="left"
             resize={(n) => left((v) => Math.max(224, Math.min(345, v + n)))}
           />
         </aside>
       )}
-      <main className={r && showNotes ? "withNotes" : ""}>
+      <main>
         <header className="toolbar">
           {collapsed && (
             <>
@@ -545,23 +576,29 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   · {clock(r.audio.duration)}
                 </small>
               </div>
-              <button
-                className={"plain switchNotes " + (showNotes ? "active" : "")}
-                onClick={() => {
-                  expand(false)
-                  toggleNotes(!showNotes)
-                }}
+              <div
+                className="workspaceTabs"
+                role="group"
+                aria-label={t("Recording view", "录音视图")}
               >
-                <NotebookPen />
-                {showNotes ? (
-                  <>
-                    <span className="narrow">{t("Transcript", "转写")}</span>
-                    <span className="large">{t("Notes", "笔记")}</span>
-                  </>
-                ) : (
-                  t("Notes", "笔记")
-                )}
-              </button>
+                <button
+                  aria-pressed={page.mode === "transcript"}
+                  onClick={() => void navigate({ mode: "transcript" })}
+                >
+                  <TextAlignStart />
+                  {t("Transcript", "转写")}
+                </button>
+                <button
+                  aria-pressed={page.mode !== "transcript"}
+                  onClick={() => {
+                    if (page.mode !== "notes-grid")
+                      void navigate({ mode: "notes-grid" })
+                  }}
+                >
+                  <NotebookPen />
+                  {t("Notes", "笔记")}
+                </button>
+              </div>
               <Menu label={t("Export", "导出")} icon={<Download />}>
                 {["wav", "txt", "md"].map((ext) => (
                   <button
@@ -668,53 +705,45 @@ function Workspace({ prefs }: { prefs: Settings }) {
                 )}
               </div>
             )}
-            <div className="work">
-              <div className="source">
-                <Player
-                  key={r.audio.file}
-                  audio={r.audio}
-                  update={setTime}
-                  seek={seek}
-                  edit={() => edit(true)}
-                  disabled={running}
-                />
-                <Transcript
-                  preview={current?.segments}
-                  key={r.id}
-                  r={r}
-                  prefs={prefs}
-                  time={time}
-                  seek={(at) => jump({ at })}
-                  rename={(title) => rename({ id: r.id, title, speaker: true })}
-                  run={() => void run("speech").catch(report)}
-                  setup={() => setup("speech")}
-                  analyze={() => void run("speakers").catch(report)}
-                  speakers={() => setup("speakers")}
-                />
-              </div>
-              {showNotes && (
-                <div className="notesPane">
-                  <Divider
-                    side="right"
-                    resize={(n) =>
-                      right((v) => Math.max(460, Math.min(v + n, 860)))
-                    }
-                  />
-                  <Notes
-                    expanded={expanded}
-                    expand={() => expand(!expanded)}
-                    r={r}
-                    prefs={prefs}
-                    note={selectedNote}
-                    choose={choose}
-                    settings={() => setup("llm")}
-                    generate={(kind) => void run(kind).catch(report)}
-                    editor={editor}
-                    guard={guard}
-                  />
-                </div>
-              )}
-            </div>
+            <Player
+              key={r.audio.file}
+              audio={r.audio}
+              update={setTime}
+              seek={seek}
+              edit={() => edit(true)}
+              disabled={running}
+              compact={compactPlayer}
+              toggleCompact={() => setCompactPlayer((value) => !value)}
+            />
+            {page.mode === "transcript" ? (
+              <Transcript
+                preview={current?.segments}
+                key={r.id}
+                r={r}
+                prefs={prefs}
+                time={time}
+                seek={(at) => jump({ at })}
+                rename={(title) => rename({ id: r.id, title, speaker: true })}
+                run={() => void run("speech").catch(report)}
+                setup={() => setup("speech")}
+                analyze={() => void run("speakers").catch(report)}
+                speakers={() => setup("speakers")}
+              />
+            ) : (
+              <Notes
+                key={r.id}
+                page={page}
+                r={r}
+                prefs={prefs}
+                note={selectedNote}
+                navigate={navigate}
+                settings={() => setup("llm")}
+                generate={(kind) => run(kind).catch(report)}
+                transcribe={() => void run("speech").catch(report)}
+                exportNote={() => void download("md").catch(report)}
+                editor={editor}
+              />
+            )}
           </>
         )}
       </main>

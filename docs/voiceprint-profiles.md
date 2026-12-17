@@ -4,7 +4,7 @@ Finch keeps one optional voiceprint on this computer. It works across speech pro
 
 ## Enroll and check a match
 
-1. Set your display name in **Settings → General** or use the default **Me**.
+1. Enter a name in **Settings → General → Your name** or leave it blank to use **Me**. Finch also includes your name in requests to your AI model when you generate a meeting summary.
 2. Open **Settings → Speakers** and enable **Separate speakers on this device**. Choose **Record my voice** and speak alone into the microphone for 10–15 seconds. The sample stops automatically. You can also choose **Use sample** or **Cancel**.
 3. Enable labeling of matching turns. On a recording without a transcript, choose **Identify speakers** to try matching offline. Review your labeled turns by playing them back.
 

@@ -19,17 +19,19 @@ In **Settings → General → Transcript language**, choose **Auto-detect** (def
 
 ## Write and export
 
-Open **Notes** to write Markdown. In a wide window, drag the divider to adjust the space beside the transcript. At smaller widths, **Notes** and **Transcript** switch views. Choose **Expand note** to hide the sidebar and player for a full-width writing surface. **Restore layout** brings them back without closing the note.
+Use **Transcript** and **Notes** in the recording header to switch views without interrupting playback. Choose **Collapse player** to replace the waveform with a slim seek bar and playback controls. **Expand player** restores the waveform. Finch remembers your choice until you close the app.
 
-Choose **New note** to write a separate note for the same recording, even without a transcript. Give it a title, then use the dropdown above the title to switch between notes. With autosave on, Finch saves your edits before switching. With autosave off, choose **Save** to keep your edits before switching.
+**Notes** shows a grid of this recording’s notes, newest first. Open a card to read the note, then choose **Edit** to change the title or Markdown. **Done** saves your changes and returns to reading. **All notes** takes you back to the grid. With autosave off, choose **Save** or **Done** before leaving to keep your edits. Use the note’s **⋯** menu to export or delete it.
 
-Choose **Browse templates** on an empty page or **Templates** beside an existing note to preview the instructions. Select the AI profile, choose **Generate note** and review the destination before confirming. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. Each generated note appears alongside your other notes.
+For a blank note, choose **Write a blank note** or **New note**. This opens the editor immediately, even without a transcript.
+
+To generate a note, transcribe the recording first. Choose **Choose a template** on the empty page or **Templates** above the grid. Select the AI profile, choose **Generate note** and review the destination before confirming. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. The finished note opens for reading if you stay on the grid. If you move on, you can find it later in the same recording’s grid.
 
 ### Make a template
 
 Choose **Settings → Notes → Manage note templates** or **Notes → Templates**. Browse meeting summaries, action items, key decisions, follow-up emails, project updates, interview insights, study notes and open questions. You can browse and edit templates without an AI profile.
 
-Select **New template** or duplicate an existing template. Name it and describe the desired output. For example, try “List each customer request, the reason behind it and any promised next step. Group by customer.” Finch appends the transcript automatically. Place `{{TRANSCRIPT}}` once in the instructions to position it yourself. **Save template** adds it to **My templates** on this computer. You can edit or delete your copies without changing existing notes.
+Select **New template** or duplicate an existing template. Give it a name and describe who will read the note, what to include and how to organize it. If the instructions are blank, **Use example prompt** inserts a meeting handoff you can adapt. Finch appends the transcript automatically. Place `{{TRANSCRIPT}}` once in the instructions to position it yourself. **Save template** adds it to **My templates** on this computer. You can edit or delete your copies without changing existing notes.
 
 ### Preferences and exports
 
