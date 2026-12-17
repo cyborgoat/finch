@@ -198,6 +198,7 @@ struct Batch<'a> {
     db: &'a Store,
     recording: &'a Recording,
     track: &'a Tracker,
+    language: Option<&'static str>,
     local_labels: bool,
     precise: bool,
 }
@@ -210,7 +211,7 @@ impl Batch<'_> {
     ) -> Result<(usize, Transcript, bool)> {
         let id = &self.recording.id;
         let c = &self.api.config;
-        let stamp = json!([
+        let mut stamp = json!([
             "v2",
             self.recording.audio.file,
             c.id,
@@ -224,6 +225,10 @@ impl Batch<'_> {
             total
         ])
         .to_string();
+        // Auto-detection can still resume uploads made before the language setting.
+        if let Some(language) = self.language {
+            stamp.push_str(language);
+        }
         if let Some(mut saved) = self.db.chunk(id, index, &stamp)? {
             if self.precise {
                 for s in &mut saved.segments {
@@ -245,7 +250,7 @@ impl Batch<'_> {
         }
         let mut response = self
             .api
-            .transcribe(bytes)
+            .transcribe(bytes, self.language)
             .await
             .map_err(|e| format!("Part {}/{} · {e}", index + 1, total))?;
         if c.model.to_ascii_lowercase().contains("qwen3-asr") {
@@ -347,6 +352,7 @@ pub(super) async fn run(
         db,
         recording: r,
         track,
+        language: p.transcript_language.code(),
         local_labels: p.diarization,
         precise: !fast && p.diarization,
     };
@@ -481,6 +487,7 @@ mod tests {
                 .unwrap();
             let mut bytes = vec![0u8; len];
             reader.read_exact(&mut bytes).unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains("name=\"language\"\r\n\r\nen\r\n"));
             let pos = bytes.windows(4).position(|v| v == b"RIFF").unwrap() + 4;
             let frames = (u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) - 36) / 2;
             ((frames / 800) as usize, socket)
@@ -541,9 +548,25 @@ mod tests {
                 db: &db,
                 recording: &r,
                 track: &tracker,
+                language: Some("en"),
                 local_labels: true,
                 precise: false,
             };
+            if pass == 2 {
+                // A different language must miss the cache, then stop before upload.
+                let changed = Batch {
+                    language: Some("zh"),
+                    ..batch
+                };
+                assert_eq!(
+                    changed
+                        .fetch(0, &parts[0], parts.len())
+                        .await
+                        .err()
+                        .as_deref(),
+                    Some("Cancelled")
+                );
+            }
             let result = tokio::time::timeout(Duration::from_secs(8), batch.run(&parts))
                 .await
                 .unwrap();

@@ -19,7 +19,7 @@ if (process.platform === "darwin" && !env.RUSTFLAGS && !env.SDKROOT) {
   if (
     existsSync(sdk) &&
     existsSync(lld) &&
-    execFileSync("xcrun", ["--show-sdk-version"], {
+    execFileSync("xcrun", ["--sdk", "macosx", "--show-sdk-version"], {
       encoding: "utf8",
     }).startsWith("27.2")
   ) {

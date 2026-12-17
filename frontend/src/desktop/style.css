@@ -1,7 +1,7 @@
 @import "tailwindcss" source(none);
 @source "../components/documents/MdxEditorCore.tsx";
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --paper: #fffefa;
   --side: #f5f4ef;
   --ink: #242a28;
@@ -14,7 +14,18 @@
   --wave: #c1d4ca;
   --red: #b94039;
   --panel: #fff;
-  --lift: 0 1px 2px #151f1810;
+  --on-solid: var(--panel);
+  --shade: 18 28 23;
+  --lift: 0 1px 2px rgb(var(--shade) / 6%);
+  --popup-shadow:
+    0 10px 30px rgb(var(--shade) / 14%), 0 2px 5px rgb(var(--shade) / 7%);
+  --scrim: rgb(var(--shade) / 25%);
+  --speaker-0: #298675;
+  --speaker-1: #9465b6;
+  --speaker-2: #c57532;
+  --speaker-3: #5080ba;
+  --speaker-4: #b85d80;
+  --speaker-5: #829438;
   font:
     14px/1.5 -apple-system,
     BlinkMacSystemFont,
@@ -26,6 +37,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
+    color-scheme: dark;
     --paper: #1c1e1d;
     --side: #171918;
     --ink: #eef0ec;
@@ -38,8 +50,31 @@
     --wave: #4e665c;
     --red: #ff9086;
     --panel: #232625;
+    --shade: 0 0 0;
+    --scrim: rgb(var(--shade) / 48%);
+    --speaker-0: #66c7b2;
+    --speaker-1: #c7a1e3;
+    --speaker-2: #eba765;
+    --speaker-3: #87b7ed;
+    --speaker-4: #e68eaf;
+    --speaker-5: #b9c969;
     --lift: none;
   }
+}
+::selection {
+  color: var(--ink);
+  background: var(--wave);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
+:root [data-sonner-toaster][data-sonner-theme] {
+  --normal-bg: var(--panel);
+  --normal-bg-hover: var(--hover);
+  --normal-text: var(--ink);
+  --normal-border: var(--line);
+  --normal-border-hover: var(--muted);
 }
 * {
   box-sizing: border-box;
@@ -104,7 +139,7 @@ button:hover:not(:disabled) {
   background: var(--hover);
 }
 button:active:not(:disabled) {
-  box-shadow: inset 0 1px 3px #12181215;
+  box-shadow: inset 0 1px 3px rgb(var(--shade) / 10%);
 }
 :is(button, [tabindex]):focus-visible {
   outline: 2px solid var(--accent);
@@ -125,8 +160,67 @@ input[type="checkbox"] {
   accent-color: var(--accent);
   margin: 0;
 }
-select {
+.pickerField {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.pickerField .picker {
+  margin-top: 5px;
+}
+.picker {
+  justify-content: space-between;
+  color: var(--ink);
+  width: 100%;
+  font-weight: 400;
+}
+.pickerValue {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker > span:last-child {
+  display: flex;
+  color: var(--sub);
+}
+.picker[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+.pickerPosition {
+  z-index: 20;
+}
+.pickerPopup {
+  min-width: var(--anchor-width);
+  max-width: min(var(--available-width), max(360px, var(--anchor-width)));
+  max-height: min(var(--available-height), 320px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.pickerItem,
+.mdxeditor-popup-container .mdxeditor-select-content [role="option"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  border-radius: 6px;
+  padding: 7px 10px;
   cursor: pointer;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.pickerItem[data-highlighted],
+.mdxeditor-select-content [role="option"][data-highlighted] {
+  background: var(--hover);
+}
+.pickerItem[data-selected],
+.mdxeditor-select-content [role="option"][data-state="checked"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.pickerItem[data-highlighted]:focus-visible,
+.mdxeditor-select-content [role="option"][data-highlighted]:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 h1,
 h2,
@@ -189,19 +283,19 @@ footer {
 button.primary,
 button.stop,
 .play {
-  background: #246c5f;
+  background: var(--accent);
   border-color: transparent;
-  color: white;
+  color: var(--on-solid);
 }
 button.primary:hover:not(:disabled),
 .play:hover:not(:disabled) {
-  background: #17584d;
+  background: color-mix(in srgb, var(--accent) 82%, var(--ink));
 }
 button.stop {
-  background: #b94039;
+  background: var(--red);
 }
 button.stop:hover:not(:disabled) {
-  background: #98342e;
+  background: color-mix(in srgb, var(--red) 82%, var(--ink));
 }
 button.plain,
 .icon,
@@ -308,9 +402,9 @@ main {
 .red {
   width: 9px;
   height: 9px;
-  background: #fb8676;
+  background: var(--red);
   border-radius: 50%;
-  box-shadow: 0 0 0 2px #ffb5a92e;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--red) 18%, transparent);
 }
 .search {
   margin-top: 14px;
@@ -497,9 +591,7 @@ main {
   border-radius: 24px;
   background: var(--panel);
   border: 1px solid var(--line);
-  box-shadow:
-    0 5px 20px #14453312,
-    0 2px 4px #14453308;
+  box-shadow: var(--popup-shadow);
   display: grid;
   place-items: center;
 }
@@ -512,17 +604,21 @@ main {
 .menu {
   position: relative;
 }
+.popover,
+.pickerPopup,
+.mdxeditor-popup-container .mdxeditor-select-content {
+  padding: 5px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--popup-shadow);
+  filter: none;
+}
 .popover {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
-  padding: 5px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow:
-    0 10px 30px #121c1720,
-    0 2px 5px #121c1710;
   z-index: 10;
   min-width: 158px;
   max-width: 270px;
@@ -735,6 +831,36 @@ main {
 .options > svg {
   margin: 0 10px 6px;
 }
+/* MDXEditor renders toolbar popups in a separate container under body. */
+.mdxeditor.mdx-note-mdxeditor,
+.mdxeditor-popup-container.mdx-note-mdxeditor {
+  --basePageBg: var(--panel);
+  --baseBase: var(--paper);
+  --baseBgSubtle: var(--side);
+  --baseBg: var(--hover);
+  --baseBgHover: var(--hover);
+  --baseBgActive: var(--tint);
+  --baseLine: var(--line);
+  --baseBorder: var(--line);
+  --baseBorderHover: var(--muted);
+  --baseSolid: var(--sub);
+  --baseSolidHover: var(--ink);
+  --baseText: var(--sub);
+  --baseTextContrast: var(--ink);
+  --accentBase: var(--paper);
+  --accentBgSubtle: var(--side);
+  --accentBg: var(--tint);
+  --accentBgHover: var(--hover);
+  --accentBgActive: var(--tint);
+  --accentLine: var(--wave);
+  --accentBorder: var(--wave);
+  --accentBorderHover: var(--accent);
+  --accentSolid: var(--accent);
+  --accentSolidHover: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  --accentText: var(--accent);
+  --accentTextContrast: var(--ink);
+  --error-color: var(--red);
+}
 .editor .mdx-note-mdxeditor {
   background: var(--paper);
   color: var(--ink);
@@ -876,10 +1002,10 @@ dialog {
   width: min(460px, 94vw);
   max-height: 92vh;
   color: var(--ink);
-  box-shadow: 0 22px 80px #11181430;
+  box-shadow: 0 22px 80px rgb(var(--shade) / 20%);
 }
 dialog::backdrop {
-  background: #17272040;
+  background: var(--scrim);
   backdrop-filter: blur(3px);
 }
 dialog > header {
@@ -955,7 +1081,7 @@ dialog.wide {
   bottom: 20px;
   background: var(--panel);
   border: 1px solid var(--line);
-  box-shadow: 0 5px 28px #141a1330;
+  box-shadow: var(--popup-shadow);
   padding: 8px 10px;
   border-radius: 14px;
   font-variant-numeric: tabular-nums;
@@ -1060,22 +1186,22 @@ dialog.wide {
   flex: none;
 }
 [data-color="0"] {
-  --person: #339a84;
+  --person: var(--speaker-0);
 }
 [data-color="1"] {
-  --person: #ad7ed0;
+  --person: var(--speaker-1);
 }
 [data-color="2"] {
-  --person: #de8d45;
+  --person: var(--speaker-2);
 }
 [data-color="3"] {
-  --person: #608fc8;
+  --person: var(--speaker-3);
 }
 [data-color="4"] {
-  --person: #c87997;
+  --person: var(--speaker-4);
 }
 [data-color="5"] {
-  --person: #92a349;
+  --person: var(--speaker-5);
 }
 .speakerBar {
   display: flex;
@@ -1321,7 +1447,28 @@ dialog.wide {
 
 /* Keep the title, note picker and writing surface aligned when reading full width. */
 .notes > header h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin-right: auto;
+}
+.noteCount {
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: var(--hover);
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.notes .newNote {
+  background: var(--tint);
+  border-color: transparent;
+  color: var(--accent);
+  box-shadow: none;
+}
+.notes .newNote:hover:not(:disabled) {
+  background: var(--wave);
+  color: var(--ink);
 }
 .notes > header .templatesLink {
   margin-left: auto;
@@ -1352,7 +1499,7 @@ dialog.wide {
 .notes > header {
   padding-inline: 26px;
 }
-.notechoice select {
+.notechoice .picker {
   flex: 1;
 }
 .notes .noteTitle {

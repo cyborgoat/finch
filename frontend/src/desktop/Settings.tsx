@@ -10,7 +10,7 @@ import {
   NotebookPen,
 } from "lucide-react"
 import { call, client, type Settings, type Tab, useText } from "./api"
-import { Modal } from "./controls"
+import { Modal, Picker } from "./controls"
 
 export function Preferences({
   prefs,
@@ -44,26 +44,19 @@ export function Preferences({
   const langs = [
     ["en", "English"],
     ["zh", "简体中文"],
-  ]
-  function select(
-    k: "language" | "output" | "style" | "format",
-    label: string,
-    options: string[][],
-  ) {
+  ] as const
+  function select<
+    K extends
+      "language" | "transcript_language" | "output" | "style" | "format",
+  >(k: K, label: string, options: readonly (readonly [Settings[K], string])[]) {
     return (
-      <label>
-        {label}
-        <select
-          value={draft[k]}
-          onChange={(e) => set({ ...draft, [k]: e.target.value })}
-        >
-          {options.map(([v, label]) => (
-            <option key={v} value={v}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <Picker
+        label={label}
+        showLabel
+        value={draft[k]}
+        options={options}
+        onChange={(value) => set({ ...draft, [k]: value })}
+      />
     )
   }
   return (
@@ -136,6 +129,21 @@ export function Preferences({
                     t("Interface language", "界面语言"),
                     langs,
                   )}
+                  {select(
+                    "transcript_language",
+                    t("Transcript language", "转写语言"),
+                    [
+                      ["auto", t("Auto-detect", "自动检测")],
+                      ["en", "English"],
+                      ["zh", "中文"],
+                    ],
+                  )}
+                  <p>
+                    {t(
+                      "Choose the language spoken in the recording. This applies to future transcriptions.",
+                      "选择录音中使用的语言。此设置将在下次转写时生效。",
+                    )}
+                  </p>
                   <p>
                     {t(
                       "Recordings and notes are stored on this computer. API keys are kept in your system credential store.",

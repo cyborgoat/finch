@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "node scripts/sidecar.mjs && npm run dev",
     "beforeBuildCommand": "node scripts/sidecar.mjs && npm run build",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://localhost:1427",
     "frontendDist": "../dist"
   },
   "app": {

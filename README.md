@@ -22,7 +22,9 @@ npm ci
 npm run desktop
 ```
 
-For a native bundle, run `npm run package -- --bundles app` on macOS or `npm run package -- --bundles nsis` on Windows. See [build and release notes](docs/quickstart.md) before distribution.
+After installing dependencies in `frontend`, you can run `npm run desktop` from either the repository root or `frontend`.
+
+For a native bundle, run `npm run package -- --bundles app` on macOS or `npm run package -- --bundles nsis` on Windows from `frontend`. See [build and release notes](docs/quickstart.md) before distribution.
 
 ## Use Finch
 

@@ -8,6 +8,8 @@
 
 Choose **Save** to keep the recording local. **Save & transcribe** saves it and sends audio to the selected speech API. You can also choose **Transcribe** later. Set up or switch connections in [API profiles](quickstart.md#manage-api-profiles).
 
+In **Settings → General → Transcript language**, choose **Auto-detect** (default), **English**, or **中文**. This tells the speech provider which language is spoken in the audio. It applies to future transcriptions and leaves existing transcripts, the interface language, and the note language unchanged.
+
 ## Review a meeting
 
 1. Search titles in the left sidebar and select a recording. Drag the waveform to seek. Use the scissors to trim or remove silence. **Save as new** keeps both versions. **Replace** clears the transcript and processing caches but retains notes, which may refer to the old audio.
@@ -19,7 +21,9 @@ Choose **Save** to keep the recording local. **Save & transcribe** saves it and 
 
 Open **Notes** to write Markdown. In a wide window, drag the divider to adjust the space beside the transcript. At smaller widths, **Notes** and **Transcript** switch views. Choose **Expand note** to hide the sidebar and player for a full-width writing surface. **Restore layout** brings them back without closing the note.
 
-Each recording can have multiple notes. Choose **Blank note** to write offline. Choose **Browse templates** on an empty page or **Templates** beside an existing note to preview the instructions. Select the AI profile, choose **Generate note** and review the destination before confirming. Finch sends the saved transcript, template instructions and relevant writing preferences to that model.
+Choose **New note** to write a separate note for the same recording, even without a transcript. Give it a title, then use the dropdown above the title to switch between notes. With autosave on, Finch saves your edits before switching. With autosave off, choose **Save** to keep your edits before switching.
+
+Choose **Browse templates** on an empty page or **Templates** beside an existing note to preview the instructions. Select the AI profile, choose **Generate note** and review the destination before confirming. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. Each generated note appears alongside your other notes.
 
 ### Make a template
 

@@ -5,7 +5,7 @@ import path from "node:path"
 
 export default defineConfig({
   server: {
-    port: 1420,
+    port: 1427,
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**"] },
   },

@@ -12,6 +12,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
+use unicode_segmentation::UnicodeSegmentation;
 
 // Shared across recordings, so parallel jobs cannot overwhelm a local server.
 static LOCAL: Semaphore = Semaphore::const_new(1);
@@ -101,12 +102,12 @@ impl Api {
             _ => Err("Invalid provider response".into()),
         }
     }
-    async fn transcribe(&self, bytes: Vec<u8>) -> Result<Value> {
+    async fn transcribe(&self, bytes: Vec<u8>, language: Option<&'static str>) -> Result<Value> {
         let bytes = bytes::Bytes::from(bytes);
         for attempt in 0..=2 {
             let mut delay = Duration::from_secs(1 << attempt);
             let permit = self.slots.acquire().await.map_err(err)?;
-            let request = self.upload(bytes.clone())?;
+            let request = self.upload(bytes.clone(), language)?;
             match self.request(request).await {
                 Ok(res) => {
                     let status = res.status().as_u16();
@@ -135,7 +136,11 @@ impl Api {
         }
         unreachable!()
     }
-    fn upload(&self, bytes: bytes::Bytes) -> Result<reqwest::RequestBuilder> {
+    fn upload(
+        &self,
+        bytes: bytes::Bytes,
+        language: Option<&'static str>,
+    ) -> Result<reqwest::RequestBuilder> {
         let mut form = Form::new().text("model", self.config.model.clone()).part(
             "file",
             Part::stream_with_length(bytes.clone(), bytes.len() as u64)
@@ -143,6 +148,9 @@ impl Api {
                 .mime_str("audio/wav")
                 .map_err(err)?,
         );
+        if let Some(code) = language {
+            form = form.text("language", code);
+        }
         let format = self.config.format.as_str();
         if !format.is_empty() && format != "auto" {
             form = form.text("response_format", format.to_owned())
@@ -203,7 +211,7 @@ pub async fn test_config(
     let api = Api::new(&kind, config, key)?;
     if kind == "speech" {
         let v = api
-            .transcribe(include_bytes!("../check.wav").to_vec())
+            .transcribe(include_bytes!("../check.wav").to_vec(), None)
             .await?;
         if !v["text"].is_string() && !v["segments"].is_array() {
             return Err("Expected a transcript response".into());
@@ -230,13 +238,37 @@ fn prompt(kind: &str, p: &Settings, transcript: &str) -> Result<String> {
     };
     Ok(format!("Write in {language}. {style}\n{}", template))
 }
-fn parse_note(value: &str, model: &str) -> Result<Note> {
+fn short_title(title: &str, output: &str) -> String {
+    let chinese = output == "zh";
+    let limit = if chinese { 14 } else { 48 };
+    let words = title
+        .split_whitespace()
+        .take(if chinese { 14 } else { 6 })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let end = words.grapheme_indices(true).nth(limit).map(|(i, _)| i);
+    let text = match end {
+        Some(i) if !chinese && !words[i..].starts_with(' ') => {
+            let prefix = &words[..i];
+            prefix.rsplit_once(' ').map_or(prefix, |(whole, _)| whole)
+        }
+        Some(i) => &words[..i],
+        None => &words,
+    };
+    text.trim_end_matches([' ', ',', '，', ':', '：', ';', '；', '—', '、'])
+        .to_owned()
+}
+fn parse_note(value: &str, model: &str, output: &str) -> Result<Note> {
     let mut body = value.trim();
     let title = body
         .lines()
         .next()
-        .and_then(|l| l.strip_prefix("TITLE:"))
-        .map(|s| s.trim().to_string());
+        .and_then(|l| {
+            l.strip_prefix("TITLE:")
+                .or_else(|| l.strip_prefix("TITLE："))
+                .or_else(|| l.strip_prefix("标题："))
+        })
+        .map(str::trim);
     if title.is_some() {
         body = body.split_once('\n').map(|x| x.1.trim()).unwrap_or("")
     }
@@ -250,11 +282,10 @@ fn parse_note(value: &str, model: &str) -> Result<Note> {
             .trim_start_matches('#')
             .trim()
             .trim_start_matches("Subject: ")
-            .into()
     });
     Ok(Note {
         id: uid(),
-        title: title.chars().take(120).collect(),
+        title: short_title(title, output),
         body: body.into(),
         model: model.into(),
     })
@@ -287,7 +318,11 @@ async fn run(
     let reply = api
         .complete(&prompt(kind, p, &r.transcript.plain())?)
         .await?;
-    Ok(Output::Generated(parse_note(&reply, &api.config.model)?))
+    Ok(Output::Generated(parse_note(
+        &reply,
+        &api.config.model,
+        &p.output,
+    )?))
 }
 #[tauri::command]
 pub async fn process(
@@ -397,6 +432,24 @@ pub fn cancel(db: State<Store>, id: String) {
 mod tests {
     use super::*;
     #[test]
+    fn generated_titles_are_short_and_keep_the_body() {
+        let note = parse_note(
+            "TITLE:  Launch plan for the mobile app and website\n# Details",
+            "test",
+            "en",
+        )
+        .unwrap();
+        assert_eq!(note.title, "Launch plan for the mobile app");
+        assert_eq!(note.body, "# Details");
+        let heading = "# Subject: International partnerships and strategic development";
+        let fallback = parse_note(heading, "test", "en").unwrap();
+        assert_eq!(fallback.title, "International partnerships and strategic");
+        assert_eq!(fallback.body, heading);
+        let zh = parse_note("标题：一二三四五六七八九十甲乙丙👩‍💻丁\n摘要", "test", "zh").unwrap();
+        assert_eq!(zh.title, "一二三四五六七八九十甲乙丙👩‍💻");
+        assert_eq!(zh.body, "摘要");
+    }
+    #[test]
     fn responses() {
         let chunk = json!({"segments":[{"speaker":"A","start":0.5,"end":2,"text":"Hello"}]});
         let parsed = crate::alignment::parse(
@@ -413,7 +466,7 @@ mod tests {
         assert_eq!(parsed.segments[0].start, 720.5);
         assert_eq!(parsed.segments[0].speaker.as_deref(), Some("2 · A"));
         assert_eq!(
-            parse_note("TITLE: Finch\n# Notes", "example")
+            parse_note("TITLE: Finch\n# Notes", "example", "en")
                 .unwrap()
                 .title,
             "Finch"
@@ -457,6 +510,7 @@ mod workflow {
                 let response = if speech {
                     assert!(headers.starts_with("POST /v1/audio/transcriptions "));
                     assert!(payload.contains("RIFF"));
+                    assert!(!payload.contains("name=\"language\""));
                     json!({"text":"Project review","segments":[{"speaker":"A","start":0,"end":0.5,"text":"Project review"}]})
                 } else {
                     assert!(headers.starts_with("POST /v1/chat/completions "));
@@ -485,7 +539,10 @@ mod workflow {
         let file = db.root.join("audio/test.wav");
         std::fs::write(&file, include_bytes!("../check.wav")).unwrap();
         let audio = crate::media::inspect(file.clone()).unwrap();
-        let response = stt.transcribe(std::fs::read(file).unwrap()).await.unwrap();
+        let response = stt
+            .transcribe(std::fs::read(file).unwrap(), None)
+            .await
+            .unwrap();
         let transcript = crate::alignment::parse(
             &response,
             &Segment {
@@ -503,7 +560,7 @@ mod workflow {
             &transcript.plain(),
         )
         .unwrap();
-        let note = parse_note(&llm.complete(&request).await.unwrap(), "test").unwrap();
+        let note = parse_note(&llm.complete(&request).await.unwrap(), "test", "en").unwrap();
         db.insert(&Recording {
             id: "r".into(),
             title: "Demo".into(),

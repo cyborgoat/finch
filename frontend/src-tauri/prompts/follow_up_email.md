@@ -10,7 +10,7 @@ Rules:
 - Return Markdown only.
 - Do not wrap the result in a code block.
 - The first line MUST be a content-specific title in this exact form:
-  TITLE: <short title, max 10 words>
+  TITLE: <3–6 English words (max 48 characters) or up to 14 Chinese characters>
 - Prefer the email subject (without the "Subject:" prefix) as the TITLE.
   Never use generic labels such as "Follow-up Email" or "Email".
 

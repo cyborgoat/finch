@@ -1,6 +1,95 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
-import { X } from "lucide-react"
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react"
+import { Select } from "@base-ui/react/select"
+import { Check, ChevronDown, X } from "lucide-react"
 import { useText } from "./api"
+
+// A modal dialog makes popups mounted outside it inert.
+const DialogContainer = createContext<
+  RefObject<HTMLDialogElement | null> | undefined
+>(undefined)
+
+export function Picker<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  showLabel,
+  title,
+  className,
+}: {
+  value: T
+  options: readonly (readonly [T, string])[]
+  onChange: (value: T) => void
+  label: string
+  showLabel?: boolean
+  title?: string
+  className?: string
+}) {
+  const container = useContext(DialogContainer)
+  const items = options.map(([value, label]) => ({ value, label }))
+  const trigger = (
+    <Select.Trigger
+      className={`picker ${className ?? ""}`}
+      aria-label={showLabel ? undefined : label}
+      title={title}
+    >
+      <Select.Value className="pickerValue" />
+      <Select.Icon>
+        <ChevronDown />
+      </Select.Icon>
+    </Select.Trigger>
+  )
+  return (
+    <Select.Root<T>
+      items={items}
+      value={value}
+      onValueChange={(next) => {
+        if (next !== null && next !== value) onChange(next)
+      }}
+    >
+      {showLabel ? (
+        <div className="pickerField">
+          <Select.Label>{label}</Select.Label>
+          {trigger}
+        </div>
+      ) : (
+        trigger
+      )}
+      <Select.Portal container={container}>
+        <Select.Positioner
+          className="pickerPosition"
+          align="start"
+          sideOffset={4}
+          alignItemWithTrigger={false}
+        >
+          <Select.Popup className="pickerPopup">
+            {items.map((item) => (
+              <Select.Item
+                className="pickerItem"
+                key={item.value}
+                value={item.value}
+              >
+                <Select.ItemText>{item.label}</Select.ItemText>
+                <Select.ItemIndicator>
+                  <Check />
+                </Select.ItemIndicator>
+              </Select.Item>
+            ))}
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>
+  )
+}
+
 export function Icon({
   label,
   children,
@@ -49,6 +138,14 @@ export function Modal({
     <dialog
       ref={ref}
       className={wide ? "wide" : ""}
+      onKeyDownCapture={(e) => {
+        // Let the picker handle Escape without also dismissing the native dialog.
+        if (
+          e.key === "Escape" &&
+          e.currentTarget.querySelector('.picker[aria-expanded="true"]')
+        )
+          e.preventDefault()
+      }}
       onCancel={(e) => {
         e.stopPropagation()
         e.preventDefault()
@@ -61,7 +158,9 @@ export function Modal({
           <X />
         </Icon>
       </header>
-      {children}
+      <DialogContainer.Provider value={ref}>
+        {children}
+      </DialogContainer.Provider>
     </dialog>
   )
 }

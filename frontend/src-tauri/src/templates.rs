@@ -126,7 +126,7 @@ pub fn render(id: &str, prefs: &Settings, transcript: &str) -> Result<String> {
     } else {
         format!("{body}\n\nTranscript:\n\n{transcript}")
     };
-    Ok(format!("Return Markdown with a short first line in the form TITLE: <title>. Use only facts supported by the transcript.\n\n{prompt}"))
+    Ok(format!("Return Markdown with a topic-specific first line in the form TITLE: <title>. Use 3–6 English words (max 48 characters) or up to 14 Chinese characters for the title. Use only facts supported by the transcript.\n\n{prompt}"))
 }
 
 #[cfg(test)]

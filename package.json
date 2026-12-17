@@ -1,0 +1,7 @@
+{
+  "name": "finch-desktop",
+  "private": true,
+  "scripts": {
+    "desktop": "npm --prefix frontend run desktop --"
+  }
+}

@@ -51,6 +51,7 @@ export type Template = { id: string; name: string; body: string }
 export type Settings = {
   templates: Template[]
   language: string
+  transcript_language: "auto" | "en" | "zh"
   output: string
   name: string
   format: string

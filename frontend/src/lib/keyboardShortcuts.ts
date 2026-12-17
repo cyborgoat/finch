@@ -3,7 +3,7 @@ export function shouldIgnoreKeyboardShortcut(event: KeyboardEvent): boolean {
   if (!(target instanceof HTMLElement)) return false
 
   if (target.isContentEditable) return true
-  if (target.closest('[role="dialog"]')) return true
+  if (target.closest('[role="dialog"], [role="listbox"], [role="combobox"]')) return true
 
   const tag = target.tagName
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") {

@@ -24,7 +24,7 @@ Choose **Fast** for an early preview. It includes silence and looks for quiet cu
 
 Finch permits one active job per recording. Across recordings, it allows up to four remote speech requests and one loopback speech request at a time. It retries connection failures and HTTP 429, 500, 502, 503 and 504 responses up to twice. Rate limiting reduces concurrency for that job. A numeric `Retry-After` longer than 60 seconds ends the attempt.
 
-**Cancel** stops new uploads. The provider may still bill received requests, and a native speaker pass already in progress may finish locally. After an interruption or failure, start transcription again with the same profile to reuse matching completed parts. Finch checks the audio, profile ID, model, endpoint, format, mode, local labeling and part boundaries. Changing these can require new requests.
+**Cancel** stops new uploads. The provider may still bill received requests, and a native speaker pass already in progress may finish locally. After an interruption or failure, start transcription again with the same profile to reuse matching completed parts. Finch checks the audio, profile ID, model, endpoint, format, mode, transcript language, local labeling and part boundaries. Changing these can require new requests.
 
 A successful transcription clears partial results. Transcribing again after success sends audio again, even if Finch can reuse local speaker analysis. Replacing the audio or deleting the recording clears both caches.
 

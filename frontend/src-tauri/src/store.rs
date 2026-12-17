@@ -116,6 +116,23 @@ pub struct Config {
     pub keyed: bool,
     pub format: String,
 }
+#[derive(Serialize, Deserialize, Clone, Copy, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TranscriptLanguage {
+    #[default]
+    Auto,
+    En,
+    Zh,
+}
+impl TranscriptLanguage {
+    pub fn code(self) -> Option<&'static str> {
+        match self {
+            Self::Auto => None,
+            Self::En => Some("en"),
+            Self::Zh => Some("zh"),
+        }
+    }
+}
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
     #[serde(default)]
@@ -125,6 +142,8 @@ pub struct Settings {
     #[serde(default)]
     pub match_voice: bool,
     pub language: String,
+    #[serde(default)]
+    pub transcript_language: TranscriptLanguage,
     pub output: String,
     pub style: String,
     pub format: String,
@@ -145,6 +164,7 @@ impl Default for Settings {
             diarization: true,
             match_voice: false,
             language: "en".into(),
+            transcript_language: TranscriptLanguage::Auto,
             output: "en".into(),
             style: "balanced".into(),
             format: "bullets".into(),
@@ -410,6 +430,25 @@ impl Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transcript_language_defaults_and_persists() {
+        let mut old = serde_json::to_value(Settings::default()).unwrap();
+        old.as_object_mut().unwrap().remove("transcript_language");
+        let prefs: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(prefs.transcript_language.code(), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        db.update_settings(|p| {
+            p.transcript_language = TranscriptLanguage::Zh;
+            Ok(())
+        })
+        .unwrap();
+        let saved = db.settings().unwrap();
+        assert_eq!(saved.transcript_language.code(), Some("zh"));
+        assert_eq!(saved.language, "en");
+        assert_eq!(saved.output, "en");
+    }
     #[test]
     fn recover_interrupted_job() {
         let dir = tempfile::tempdir().unwrap();

@@ -12,7 +12,7 @@ import {
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { call, clock, type AudioData, type RecordingData, useText } from "./api"
 import { shouldIgnoreKeyboardShortcut } from "@/lib/keyboardShortcuts"
-import { Icon, Modal } from "./controls"
+import { Icon, Modal, Picker } from "./controls"
 
 export function Player({
   audio,
@@ -145,21 +145,19 @@ export function Player({
           </Icon>
         </div>
         <div>
-          <select
+          <Picker
             className="rate"
-            value={rate}
-            aria-label={t("Playback speed", "播放速度")}
-            onChange={(e) => {
-              player.current!.playbackRate = Number(e.target.value)
-              setRate(Number(e.target.value))
+            value={String(rate)}
+            label={t("Playback speed", "播放速度")}
+            options={[0.5, 0.75, 1, 1.25, 1.5, 2, 5].map((v) => [
+              String(v),
+              `${v}×`,
+            ])}
+            onChange={(value) => {
+              player.current!.playbackRate = Number(value)
+              setRate(Number(value))
             }}
-          >
-            {[0.5, 0.75, 1, 1.25, 1.5, 2, 5].map((v) => (
-              <option key={v} value={v}>
-                {v}×
-              </option>
-            ))}
-          </select>
+          />
           {edit && (
             <Icon
               disabled={disabled}

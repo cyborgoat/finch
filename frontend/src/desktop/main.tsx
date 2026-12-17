@@ -153,8 +153,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const field = useRef<HTMLInputElement>(null)
   const selectedNote = r?.notes.find((n) => n.id === noteId) ?? r?.notes[0]
   const guard = useCallback(async () => {
-    if (editor.saving) return false
     if (!editor.draft) return true
+    if (prefs.autosave || editor.saving) return editor.persist()
     if (
       !(await confirm(
         t("Discard unsaved note changes?", "丢弃未保存的更改？"),
@@ -164,7 +164,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       return false
     editor.change()
     return true
-  }, [editor, t])
+  }, [editor, prefs.autosave, t])
   const change = (next: string) => {
     if (next !== id) {
       select(next)

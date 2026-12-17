@@ -1,4 +1,4 @@
-import { Icon } from "./controls"
+import { Icon, Picker } from "./controls"
 import { Progress } from "./Progress"
 import { useState } from "react"
 import { confirm } from "@tauri-apps/plugin-dialog"
@@ -49,22 +49,17 @@ function ProfileSelect({
 }: Profiles & { select: (id: string) => void }) {
   const t = useText()
   return (
-    <select
-      aria-label={
+    <Picker
+      label={
         kind === "speech"
           ? t("Active transcription profile", "当前转写配置")
           : t("Active AI profile", "当前 AI 配置")
       }
       title={profiles[0].url + " · " + profiles[0].model}
       value={profiles[0].id}
-      onChange={(e) => select(e.target.value)}
-    >
-      {profiles.map((p) => (
-        <option value={p.id} key={p.id}>
-          {p.name}
-        </option>
-      ))}
-    </select>
+      options={profiles.map((p) => [p.id, p.name])}
+      onChange={select}
+    />
   )
 }
 
@@ -361,34 +356,28 @@ export function Connection({
       {speech ? (
         <>
           <div className="row">
-            <label>
-              {t("Processing mode", "处理模式")}
-              <select
-                value={draft.mode}
-                onChange={(e) =>
-                  update({ mode: e.target.value as Config["mode"] })
-                }
-              >
-                <option value="fast">{t("Fast", "快速")}</option>
-                <option value="precise">{t("Precise", "精准")}</option>
-              </select>
-            </label>
-            <label>
-              {t("Response format", "响应格式")}
-              <select
-                value={draft.format || "auto"}
-                onChange={(e) => update({ format: e.target.value })}
-              >
-                <option value="auto">{t("Model default", "模型默认")}</option>
-                <option value="verbose_json">
-                  verbose_json · {t("Timestamps", "时间戳")}
-                </option>
-                <option value="diarized_json">
-                  diarized_json · {t("Speakers", "说话人")}
-                </option>
-                <option value="text">text</option>
-              </select>
-            </label>
+            <Picker<Config["mode"]>
+              label={t("Processing mode", "处理模式")}
+              showLabel
+              value={draft.mode}
+              onChange={(mode) => update({ mode })}
+              options={[
+                ["fast", t("Fast", "快速")],
+                ["precise", t("Precise", "精准")],
+              ]}
+            />
+            <Picker
+              label={t("Response format", "响应格式")}
+              showLabel
+              value={draft.format || "auto"}
+              onChange={(format) => update({ format })}
+              options={[
+                ["auto", t("Model default", "模型默认")],
+                ["verbose_json", `verbose_json · ${t("Timestamps", "时间戳")}`],
+                ["diarized_json", `diarized_json · ${t("Speakers", "说话人")}`],
+                ["text", "text"],
+              ]}
+            />
           </div>
           <p>
             {draft.mode === "fast"
@@ -410,16 +399,16 @@ export function Connection({
               ? "Anthropic Messages"
               : "OpenAI Chat Completions"}
           </summary>
-          <label>
-            {t("API format", "API 格式")}
-            <select
-              value={draft.protocol}
-              onChange={(e) => update({ protocol: e.target.value })}
-            >
-              <option value="openai">OpenAI Chat Completions</option>
-              <option value="anthropic">Anthropic Messages</option>
-            </select>
-          </label>
+          <Picker
+            label={t("API format", "API 格式")}
+            showLabel
+            value={draft.protocol}
+            onChange={(protocol) => update({ protocol })}
+            options={[
+              ["openai", "OpenAI Chat Completions"],
+              ["anthropic", "Anthropic Messages"],
+            ]}
+          />
         </details>
       )}
       <small>
