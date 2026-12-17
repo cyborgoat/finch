@@ -35,6 +35,7 @@ import {
   call,
   clock,
   refresh,
+  httpWarning,
   report,
   useText,
   Locale,
@@ -331,18 +332,13 @@ function Workspace({ prefs }: { prefs: Settings }) {
               )
             : t("Send audio for transcription?", "发送音频进行转写？")
         : t("Send the transcript to generate a note?", "发送转写文本生成笔记？")
+    const warning = httpWarning(config.url, t)
     if (
       !(await confirm(
-        message +
-          "\n\n" +
-          config.name +
-          "\n" +
-          config.url +
-          "\n" +
-          config.model,
-        {
-          title: "Finch",
-        },
+        [message, warning, [config.name, config.url, config.model].join("\n")]
+          .filter(Boolean)
+          .join("\n\n"),
+        { title: "Finch", kind: warning ? "warning" : "info" },
       ))
     )
       return

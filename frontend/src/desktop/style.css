@@ -1509,6 +1509,25 @@ dialog.wide {
 .connection {
   gap: 11px;
 }
+.testFailure {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 13px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.testFailure header {
+  flex-wrap: wrap;
+}
+.testFailure .link {
+  min-height: 24px;
+}
+.testFailure small {
+  display: block;
+  margin-top: 5px;
+}
 .profileManager {
   display: flex;
   flex-direction: column;

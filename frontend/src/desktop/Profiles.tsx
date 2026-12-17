@@ -1,11 +1,13 @@
 import { Icon, Picker } from "./controls"
 import { Progress } from "./Progress"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { version } from "../../package.json"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import {
   AudioLines,
   Check,
   ChevronLeft,
+  Copy,
   Feather,
   Pencil,
   Plus,
@@ -15,6 +17,8 @@ import {
 import {
   call,
   client,
+  httpWarning,
+  mac,
   report,
   type Category,
   type Config,
@@ -22,6 +26,80 @@ import {
 } from "./api"
 
 type Profiles = { kind: Category; profiles: Config[] }
+
+function TestFailure({
+  error,
+  kind,
+  config,
+}: {
+  error: string
+  kind: Category
+  config: Config
+}) {
+  const t = useText()
+  const panel = useRef<HTMLDivElement>(null)
+  const [copied, setCopied] = useState<"yes" | "manual">()
+  useEffect(() => {
+    panel.current?.scrollIntoView({ block: "nearest" })
+  }, [])
+
+  // Display exactly what will be copied. Never include paths, keys or profile names.
+  let origin = ""
+  try {
+    const url = new URL(config.url)
+    if (url.protocol === "https:" || url.protocol === "http:")
+      origin = url.origin
+  } catch {
+    // Validation errors may have no usable host.
+  }
+  const operation =
+    kind === "speech"
+      ? "Transcription"
+      : config.protocol === "anthropic"
+        ? "Anthropic Messages"
+        : "OpenAI Chat Completions"
+  const context = [
+    `Finch ${version}`,
+    mac ? "macOS" : "Windows",
+    operation,
+    origin,
+  ]
+    .filter(Boolean)
+    .join(" · ")
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(context + "\n" + error)
+      setCopied("yes")
+    } catch {
+      setCopied("manual")
+    }
+  }
+  return (
+    <div className="testFailure" ref={panel}>
+      <header>
+        <strong>{t("Connection test failed", "连接测试失败")}</strong>
+        <button className="link" onClick={copy}>
+          {copied === "yes" ? <Check /> : <Copy />}
+          {copied === "yes"
+            ? t("Copied", "已复制")
+            : t("Copy details", "复制详情")}
+        </button>
+      </header>
+      <p role="alert" className="danger">
+        {error}
+      </p>
+      <small>{context}</small>
+      {copied === "manual" && (
+        <small role="status">
+          {t(
+            "Select the details and copy them manually.",
+            "请选择详情并手动复制。",
+          )}
+        </small>
+      )}
+    </div>
+  )
+}
 
 const blank: Config = {
   id: "",
@@ -104,13 +182,18 @@ export function Connection({
   const [inEditor, openEditor] = useState(false)
   const [key, setKey] = useState<string | null>(null)
   const [busy, run] = useState("")
-  const [message, show] = useState({ error: false, text: "" })
+  const [message, show] = useState<{
+    error: boolean
+    text: string
+    test?: boolean
+  }>({ error: false, text: "" })
   const original = profiles.find((p) => p.id === draft.id)
   const editing = !!original
   const title = speech
     ? t("Transcription profiles", "转写配置")
     : t("AI model profiles", "AI 模型配置")
   const changedUrl = original?.url !== draft.url.trim().replace(/\/+$/, "")
+  const warning = httpWarning(draft.url, t)
   const clear = () => show({ error: false, text: "" })
   const navigate = (profile?: Config) => {
     openEditor(!!profile)
@@ -142,6 +225,15 @@ export function Connection({
     action: "switch" | "delete" | "test" | "save",
     id = draft.id,
   ) {
+    if (
+      action === "test" &&
+      warning &&
+      !(await confirm(warning, {
+        title: t("Test over HTTP?", "通过 HTTP 测试连接？"),
+        kind: "warning",
+      }))
+    )
+      return
     if (action === "delete" && original) {
       const next = original.id === profiles[0].id ? profiles[1] : undefined
       const msg =
@@ -173,7 +265,7 @@ export function Connection({
       client.setQueryData(["settings"], prefs)
       navigate()
     } catch (e) {
-      show({ error: true, text: String(e) })
+      show({ error: true, text: String(e), test: action === "test" })
     } finally {
       run("")
       if (action !== "test") lock(false)
@@ -302,6 +394,7 @@ export function Connection({
           onChange={(e) => update({ url: e.target.value }, null)}
         />
       </label>
+      {warning && <small className="danger">{warning}</small>}
       <label>
         {t("Model ID", "模型 ID")}
         <input
@@ -421,10 +514,14 @@ export function Connection({
       {busy === "test" && (
         <Progress label={t("Testing connection", "正在测试连接")} />
       )}
-      {message.text && (
-        <span role="status" className={message.error ? "danger" : "success"}>
-          {message.text}
-        </span>
+      {message.test ? (
+        <TestFailure error={message.text} kind={kind} config={draft} />
+      ) : (
+        message.text && (
+          <span role="status" className={message.error ? "danger" : "success"}>
+            {message.text}
+          </span>
+        )
       )}
       <footer>
         {editing && (

@@ -53,14 +53,19 @@ In **Settings → Models → AI model**, Finch defaults to OpenAI Chat Completio
 
 ## Test and save
 
-Use HTTPS for remote services. A custom model server running on this computer can use an HTTP loopback URL such as `http://127.0.0.1:8000/v1` and an empty key. Local connections bypass system proxies.
+Prefer HTTPS. If your internal server only supports HTTP, enter the scheme explicitly, for example `http://inference.internal:8000/v1`. Finch warns before sending to a remote HTTP endpoint. Anyone able to observe that traffic can read the API key, audio or transcript. Use HTTP only on a trusted network. Finch connects directly for HTTP and loopback addresses and never follows redirects. A model server on your own computer can use `http://127.0.0.1:8000/v1` and an empty key.
 
 **Test connection** sends a bundled half-second audio fixture or a short text prompt. Your provider may charge for it. Save separately to apply the configuration. Stored keys stay in Keychain on macOS or Credential Manager on Windows. Changing endpoints requires entering the key for the new destination.
 
 ## Troubleshoot a connection
 
+If **Test connection** fails, use **Copy details** in the profile editor. The report includes the app version, operating system, API format, server origin and available error details. Review the hostname before sharing. The report omits the API key, URL path and request content.
+
 | Symptom | What to check |
 | --- | --- |
+| DNS lookup failed | Confirm the internal hostname resolves on this computer and connect to your organization’s network if required. |
+| Connection refused or timeout | Check the port, server availability and network access from this computer. |
+| TLS error | Confirm that this port serves HTTPS and that the server presents a valid certificate chain for this hostname. |
 | 404 | Remove the final operation path from the base URL. Check the API version, exact model ID and tag. OpenRouter uses `qwen/qwen3-asr-1.7b`. |
 | 400 or 422 | Try **Model default** and check that the server accepts multipart WAV at the transcription endpoint. |
 | 401 or 403 | Check the key for the selected profile and its access to that model. |

@@ -18,6 +18,54 @@ use unicode_segmentation::UnicodeSegmentation;
 static LOCAL: Semaphore = Semaphore::const_new(1);
 static REMOTE: Semaphore = Semaphore::const_new(4);
 
+// A transport error can contain the entire provider or proxy URL. Inspect the
+// source chain, but only expose known causes and OS-generated socket messages.
+fn network_error(error: reqwest::Error) -> String {
+    use std::{error::Error, io};
+    let error = error.without_url();
+    let mut cause = error.source();
+    let mut chain = String::new();
+    let mut socket = None;
+    while let Some(inner) = cause {
+        chain.push_str(&inner.to_string().to_ascii_lowercase());
+        chain.push('\n');
+        if let Some(code) = inner
+            .downcast_ref::<io::Error>()
+            .and_then(io::Error::raw_os_error)
+        {
+            socket = Some(io::Error::from_raw_os_error(code));
+        }
+        cause = inner.source();
+    }
+    let reason = if error.is_timeout() {
+        "Request timed out. Check the server and network connection."
+    } else if chain.contains("dns") || chain.contains("failed to lookup address") {
+        "DNS lookup failed. Check the server name and DNS settings."
+    } else if chain.contains("unknownissuer") || chain.contains("unknown issuer") {
+        "TLS certificate issuer is not trusted. Check the server certificate chain and any HTTPS proxy."
+    } else if chain.contains("certificate") {
+        "TLS certificate validation failed. Check the hostname, certificate validity and system clock."
+    } else if chain.contains("tls") || chain.contains("ssl") {
+        "TLS handshake failed. Check the HTTPS address and port."
+    } else if chain.contains("proxy") || chain.contains("tunnel") {
+        "Proxy connection failed. Check the proxy settings and authentication."
+    } else if error.is_builder() {
+        "Could not prepare the request. Check the URL and API key for invalid characters."
+    } else if error.is_body() || error.is_decode() {
+        "Could not read the provider response."
+    } else if chain.contains("incomplete message") || chain.contains("connection closed") {
+        "The connection closed before the provider finished responding."
+    } else if error.is_connect() {
+        "Could not connect to the server. Check the address, port and network access."
+    } else {
+        "No HTTP response received. Check the provider and network connection."
+    };
+    match socket {
+        Some(os) => format!("{reason} {os}"),
+        None => reason.into(),
+    }
+}
+
 struct Api {
     client: Client,
     config: Config,
@@ -29,13 +77,13 @@ impl Api {
     fn new(kind: &str, config: Config, key: Option<String>) -> Result<Self> {
         let key = profiles::secret(kind, &config, key)?;
         let mut builder = Client::builder();
-        // Never forward local recordings or credentials through a system proxy.
+        // Keep loopback and explicitly unencrypted traffic out of system proxies.
         let endpoint = reqwest::Url::parse(&config.url).map_err(err)?;
         let local = matches!(
             endpoint.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]")
         );
-        if local {
+        if local || endpoint.scheme() == "http" {
             builder = builder.no_proxy();
         }
         let client = builder
@@ -43,7 +91,7 @@ impl Api {
             .timeout(Duration::from_secs(600))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .map_err(err)?;
+            .map_err(network_error)?;
         Ok(Self {
             client,
             config,
@@ -56,10 +104,7 @@ impl Api {
         self.parallelism.load(Ordering::Relaxed)
     }
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value> {
-        let response = self
-            .request(request)
-            .await
-            .map_err(|e| err(e.without_url()))?;
+        let response = self.request(request).await.map_err(network_error)?;
         self.decode(response).await
     }
     async fn request(
@@ -84,6 +129,8 @@ impl Api {
                 "HTTP {} · {}",
                 status.as_u16(),
                 match status.as_u16() {
+                    301 | 302 | 303 | 307 | 308 =>
+                        "Redirect refused. Enter the final base URL directly",
                     401 | 403 => "Check the API key and model access",
                     404 => "Check the base URL and model ID",
                     429 => "Check rate limits or billing",
@@ -93,7 +140,7 @@ impl Api {
                 }
             ));
         }
-        let body = res.text().await.map_err(err)?;
+        let body = res.text().await.map_err(network_error)?;
         match serde_json::from_str(&body) {
             Ok(v) => Ok(v),
             Err(_) if self.config.format == "text" && !body.trim_start().starts_with('<') => {
@@ -129,7 +176,7 @@ impl Api {
                     }
                 }
                 Err(e) if e.is_connect() && attempt < 2 => {}
-                Err(e) => return Err(err(e.without_url())),
+                Err(e) => return Err(network_error(e)),
             }
             drop(permit);
             tokio::time::sleep(delay).await;
@@ -481,6 +528,24 @@ mod workflow {
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
     };
+
+    #[tokio::test]
+    async fn connection_errors_show_the_socket_cause_without_secrets() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/private-path", listener.local_addr().unwrap());
+        drop(listener);
+        let config = Config {
+            protocol: "openai".into(),
+            url,
+            model: "test".into(),
+            ..Default::default()
+        };
+        let api = Api::new("llm", config, Some("private-key".into())).unwrap();
+        let message = api.complete("private-text").await.unwrap_err();
+        assert!(message.contains("os error"), "{message}");
+        assert!(!message.contains("private-"));
+        assert!(!message.contains("127.0.0.1"));
+    }
 
     // Exercise real multipart and chat requests without using a personal recording or key.
     #[tokio::test]

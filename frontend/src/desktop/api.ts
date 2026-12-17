@@ -139,6 +139,23 @@ export function useText() {
     [lang],
   )
 }
+export function httpWarning(base: string, t: ReturnType<typeof useText>) {
+  let url: URL
+  try {
+    url = new URL(base)
+  } catch {
+    return ""
+  }
+  if (
+    url.protocol !== "http:" ||
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  )
+    return ""
+  return t(
+    `HTTP sends your data and any API key to ${url.host} without encryption. Only continue on a trusted network.`,
+    `HTTP 会将数据和 API 密钥以明文发送至 ${url.host}。请仅在可信网络上继续。`,
+  )
+}
 export function clock(seconds: number) {
   const s = Math.max(0, Math.floor(seconds || 0))
   return [

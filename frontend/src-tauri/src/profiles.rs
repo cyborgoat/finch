@@ -12,11 +12,13 @@ fn validate(c: &Config) -> Result<()> {
     {
         return Err("Enter a base URL without credentials or query parameters.".into());
     }
-    if url.scheme() != "https"
-        && !(url.scheme() == "http"
-            && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))
+    if !matches!(url.scheme(), "https" | "http")
+        || !c
+            .url
+            .split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(url.scheme()))
     {
-        return Err("Use HTTPS or a localhost endpoint.".into());
+        return Err("Enter a base URL starting with https:// or http://.".into());
     }
     if c.model.trim().is_empty() {
         return Err("Enter a model ID.".into());
@@ -263,6 +265,31 @@ mod tests {
     }
 
     #[test]
+    fn internal_http_requires_an_explicit_scheme_and_keeps_url_guards() {
+        for url in [
+            "http://inference.internal:8080/v1",
+            "http://192.168.1.10/v1",
+            "http://[fd00::1]:8000/v1",
+            "http://localhost:11434/v1",
+        ] {
+            let mut config = profile("Internal");
+            config.url = url.into();
+            assert!(validate(&config).is_ok(), "{url}");
+        }
+        for url in [
+            "ftp://inference.internal",
+            "http:inference.internal",
+            "http://user:secret@inference.internal",
+            "http://inference.internal?key=secret",
+            "http://inference.internal/#fragment",
+        ] {
+            let mut config = profile("Invalid");
+            config.url = url.into();
+            assert!(validate(&config).is_err(), "{url}");
+        }
+    }
+
+    #[test]
     fn credential_lookup_requires_matching_category_id_and_url() {
         let mut prefs = Settings::default();
         for id in ["one", "two"] {
@@ -279,6 +306,10 @@ mod tests {
         prepare(&mut prefs, "llm", &mut draft).unwrap();
         assert_eq!(draft.credential.as_deref(), Some("one"));
         assert!(prepare(&mut prefs, "speech", &mut draft).is_err());
+        let mut http = prefs.llm[0].clone();
+        http.url = "http://example.com/v1".into();
+        prepare(&mut prefs, "llm", &mut http).unwrap();
+        assert!(!http.keyed && http.credential.is_none());
         draft.url.push_str("/other");
         prepare(&mut prefs, "llm", &mut draft).unwrap();
         assert!(!draft.keyed && draft.credential.is_none());

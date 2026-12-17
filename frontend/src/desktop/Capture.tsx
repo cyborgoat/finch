@@ -9,6 +9,7 @@ import {
   clock,
   report,
   refresh,
+  httpWarning,
   useText,
   type AudioData,
   type Settings,
@@ -153,6 +154,17 @@ export function Capture({
   }
   function save(transcribe: boolean) {
     void work(async () => {
+      if (transcribe) {
+        const warning = httpWarning(prefs.speech[0].url, t)
+        if (
+          warning &&
+          !(await confirm(warning, {
+            title: t("Transcribe over HTTP?", "通过 HTTP 转写？"),
+            kind: "warning",
+          }))
+        )
+          return
+      }
       const id = await call("save_audio", {
         file: audio!.file,
         title: title.trim() || defaultTitle(),
