@@ -188,6 +188,10 @@ export default function Home() {
       <footer className="wrap">
         <p>
           Finch by <a href="https://www.x21labs.com">x21labs</a>
+          {" · "}
+          <span className="inline-block">
+            Created by <a href="https://github.com/cyborgoat">@cyborgoat</a>
+          </span>
         </p>
         <div>
           <a href={docs + "README.md"}>Docs</a>
