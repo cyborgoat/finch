@@ -1,15 +1,16 @@
 # Finch desktop documentation
 
-Finch runs on macOS and Windows. Recording, playback, editing, manual notes and speaker identification work offline. Transcription and generated notes each use a separately configured API.
+Finch runs on macOS and Windows. Recording, playback, editing, manual notes and speaker identification work offline. Transcription uses a speech API. Generated notes and Chat share the AI model you choose.
 
 ## Using Finch
 
 | I want to… | Guide |
 | --- | --- |
 | Download the correct build for my computer | [Install a release](quickstart.md#install-a-release) |
-| Keep speech recognition and AI notes on my computer | [Offline setup with Ollama](local-ollama.md) |
+| Run transcription, notes and chat locally | [Offline setup with Ollama](local-ollama.md) |
 | Run the app, connect OpenRouter or Ollama, or fix a failed connection test | [Setup and API profiles](quickstart.md) |
 | Record a meeting, review a transcript or export notes | [Recording and review](features.md) |
+| Ask a question and check the answer against audio or notes | [Chat with a recording](features.md#ask-about-a-recording) |
 | Choose Fast or Precise, interpret progress or retry a job | [Long recordings](long-audio.md) |
 | Identify speakers offline or understand estimated turn boundaries | [Speaker separation](diarization.md) |
 | Label my own turns or remove my enrollment | [Personal voiceprint](voiceprint-profiles.md) |

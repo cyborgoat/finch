@@ -1,0 +1,333 @@
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  --chat-width: 46rem;
+  --gutter: clamp(16px, 4cqw, 30px);
+}
+.chat > header {
+  padding: 8px var(--gutter);
+  min-width: 0;
+}
+.chat > header h2,
+.chat > header .picker {
+  margin-right: auto;
+  max-width: min(58%, 25rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat > header .picker {
+  width: auto;
+  border: none;
+  background: transparent;
+  padding-left: 4px;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: none;
+}
+.chat > header > .plain {
+  flex-shrink: 0;
+}
+.chatEmpty {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  padding: 16px;
+  overflow: auto;
+  gap: 16px;
+  text-align: center;
+}
+.chatEmpty > svg.lucide {
+  color: var(--accent);
+  width: 29px;
+  height: 29px;
+}
+.chatEmpty h2 {
+  font-size: 20px;
+  letter-spacing: -0.55px;
+}
+.chatSuggestions {
+  display: grid;
+  gap: 7px;
+  max-width: 100%;
+}
+.chatSuggestion {
+  white-space: normal;
+  text-align: left;
+  font-weight: 400;
+  gap: 22px;
+  justify-content: space-between;
+  color: var(--sub);
+  padding: 9px 13px;
+  border-radius: 11px;
+}
+.chatSuggestion svg {
+  transform: rotate(45deg);
+  color: var(--muted);
+}
+.chat [data-slot="message-scroller"] {
+  flex: 1;
+}
+.chat [data-slot="message-scroller-content"],
+.composer {
+  width: min(100%, calc(var(--chat-width) + 2 * var(--gutter)));
+  margin: 0 auto;
+  padding: 14px var(--gutter) 20px;
+}
+.chat [data-slot="message-scroller-content"] {
+  -webkit-user-select: text;
+  user-select: text;
+  gap: 24px;
+}
+.chat [data-slot="message-scroller-button"] {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  width: 34px;
+  padding: 0;
+  border-radius: 50%;
+  box-shadow: var(--popup-shadow);
+}
+.chat [data-slot="message-scroller-button"][data-active="false"] {
+  visibility: hidden;
+}
+.chat [data-slot="bubble-content"] {
+  background: var(--tint);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.55;
+  margin-bottom: 14px;
+}
+.chatMarkdown,
+.chatMarkdown p {
+  line-height: 1.65;
+  font-size: 14px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.chatMarkdown > * + * {
+  margin-top: 10px;
+}
+.chatMarkdown :is(h1, h2, h3, h4) {
+  font-size: 15px;
+  margin-bottom: 5px;
+}
+.chatMarkdown ul,
+.chatMarkdown ol {
+  padding-left: 20px;
+}
+.chatMarkdown ul {
+  list-style: disc;
+}
+.chatMarkdown ol {
+  list-style: decimal;
+}
+.chatMarkdown li + li {
+  margin-top: 4px;
+}
+.chatMarkdown pre,
+.chatMarkdown table {
+  overflow: auto;
+  max-width: 100%;
+  display: block;
+}
+.chatMarkdown :is(th, td) {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+}
+.chatMarkdown code {
+  background: var(--side);
+  font-size: 13px;
+}
+.chatMarkdown blockquote {
+  padding-left: 12px;
+  border-left: 2px solid var(--wave);
+}
+.chatMeta {
+  padding: 0;
+  gap: 5px;
+  min-height: 26px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chatMeta button {
+  font-size: 12px;
+  min-height: 26px;
+  padding: 3px 6px;
+}
+.chatMeta span,
+.destination span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chatMeta .lucide {
+  width: 14px;
+  height: 14px;
+}
+.chatMarkdown .citation,
+.sourceRef,
+.badSource {
+  display: inline-block;
+  vertical-align: middle;
+  font-size: 11px;
+  padding: 1px 6px;
+  max-width: min(260px, 100%);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  background: var(--tint);
+  color: var(--accent);
+  border: 0;
+  box-shadow: none;
+  border-radius: 6px;
+  min-height: 0;
+}
+.citationPreview {
+  width: min(300px, 80vw);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 12px;
+  border: 1px solid var(--line);
+  box-shadow: var(--popup-shadow);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.citationPreview p {
+  margin-top: 4px;
+}
+.composer {
+  padding-top: 8px;
+}
+.chatPrompt {
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  box-shadow: var(--lift);
+  padding: 10px 11px 9px 15px;
+  background: var(--panel);
+}
+.chatPrompt:focus-within {
+  border-color: var(--accent);
+}
+.chatPrompt textarea {
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  border: none;
+  box-shadow: none;
+  resize: none;
+  outline: none;
+  min-height: 44px;
+  max-height: 18vh;
+  field-sizing: content;
+  background: none;
+}
+.chatTools,
+.chatMissing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: center;
+}
+.chatTools small {
+  margin-right: auto;
+  flex-shrink: 0;
+}
+.chatTools .quickProfile {
+  max-width: 25%;
+}
+.chatTools .picker,
+.chatTools .destination {
+  padding: 3px 6px;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--sub);
+  font-size: 12px;
+  min-height: 28px;
+}
+.chatTools .send {
+  flex-shrink: 0;
+  border-radius: 50%;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+.chatMissing {
+  padding: 18px;
+}
+@container (max-width: 620px) {
+  .chatTools {
+    flex-wrap: wrap;
+  }
+  .chatTools small {
+    width: 100%;
+  }
+  .chatTools .destination {
+    flex: 1;
+    justify-content: flex-start;
+  }
+  .chatTools .send {
+    margin-left: auto;
+  }
+  .composer {
+    padding-bottom: 12px;
+  }
+  .chatEmpty {
+    gap: 10px;
+  }
+  .chatEmpty h2 {
+    font-size: 17px;
+  }
+}
+@container (max-width: 470px) {
+  .toolbar:has(.workspaceTabs) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 6px;
+    row-gap: 3px;
+  }
+  .workspaceTabs {
+    order: 5;
+    width: 100%;
+    margin: 0;
+  }
+  .workspaceTabs button {
+    flex: 1;
+  }
+}
+@media (max-height: 640px) {
+  .chatEmpty > svg.lucide {
+    display: none;
+  }
+  .chatEmpty {
+    gap: 8px;
+    padding-block: 4px;
+  }
+  .chatSuggestions {
+    gap: 4px;
+  }
+  .chatSuggestion {
+    padding-block: 5px;
+    min-height: 30px;
+  }
+  .chat > header {
+    padding-block: 4px;
+  }
+  .chatPrompt textarea {
+    min-height: 28px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat .spin {
+    animation: none;
+  }
+}

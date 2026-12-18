@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core"
+import { invoke, type Channel } from "@tauri-apps/api/core"
 import { createContext, useContext, useCallback } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
@@ -66,7 +66,36 @@ export type Category = "speech" | "llm"
 export type Tab = Category | "general" | "notes" | "speakers"
 type Id = { id: string }
 type Connection = { kind: Category; config: Config; key: string | null }
+export type ChatTurn = {
+  id: string
+  question: string
+  answer: string
+  model: string
+  status: "running" | "complete" | "stopped" | "failed" | "interrupted"
+  stale: boolean
+  error: string | null
+  created: number
+}
+type Chat = Id & { thread: string }
 type Commands = {
+  chat_threads: [Id, { id: string; title: string }[]]
+  chat_messages: [Chat, ChatTurn[]]
+  create_chat: [Id, string]
+  rename_chat: [Chat & { title: string }, void]
+  delete_chat: [Chat, void]
+  ask_chat: [
+    {
+      ask: Chat & {
+        request: string
+        question: string
+        retry?: string
+        profile: Config
+      }
+      delta: Channel<string>
+    },
+    void,
+  ]
+  stop_chat: [Id & { request: string }, void]
   settings: [void, Settings]
   built_in_templates: [void, Template[]]
   save_template: [{ item: Template }, Settings]
@@ -122,7 +151,14 @@ export function call<K extends keyof Commands>(
   )
 }
 export const client = new QueryClient({
-  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+  // These queries read local Tauri state even when the OS reports no internet.
+  defaultOptions: {
+    queries: {
+      networkMode: "always",
+      retry: false,
+      refetchOnWindowFocus: false,
+    },
+  },
 })
 export function refresh(id?: string) {
   void client.invalidateQueries({ queryKey: ["library"] })

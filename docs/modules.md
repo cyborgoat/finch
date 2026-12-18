@@ -29,6 +29,10 @@ Paths are relative to the repository root. Start with the [architecture](archite
 
 [templates.rs](../src-tauri/src/templates.rs) exposes the bundled prompts, persists custom instructions and inserts the transcript. [Templates.tsx](../src/desktop/Templates.tsx) provides preview, editing and selection.
 
+## Recording chat
+
+[Chat.tsx](../src/desktop/Chat.tsx) renders messages and citations with [shadcn/ui components](../src/components/ui/). [chatSession.ts](../src/desktop/chatSession.ts) manages drafts, destination confirmation and streamed replies. [providers/chat.rs](../src-tauri/src/providers/chat.rs) assembles evidence and reads model responses. [store/chat.rs](../src-tauri/src/store/chat.rs) owns the local conversation tables and source revisions.
+
 ## Packaging
 
 [tauri.conf.json](../src-tauri/tauri.conf.json) defines the window, asset scope, bundle resources and FFmpeg sidecar. [sidecar.mjs](../scripts/sidecar.mjs) stages FFmpeg and checks the [model manifest](../src-tauri/models/manifest.json). [build.rs](../src-tauri/build.rs) compiles the macOS capture bridge. See [build and test](quickstart.md#build-and-test).

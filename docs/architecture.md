@@ -19,12 +19,14 @@ Rust checks the profile confirmed by the UI against the active saved profile. Ea
 
 ## Storage and recovery
 
-The local `library.sqlite` database contains five tables.
+The local `library.sqlite` database contains seven tables.
 
 | Table | Contents and lifetime |
 | --- | --- |
 | `prefs` | Preferences, custom templates and ordered speech and AI profile lists. The first entry in each list is active. |
 | `library` | Recording metadata, audio reference, saved transcript, notes and latest job. A failed run preserves the saved result. |
+| `chat_threads` | Named conversations owned by a recording |
+| `chat_messages` | Question and answer pairs with inline source identifiers, source digest, model, time and completion status |
 | `history` | Finished job snapshots, including available [timings](performance.md). Deleting a recording clears its history. |
 | `analysis` | Local speaker turns keyed by recording, audio revision, model manifest, analysis shift, matching preference, display name and language. Renames update cached labels. Replacing or removing a voiceprint invalidates the cache. |
 | `chunks` | Completed transcript fragments for interrupted jobs. A retry checks the audio revision, model and profile configuration, local labeling, part count and time boundaries before reuse. A successful speech job clears its checkpoints. |
@@ -36,3 +38,9 @@ Replacing audio or deleting a recording clears both processing caches. Treat the
 The bundled speaker models run through a statically linked sherpa-onnx runtime. The diarizer uses half the available parallelism, limited to one through four threads. Fast and Precise use window shift ratios of 0.3 and 0.1 respectively. Idle engines are released after about 15 minutes. See [speaker analysis and model upgrades](diarization.md).
 
 API keys and the optional model-tagged personal embedding use macOS Keychain or Windows Credential Manager. Rust checks the saved URL before reusing a key. Loopback endpoints bypass system proxies. Speech requests carry WAV audio. AI note requests use the saved transcript, relevant preferences and the selected built-in or custom template. See [API setup](quickstart.md) and [voiceprint privacy](voiceprint-profiles.md).
+
+## Recording chat
+
+The webview confirms each recording and AI destination for the session. Rust checks the active profile and loads the saved transcript, nonempty notes and current conversation from SQLite. Only completed turns from the current source revision accompany the question. The model receives no audio. A SHA-256 digest of the audio identity, transcript and notes prevents old references from resolving against changed material.
+
+One request per recording can stream through its own Tauri channel. Chat cancellation is independent of transcription and note generation. Stopped replies retain partial text. On startup, unfinished questions are marked interrupted and can be retried. Deleting a recording cascades to its chats and messages.

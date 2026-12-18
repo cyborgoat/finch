@@ -1,3 +1,4 @@
+pub mod chat;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -178,6 +179,7 @@ impl Default for Settings {
 pub struct Store {
     pub root: PathBuf,
     db: Mutex<Connection>,
+    pub chats: Mutex<HashMap<String, chat::Active>>,
     pub tasks: Mutex<HashMap<String, CancellationToken>>,
 }
 impl Store {
@@ -193,7 +195,9 @@ impl Store {
  CREATE TABLE IF NOT EXISTS chunks(recording TEXT,part INTEGER,stamp TEXT NOT NULL,fragment TEXT NOT NULL,PRIMARY KEY(recording,part));
  CREATE TABLE IF NOT EXISTS history(recording TEXT,completed INTEGER,job TEXT);
  UPDATE library SET data=json_set(data,'$.job.status','failed','$.job.error','Interrupted') WHERE json_extract(data,'$.job.status')='running';").map_err(err)?;
+        chat::migrate(&conn)?;
         Ok(Self {
+            chats: Mutex::default(),
             root,
             db: Mutex::new(conn),
             tasks: Mutex::default(),
@@ -396,6 +400,10 @@ impl Store {
         tx.commit().map_err(err)
     }
     pub fn delete(&self, id: &str) -> Result<()> {
+        let chats = self.chats.lock().unwrap();
+        if chats.contains_key(id) {
+            return Err("Stop the active chat before deleting this recording.".into());
+        }
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction().map_err(err)?;
         let r = Self::read(&tx, id)?;

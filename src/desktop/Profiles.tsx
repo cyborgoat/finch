@@ -292,8 +292,8 @@ export function Connection({
                     "请先添加转写配置，将录音转换为文字。",
                   )
                 : t(
-                    "Add an AI model profile to generate notes from your transcripts.",
-                    "请先添加 AI 模型配置，根据转写文本生成笔记。",
+                    "Add an AI model to generate notes and ask questions about recordings.",
+                    "添加 AI 模型配置即可生成笔记并针对录音提问。",
                   )}
             </p>
           </div>

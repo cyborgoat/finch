@@ -1,4 +1,5 @@
 mod pipeline;
+pub mod chat;
 use crate::{profiles, store::*};
 use reqwest::{
     multipart::{Form, Part},

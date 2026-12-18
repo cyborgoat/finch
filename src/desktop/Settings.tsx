@@ -162,8 +162,8 @@ export function Preferences({
                   </p>
                   <p>
                     {t(
-                      "Recordings and notes are stored on this computer. API keys are kept in your system credential store.",
-                      "录音和笔记存储在本机，API 密钥保存在系统凭据库中。",
+                      "Recordings, notes and chats are stored on this computer. API keys are kept in your system credential store.",
+                      "录音、笔记和对话存储在本机，API 密钥保存在系统凭据库中。",
                     )}
                   </p>
                 </>

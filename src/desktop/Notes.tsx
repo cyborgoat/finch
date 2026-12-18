@@ -47,6 +47,16 @@ async function saveNote({ record, note }: Draft) {
   return id
 }
 
+export async function createBlankNote(r: RecordingData, untitled: string) {
+  const used = new Set(r.notes.map((n) => n.title.trim() || untitled))
+  let title = untitled
+  for (let i = 2; used.has(title); i++) title = `${untitled} ${i}`
+  return saveNote({
+    record: r.id,
+    note: { id: "", title, model: "", body: "" },
+  })
+}
+
 export function useDraft(autosave: boolean) {
   const [draft, setDraft] = useState<Draft>()
   const [saving, setSaving] = useState(false)
@@ -160,13 +170,7 @@ export function Notes({
     if (creating) return
     setCreating(true)
     try {
-      const used = new Set(r.notes.map((n) => n.title.trim() || untitled))
-      let title = untitled
-      for (let i = 2; used.has(title); i++) title = `${untitled} ${i}`
-      const noteId = await saveNote({
-        record: r.id,
-        note: { id: "", title, model: "", body: "" },
-      })
+      const noteId = await createBlankNote(r, untitled)
       await navigate({ mode: "note-edit", noteId })
     } finally {
       setCreating(false)

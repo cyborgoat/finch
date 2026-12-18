@@ -131,6 +131,13 @@ fn main() {
             profiles::delete_profile,
             providers::test_config,
             providers::process,
+            providers::chat::ask_chat,
+            providers::chat::stop_chat,
+            store::chat::chat_threads,
+            store::chat::chat_messages,
+            store::chat::create_chat,
+            store::chat::rename_chat,
+            store::chat::delete_chat,
             providers::cancel
         ])
         .run(tauri::generate_context!())

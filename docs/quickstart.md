@@ -7,7 +7,7 @@
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
 
-Open Finch to record or import audio. Set up API profiles below if you want transcription or AI notes.
+Open Finch to record or import audio. Set up API profiles below for transcription, AI notes or Chat.
 
 ## Run from source
 
@@ -20,13 +20,13 @@ npm run tauri dev
 
 After setup, run `npm run tauri dev` from the root. The desktop shell starts Vite on port 2001. Running `npm run dev` alone starts Vite without access to the native library. You can record, import, identify speakers and write notes before adding any API profiles.
 
-For a fully local setup, follow [Run Finch offline with Ollama](local-ollama.md) to start the service and configure both speech and AI notes.
+For a fully local setup, follow [Run Finch offline with Ollama](local-ollama.md) to start the service and configure speech and language models.
 
 ## Manage API profiles
 
 Open **Settings → Models → Transcription** or **Settings → Models → AI model** and select **Add profile** in the upper right. Give the profile a unique name within that category, then enter its base URL, model ID, and API key. **Save & use** makes it active. Existing single connections appear as profiles automatically.
 
-The list marks the current profile as **Active**. Choose **Use profile** on another row to switch immediately. You can also switch when reviewing new audio, before transcribing a saved recording, or when creating an AI note. Switches apply to future requests. Transcription and AI notes remember their selections independently.
+The list marks the current profile as **Active**. Choose **Use profile** on another row to switch immediately. You can also switch when reviewing new audio, before transcribing a saved recording, when creating an AI note or in Chat. Changing the AI profile affects future requests for both notes and chat. The speech profile is independent.
 
 Select the pencil beside any profile and choose **Save changes** to update it. Editing keeps the current selection. **Delete** removes the profile and its stored key. If you delete the active profile, Finch selects the most recently used remaining profile. Two profiles can share a base URL and keep different keys.
 
@@ -50,9 +50,11 @@ If supported by your provider, select `verbose_json` for timestamps, `diarized_j
 
 In **Settings → Models → AI model**, Finch defaults to OpenAI Chat Completions and appends `/chat/completions` to the base URL. For the native Anthropic API, select **Advanced → API format → Anthropic Messages** and enter `https://api.anthropic.com`. Finch appends `/v1/messages`.
 
+To [ask a question about a recording](features.md#ask-about-a-recording), open **Chat** and check the destination beside the send button. Finch asks for confirmation the first time you use each recording and model during a session. Chat sends the saved transcript, nonempty notes, your question and relevant turns from that conversation. Switching models can send those earlier turns to the new provider.
+
 ## Test and save
 
-Prefer HTTPS. If your internal server only supports HTTP, enter the scheme explicitly, for example `http://inference.internal:8000/v1`. Finch warns before sending to a remote HTTP endpoint. Anyone able to observe that traffic can read the API key, audio or transcript. Use HTTP only on a trusted network. Finch connects directly for HTTP and loopback addresses and never follows redirects. A model server on your own computer can use `http://127.0.0.1:8000/v1` and an empty key.
+Prefer HTTPS. If your internal server only supports HTTP, enter the scheme explicitly, for example `http://inference.internal:8000/v1`. Finch warns before sending to a remote HTTP endpoint. Anyone able to observe that traffic can read the API key and any audio, transcripts, notes or chat messages you send. Use HTTP only on a trusted network. Finch connects directly for HTTP and loopback addresses and never follows redirects. A model server on your own computer can use `http://127.0.0.1:8000/v1` and an empty key.
 
 **Test connection** sends a bundled half-second audio fixture or a short text prompt. Your provider may charge for it. Save separately to apply the configuration. Stored keys stay in Keychain on macOS or Credential Manager on Windows. Changing endpoints requires entering the key for the new destination.
 

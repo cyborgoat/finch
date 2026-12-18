@@ -1,13 +1,19 @@
 import { JobProgress } from "./Progress"
 import { createRoot } from "react-dom/client"
 import {
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useRef,
   useCallback,
   type CSSProperties,
 } from "react"
-import { QueryClientProvider, useQuery } from "@tanstack/react-query"
+import {
+  QueryClientProvider,
+  useQuery,
+  useIsMutating,
+} from "@tanstack/react-query"
 import { listen } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import { confirm, save } from "@tauri-apps/plugin-dialog"
@@ -22,6 +28,7 @@ import {
   LoaderCircle,
   Mic,
   NotebookPen,
+  MessageCircle,
   TextAlignStart,
   PanelLeft,
   Pencil,
@@ -51,9 +58,12 @@ import { Icon, Divider, Menu, Rename } from "./controls"
 import { Capture, type Action } from "./Capture"
 import { Player, EditAudio } from "./Player"
 import { Preferences } from "./Settings"
-import { Notes, useDraft, type NotesPage } from "./Notes"
+import { Notes, createBlankNote, useDraft, type NotesPage } from "./Notes"
 import { Transcript } from "./Transcript"
 import "./style.css"
+
+const Chat = lazy(() => import("./Chat"))
+type Page = NotesPage | { mode: "transcript" } | { mode: "chat" }
 
 function App() {
   const query = useQuery({
@@ -116,7 +126,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
       ? { ...row, job: update.job }
       : row
   })
-  const hasJobs = rows.some((row) => row.job?.status === "running")
+  const answering = useIsMutating({ mutationKey: ["ask-chat"] })
+  const hasJobs =
+    answering > 0 || rows.some((row) => row.job?.status === "running")
   const [selected, select] = useState(""),
     [query, search] = useState("")
   const id = rows.some((r) => r.id === selected) ? selected : rows[0]?.id
@@ -143,7 +155,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       title: string
       speaker?: boolean
     }>()
-  const [page, setPage] = useState<NotesPage | { mode: "transcript" }>({
+  const [page, setPage] = useState<Page>({
     mode: "transcript",
   })
   const [collapsed, collapse] = useState(false)
@@ -197,7 +209,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       setPage({ mode: "transcript" })
     }
   }
-  async function navigate(next: NotesPage | { mode: "transcript" }) {
+  async function navigate(next: Page) {
     const done = page.mode === "note-edit" && next.mode === "note-view"
     if (await (done ? editor.persist() : guard())) {
       setPage((active) => (active === page ? next : active))
@@ -361,8 +373,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
     if (
       !(await confirm(
         t(
-          "Delete this recording, transcript and all its notes?",
-          "删除录音、转写文本和所有笔记？",
+          "Delete this recording, transcript, notes and chats?",
+          "删除录音、转写文本、所有笔记和对话？",
         ) +
           "\n\n" +
           row.title,
@@ -371,6 +383,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
     )
       return
     await call("delete_recording", { id: row.id })
+    client.removeQueries({ queryKey: ["chat", row.id] })
+    client.removeQueries({ queryKey: ["chat-session", row.id] })
     if (id === row.id) {
       editor.change()
       change("")
@@ -585,7 +599,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   {t("Transcript", "转写")}
                 </button>
                 <button
-                  aria-pressed={page.mode !== "transcript"}
+                  aria-pressed={
+                    page.mode !== "transcript" && page.mode !== "chat"
+                  }
                   onClick={() => {
                     if (page.mode !== "notes-grid")
                       void navigate({ mode: "notes-grid" })
@@ -593,6 +609,13 @@ function Workspace({ prefs }: { prefs: Settings }) {
                 >
                   <NotebookPen />
                   {t("Notes", "笔记")}
+                </button>
+                <button
+                  aria-pressed={page.mode === "chat"}
+                  onClick={() => void navigate({ mode: "chat" })}
+                >
+                  <MessageCircle />
+                  {t("Chat", "对话")}
                 </button>
               </div>
               <Menu label={t("Export", "导出")} icon={<Download />}>
@@ -725,6 +748,34 @@ function Workspace({ prefs }: { prefs: Settings }) {
                 analyze={() => void run("speakers").catch(report)}
                 speakers={() => setup("speakers")}
               />
+            ) : page.mode === "chat" ? (
+              <Suspense
+                fallback={
+                  <div className="center">
+                    <LoaderCircle className="spin" />
+                  </div>
+                }
+              >
+                <Chat
+                  key={r.id}
+                  r={r}
+                  updated={detail.dataUpdatedAt}
+                  prefs={prefs}
+                  seek={(at) => jump({ at })}
+                  openNote={(noteId) =>
+                    void navigate({ mode: "note-view", noteId })
+                  }
+                  write={async () => {
+                    const noteId = await createBlankNote(
+                      r,
+                      t("Untitled note", "无标题笔记"),
+                    )
+                    await navigate({ mode: "note-edit", noteId })
+                  }}
+                  setup={() => setup("llm")}
+                  transcribe={() => void run("speech").catch(report)}
+                />
+              </Suspense>
             ) : (
               <Notes
                 key={r.id}

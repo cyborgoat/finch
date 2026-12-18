@@ -18,6 +18,6 @@ Replacing or removing the voiceprint invalidates cached speaker analysis. Change
 
 ## What stays on this computer
 
-Finch deletes the enrollment clip after processing and stores the resulting numeric voice embedding in macOS Keychain or Windows Credential Manager. The enrollment clip and embedding stay local. Normal transcription sends the recording, including your speech, to the selected speech API. Generated notes can send speaker names in the transcript to the AI model.
+Finch deletes the enrollment clip after processing and stores the resulting numeric voice embedding in macOS Keychain or Windows Credential Manager. The enrollment clip and embedding stay local. Normal transcription sends the recording, including your speech, to the selected speech API. Generating notes or asking a question in Chat sends speaker names in the transcript to the AI model. Chat also includes names in saved notes and the conversation history.
 
 See [speaker separation](diarization.md) and [API profiles](quickstart.md#manage-api-profiles).

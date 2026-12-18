@@ -1,4 +1,5 @@
 @import "tailwindcss" source(none);
+@source "../components/ui";
 @source "../components/documents/MdxEditorCore.tsx";
 :root {
   color-scheme: light;
