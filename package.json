@@ -1,7 +1,43 @@
 {
-  "name": "finch-desktop",
+  "name": "finch",
+  "version": "0.0.1",
   "private": true,
+  "type": "module",
   "scripts": {
-    "desktop": "npm --prefix frontend run desktop --"
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "node scripts/desktop.mjs",
+    "lint": "eslint src/desktop"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.6.0",
+    "@mdxeditor/editor": "^4.0.4",
+    "@tanstack/react-query": "^5.101.2",
+    "@tauri-apps/api": "^2.12.0",
+    "@tauri-apps/plugin-dialog": "^2.8.0",
+    "@vitejs/plugin-react": "^6.0.3",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.22.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "sonner": "^2.0.7",
+    "tailwind-merge": "^3.6.0",
+    "vite": "^8.1.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "@tailwindcss/vite": "^4.3.2",
+    "@tauri-apps/cli": "^2.12.0",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.7.0",
+    "prettier": "^3.9.9",
+    "tailwindcss": "^4.3.2",
+    "typescript": "^5",
+    "typescript-eslint": "^8.62.1"
   }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from frontend on macOS or in a native Windows MSYS2 UCRT64 shell.
+# Run from the repository root on macOS or in a native Windows MSYS2 UCRT64 shell.
 set -euo pipefail
 dest="$PWD/src-tauri/bin"
 mkdir -p "$dest"

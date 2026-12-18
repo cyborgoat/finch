@@ -6,11 +6,10 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-frontend = Path("frontend")
-tauri = frontend / "src-tauri"
-manifest = frontend / "package.json"
+tauri = Path("src-tauri")
+manifest = Path("package.json")
 version = json.loads(manifest.read_text())["version"]
-npm_lock = json.loads((frontend / "package-lock.json").read_text())
+npm_lock = json.loads(Path("package-lock.json").read_text())
 rust_lock = tomllib.loads((tauri / "Cargo.lock").read_text())
 versions = {
     "npm": version,
@@ -27,8 +26,12 @@ publish = False
 if os.environ["GITHUB_REF"] == "refs/heads/main":
     event = os.environ["GITHUB_EVENT_NAME"]
     if event == "push":
-        baseline = subprocess.check_output(["git", "show", f"{os.environ['BEFORE']}:{manifest}"])
-        publish = json.loads(baseline)["version"] != version
+        before = os.environ["BEFORE"]
+        baseline = json.loads(subprocess.check_output(["git", "show", f"{before}:{manifest}"]))
+        # Before the desktop move, the root manifest only forwarded npm scripts.
+        if "version" not in baseline:
+            baseline = json.loads(subprocess.check_output(["git", "show", f"{before}:frontend/package.json"]))
+        publish = baseline["version"] != version
     elif event == "workflow_dispatch":
         publish = os.environ.get("RETRY") == "true"
 

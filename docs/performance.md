@@ -28,15 +28,15 @@ Both thread count and window shift changed. The first row is a baseline for comp
 
 ## Reproduce the runs
 
-Follow [desktop setup](quickstart.md) first. From `frontend`, run `node scripts/sidecar.mjs`. The following shell commands run from the repository root on macOS with curl and FFmpeg on the path. On Windows, use the same Cargo commands and set the environment variables in PowerShell with absolute paths.
+Follow [desktop setup](quickstart.md) first. Run `node scripts/sidecar.mjs` from the repository root. The following shell commands run from the repository root on macOS with curl and FFmpeg on the path. On Windows, use the same Cargo commands and set the environment variables in PowerShell with absolute paths.
 
 ```sh
 work=$(mktemp -d)
 curl -fL https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/0-four-speakers-zh.wav -o "$work/voices.wav"
 ffmpeg -nostdin -stream_loop -1 -i "$work/voices.wav" -t 1800 -ac 1 -ar 16000 -c:a pcm_s16le "$work/meeting.wav"
 export FINCH_TEST_MEETING="$work/meeting.wav"
-FINCH_THREADS=2 FINCH_SHIFT=0.1 cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml speakers::tests::meeting -- --ignored --nocapture
-FINCH_THREADS=4 FINCH_SHIFT=0.3 cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml speakers::tests::meeting -- --ignored --nocapture
+FINCH_THREADS=2 FINCH_SHIFT=0.1 cargo test --locked --manifest-path src-tauri/Cargo.toml speakers::tests::meeting -- --ignored --nocapture
+FINCH_THREADS=4 FINCH_SHIFT=0.3 cargo test --locked --manifest-path src-tauri/Cargo.toml speakers::tests::meeting -- --ignored --nocapture
 ```
 
 For a shorter speaker regression test, set `FINCH_TEST_MEETING` to the original `voices.wav`. The test checks for four speakers and compares the first utterance against later turns without using your enrolled voiceprint.
@@ -47,8 +47,8 @@ To include speech recognition, start [your local Ollama service](local-ollama.md
 export FINCH_BENCH_BASE_URL="http://127.0.0.1:11434/v1"
 export FINCH_BENCH_MODEL="frozenlab/qwen3-asr:0.6b"
 export FINCH_BENCH_WAV="$work/meeting.wav"
-cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml ollama_benchmark -- --ignored --nocapture
-FINCH_PRECISE=1 cargo test --locked --manifest-path frontend/src-tauri/Cargo.toml ollama_benchmark -- --ignored --nocapture
+cargo test --locked --manifest-path src-tauri/Cargo.toml ollama_benchmark -- --ignored --nocapture
+FINCH_PRECISE=1 cargo test --locked --manifest-path src-tauri/Cargo.toml ollama_benchmark -- --ignored --nocapture
 ```
 
 The test prints elapsed milliseconds for milestones such as `first_text_ms`, `asr_ms`, `speakers_ms` in Fast mode and `total_ms`. It then checks that a replay with completed checkpoints and cached speaker turns produces the same text. This simulates an interruption before the result is saved. [Successful jobs clear speech checkpoints](long-audio.md#cancel-and-retry).

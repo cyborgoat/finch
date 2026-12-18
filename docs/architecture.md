@@ -1,6 +1,6 @@
 # Desktop architecture
 
-Finch is a Tauri 2 application. Vite bundles a React client. The webview calls Rust through the [typed command map](../frontend/src/desktop/api.ts). Rust owns the library, audio devices, model runtime, credential access and outbound API requests. See the [module map](modules.md) for entry points.
+Finch is a Tauri 2 application. Vite bundles a React client. The webview calls Rust through the [typed command map](../src/desktop/api.ts). Rust owns the library, audio devices, model runtime, credential access and outbound API requests. See the [module map](modules.md) for entry points.
 
 ## From capture to playback
 

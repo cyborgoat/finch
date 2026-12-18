@@ -14,12 +14,11 @@ Open Finch to record or import audio. Set up API profiles below if you want tran
 Install Node.js 22.12 or newer, stable Rust and the [Tauri native prerequisites](https://v2.tauri.app/start/prerequisites/). Use macOS 14.2+ with Xcode or Windows 10/11 x64 with Visual Studio C++ Build Tools, the Windows SDK and WebView2. From the repository root, run the following commands.
 
 ```sh
-cd frontend
 npm ci
-npm run desktop
+npm run tauri dev
 ```
 
-The desktop shell starts Vite during development. Running Vite alone cannot access the library. You can record, import, identify speakers and write notes before adding any API profiles.
+After setup, run `npm run tauri dev` from the root. The desktop shell starts Vite on port 2001. Running `npm run dev` alone starts Vite without access to the native library. You can record, import, identify speakers and write notes before adding any API profiles.
 
 For a fully local setup, follow [Run Finch offline with Ollama](local-ollama.md) to start the service and configure both speech and AI notes.
 
@@ -74,14 +73,14 @@ If **Test connection** fails, use **Copy details** in the profile editor. The re
 
 ## Build and test
 
-From `frontend`, run `npm run lint` and `npm run build`. Run `node scripts/sidecar.mjs` before `cargo test --locked --manifest-path src-tauri/Cargo.toml`. The provider test binds to a temporary loopback port and needs no real credentials.
+From the repository root, run `npm run lint` and `npm run build`. Run `node scripts/sidecar.mjs` before `cargo test --locked --manifest-path src-tauri/Cargo.toml`. The provider test binds to a temporary loopback port and needs no real credentials.
 
 The two ONNX files are included in the repository. The build verifies their checksums before packaging. The first Cargo build downloads the matching static sherpa-onnx runtime. For an offline native build, provide its release archive through `SHERPA_ONNX_ARCHIVE_DIR`.
 
-Finch calls a local FFmpeg executable to import audio, mix microphone and system sound, trim recordings, remove silence and convert audio to 16 kHz mono WAV. Release builds use the pinned audio-only FFmpeg 9.1. To reproduce it, run `bash scripts/build-ffmpeg.sh` from `frontend` on macOS with Xcode or Windows MSYS2 UCRT64 with GCC, make, diffutils, tar, xz and curl. You can pass the downloaded source archive as the first argument. The script checks its SHA-256 and the bundled license.
+Finch calls a local FFmpeg executable to import audio, mix microphone and system sound, trim recordings, remove silence and convert audio to 16 kHz mono WAV. Release builds use the pinned audio-only FFmpeg 9.1. To reproduce it, run `bash scripts/build-ffmpeg.sh` from the repository root on macOS with Xcode or Windows MSYS2 UCRT64 with GCC, make, diffutils, tar, xz and curl. You can pass the downloaded source archive as the first argument. The script checks its SHA-256 and the bundled license.
 
 The desktop build prefers `FINCH_FFMPEG_PATH`, then the locally built binary, then a development binary from npm. Keep that npm fallback out of releases. The Apple Silicon fallback reports `--enable-nonfree`.
 
-From `frontend`, run `npm run package -- --bundles app` on macOS or `npm run package -- --bundles nsis` on Windows.
+From the repository root, run `npm run tauri build -- --bundles app` on macOS or `npm run tauri build -- --bundles nsis` on Windows.
 
-Local outputs appear under `frontend/src-tauri/target/release/bundle`. Follow the [release guide](releases.md) to publish all platforms with a version change on `main`.
+Local outputs appear under `src-tauri/target/release/bundle`. Follow the [release guide](releases.md) to publish all platforms with a version change on `main`.

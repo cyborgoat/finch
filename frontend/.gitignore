@@ -1,6 +1,0 @@
-/node_modules/
-/dist/
-/coverage/
-*.tsbuildinfo
-npm-debug.log*
-.pnpm-debug.log*

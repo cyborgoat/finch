@@ -5,9 +5,9 @@ import path from "node:path"
 
 export default defineConfig({
   server: {
-    port: 1427,
+    port: 2001,
     strictPort: true,
-    watch: { ignored: ["**/src-tauri/**"] },
+    watch: { ignored: ["**/src-tauri/**", "**/apps/website/**"] },
   },
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   plugins: [react(), tailwind()],

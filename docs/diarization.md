@@ -20,9 +20,9 @@ Speaker models load on demand. Initial speech detection can process the whole re
 
 ## Updating the models
 
-The [manifest](../frontend/src-tauri/models/manifest.json) lists model sources, SHA-256 digests, version, and operating thresholds. Both ONNX files ship with the app. The runtime uses [sherpa-onnx speaker diarization](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html) with pyannote segmentation 3.0 INT8 and [3D-Speaker ERes2Net Base](https://github.com/modelscope/3D-Speaker).
+The [manifest](../src-tauri/models/manifest.json) lists model sources, SHA-256 digests, version, and operating thresholds. Both ONNX files ship with the app. The runtime uses [sherpa-onnx speaker diarization](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html) with pyannote segmentation 3.0 INT8 and [3D-Speaker ERes2Net Base](https://github.com/modelscope/3D-Speaker).
 
-1. Choose a compatible 16 kHz pyannote segmentation or sherpa-onnx speaker embedding model. Review its provenance and redistribution terms. Replace the corresponding ONNX file and update the notices under `frontend/src-tauri/models`.
+1. Choose a compatible 16 kHz pyannote segmentation or sherpa-onnx speaker embedding model. Review its provenance and redistribution terms. Replace the corresponding ONNX file and update the notices under `src-tauri/models`.
 2. Update the version, source, model name and SHA-256 of the actual ONNX file in the manifest. Use `shasum -a 256` on Mac or `Get-FileHash -Algorithm SHA256` on Windows. The embedding digest tags each stored voiceprint. A changed embedding model requires re-enrollment.
-3. From `frontend`, run `node scripts/sidecar.mjs` and `cargo test --manifest-path src-tauri/Cargo.toml speakers::tests::model_smoke`. Update the pinned sherpa-onnx dependency and Cargo lockfile only when the runtime needs to change.
+3. From the repository root, run `node scripts/sidecar.mjs` and `cargo test --manifest-path src-tauri/Cargo.toml speakers::tests::model_smoke`. Update the pinned sherpa-onnx dependency and Cargo lockfile only when the runtime needs to change.
 4. Check speaker count, timing, and false matches on representative meetings. A higher clustering threshold tends to merge more voices. A higher match threshold or larger runner-up margin makes personal matches more conservative. Rebuild the app after changes.

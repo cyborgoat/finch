@@ -1,5 +1,5 @@
 <div align="center">
-<img src="frontend/public/finch.svg" alt="Finch" width="96" />
+<img src="public/finch.svg" alt="Finch" width="96" />
 
 # Finch
 
@@ -18,15 +18,18 @@ Finch is a Tauri 2 desktop app. Your library lives on your computer. Record from
 
 Install Node.js 22.12+ and stable Rust, then follow the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. Use macOS 14.2 or later with Xcode, or Windows 10/11 x64 with Visual Studio C++ Build Tools, the Windows SDK, and WebView2.
 
+From the repository root, install dependencies once and launch Finch.
+
 ```sh
-cd frontend
 npm ci
-npm run desktop
+npm run tauri dev
 ```
 
-After installing dependencies in `frontend`, you can run `npm run desktop` from either the repository root or `frontend`.
+For subsequent launches, run `npm run tauri dev`. Tauri starts Vite on port 2001, prepares FFmpeg and opens the desktop window. Running `npm run dev` alone starts only Vite.
 
-For a native bundle, run `npm run package -- --bundles app` on macOS or `npm run package -- --bundles nsis` on Windows from `frontend`. See [local packaging](docs/quickstart.md#build-and-test) and [publishing through GitHub Actions](docs/releases.md).
+For a native bundle, run `npm run tauri build -- --bundles app` on macOS or `npm run tauri build -- --bundles nsis` on Windows. See [local packaging](docs/quickstart.md#build-and-test) and [publishing through GitHub Actions](docs/releases.md).
+
+The React client lives in [src/](src/), the Rust core in [src-tauri/](src-tauri/) and the [product website](docs/website.md) in `apps/website/`. See the [module map](docs/modules.md) for entry points.
 
 ## Use Finch
 

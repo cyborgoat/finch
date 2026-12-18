@@ -1,2 +1,2 @@
 *.sh text eol=lf
-frontend/src-tauri/third-party/FFmpeg-LGPL.txt text eol=lf
+src-tauri/third-party/FFmpeg-LGPL.txt text eol=lf
