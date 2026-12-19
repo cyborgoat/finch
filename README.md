@@ -33,11 +33,11 @@ The React client lives in [src/](src/), the Rust core in [src-tauri/](src-tauri/
 
 ## Use Finch
 
-1. Choose **Record** or **Import**. Select **Save** to keep the recording local.
-2. Open **Settings → Models → Speech model (ASR)** and click **Add profile**. Give the profile a name, enter the base URL, model ID, and API key, then choose **Save & use**.
+1. Choose **Record** or **Import**. While recording, choose **Minimize** to [keep a floating timer above other apps](docs/features.md#record-or-import). Stop to review the audio, then select **Save** to keep it local.
+2. Open **Settings → Models → Speech model (ASR)** and select **Setup guide**. Choose a local or hosted service. Enter the base URL, model ID and any required API key, then choose **Save & use**.
 3. Choose **Transcribe** on a recording, or **Save & transcribe** for new audio. Fast mode previews text while Finch identifies speakers locally. An ≈ marks estimated timing. Check these boundaries against the audio before quoting a speaker.
 4. Open **Notes → New note** to write a blank note, generate an AI summary or choose a template. Set up **Settings → Models → Language model (LLM)** for AI notes. Use one of eight built-in templates or [create your own](docs/features.md#make-a-template).
-5. Open **Chat** to [ask about the recording](docs/features.md#ask-about-a-recording). Check an answer against a timestamp or open the note it cites.
+5. Open **Chat** to [ask about the recording](docs/features.md#ask-about-a-recording). Check the model destination before sending. Select a timestamp to hear the original audio or open a cited note. Use [tabs and History](docs/features.md#manage-chat-tabs) to return to a conversation.
 
 Transcription has its own profile. AI notes and Chat share the active language model. See [OpenRouter and local Ollama setup](docs/quickstart.md#connect-a-speech-api) for the exact base URLs and model IDs.
 

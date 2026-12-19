@@ -33,8 +33,8 @@ const highlights = [
   ],
   [
     MessageCircle,
-    "Keep separate chats",
-    "Keep decisions and follow-up questions in separate chats. Give each one a name so you can find it again with the recording.",
+    "Pick up a chat",
+    "Keep decisions and follow-ups in separate tabs. Finch remembers which chats were open for each recording. Reopen a closed tab from History.",
   ],
   [
     Feather,
@@ -62,11 +62,21 @@ const questions = [
     </>,
   ],
   [
+    "How do I keep recording while I work?",
+    <>
+      Choose Minimize in the recorder. Drag the timer out of the way, pause
+      for a break or choose Restore Finch to return to the full window.
+      Stop and review lets you listen before saving.{" "}
+      <a href={docs + "features.md#record-or-import"}>Recording guide</a>.
+    </>,
+  ],
+  [
     "How do I transcribe my first recording?",
     <>
-      Under Settings → Models, add a profile in Speech model (ASR). Save
-      the recording and choose Transcribe. For notes and Chat, add a
-      profile in Language model (LLM).{" "}
+      Open Settings → Models → Speech model (ASR). Choose Setup guide for
+      examples using Ollama, a hosted API or your own server. Save the
+      profile, then choose Transcribe on a recording. For generated notes
+      and Chat, add a Language model (LLM) profile.{" "}
       <a href={docs + "quickstart.md#manage-api-profiles"}>
         See the setup guide
       </a>
@@ -81,6 +91,15 @@ const questions = [
       to hear her exact words. You can ask follow-up questions as you go,
       stop a reply or retry it.{" "}
       <a href={docs + "features.md#ask-about-a-recording"}>Learn about Chat</a>.
+    </>,
+  ],
+  [
+    "Can I change the theme or text size?",
+    <>
+      Under Settings → Appearance, choose Light, Dark or System. Adjust the
+      spacing and reading size to suit your screen. Settings → Shortcuts
+      lists the keys for your computer.{" "}
+      <a href={docs + "features.md#keyboard-shortcuts"}>See shortcuts</a>.
     </>,
   ],
   [
@@ -168,10 +187,11 @@ export default function Home() {
               to your chosen language model.
             </p>
             <p>
-              Chat shows the destination beside the send button. Your language model
-              receives your question, the recording’s saved transcript and
-              nonempty notes, and relevant messages from that chat. The audio
-              stays on your computer during chat.
+              Check the destination beside Send in Chat. Sending immediately
+              shares your question, the saved transcript, nonempty notes and
+              relevant messages from that chat with your language model.
+              Audio stays on your computer during chat. Review What Finch
+              sends at the bottom of Settings → Models → Language model (LLM).
             </p>
             <a href={docs + "local-ollama.md"}>
               Keep both models on your computer <ArrowUpRight size={16} />

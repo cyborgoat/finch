@@ -204,7 +204,8 @@ h1 {
   mask-image: linear-gradient(225deg, #000, transparent 65%);
 }
 .stage video,
-.example-screen img {
+.example-screen img,
+.example-screen video {
   width: 100%;
   height: auto;
   border-radius: 10px;
@@ -224,6 +225,22 @@ h1 {
   background: #0d171ede;
   color: white;
   border: 1px solid #ffffff50;
+}
+.walkthrough {
+  position: relative;
+}
+.walkthrough .toggle {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  padding: 0 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 550;
+  border-radius: 1rem;
+  bottom: -0.85rem;
+  right: 0.75rem;
 }
 .toggle:hover {
   background: #0a1016;
@@ -295,7 +312,8 @@ details p,
   border-radius: 14px;
   background: #e6eeeb;
 }
-.example-screen img {
+.example-screen img,
+.example-screen video {
   box-shadow:
     0 12px 25px #10262014,
     0 1px 4px #10262014;
@@ -481,7 +499,8 @@ details a:hover,
     right: 0.25rem;
   }
   .stage video,
-  .example-screen img {
+  .example-screen img,
+  .example-screen video {
     border-radius: 6px;
   }
   [role="tablist"] {

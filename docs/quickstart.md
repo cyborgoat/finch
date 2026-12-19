@@ -7,7 +7,7 @@
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
 
-Open Finch to record or import audio. Set up API profiles below for transcription, AI notes or Chat.
+Choose **Record** and then **Start recording**. Select **Minimize** to keep a [floating timer](features.md#record-or-import) above other apps. Choose **Stop and review**, then **Save**. You can also import audio. Set up API profiles below for transcription, AI notes or Chat.
 
 ## Run from source
 

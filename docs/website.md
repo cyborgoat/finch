@@ -11,9 +11,9 @@ Open [localhost:3000](http://localhost:3000). Run `npm --prefix website run buil
 
 ## Content and downloads
 
-Use fictional recordings for the walkthrough and screenshots. The design review example shows three open chat tabs and follows June’s comment at 00:18 through to a Chat answer citing both the transcript and a saved note. Keep the demo, transcript poster, workflow images, social preview and icon in sync with the desktop UI. No microphone access or model credentials are needed to view the site.
+Use fictional recordings for the walkthrough and screenshots. The [homepage video](../website/public/demo/finch.mp4) follows a design review from recording to a cited answer. The Record and Chat tabs have separate videos. [Record](../website/public/demo/record.mp4) shows the timer above a meeting agenda, including pause, resume and restore. [Chat](../website/public/demo/chat.mp4) reopens a conversation from History, previews June’s comment and plays the transcript from 00:18. Use silent H.264 video and matching WebP posters at 1520 × 1096. Check the play and pause buttons and the reduced-motion view. Keep the demo, transcript poster, workflow images, social preview and icon in sync with the desktop UI. No microphone access or model credentials are needed to view the site.
 
-The download buttons target the latest `Finch.dmg` and `Finch-Setup.exe` on [GitHub Releases](https://github.com/x21labs/finch/releases). Keep those filenames stable. The release badge uses `FINCH_RELEASE_TAG` at build time and falls back to the bundled release if unavailable. To preview a different badge, set that variable to a published tag such as `v0.0.2`.
+The download buttons target the latest `Finch.dmg` and `Finch-Setup.exe` on [GitHub Releases](https://github.com/x21labs/finch/releases). Keep those filenames stable. The release badge uses `FINCH_RELEASE_TAG` at build time and falls back to the bundled release if unavailable. To preview a different badge, set that variable to a published tag such as `v0.0.3`.
 
 ## Production
 

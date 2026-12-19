@@ -55,9 +55,17 @@ Open **Chat** and type a question or pick a suggestion to edit. Press Enter to s
 
 Review **What Finch sends** in **Settings → Models → Language model (LLM)**. Sending a question starts the request immediately. Each request sends the full saved transcript, all saved notes with text, your question and completed turns from the current conversation since the sources last changed. Chat excludes audio, unsaved drafts and other conversations. If you switch providers, the new provider receives the relevant history when you send your next question. If the model rejects the input length, start a new chat or choose a model with a larger context window.
 
-Select a transcript timestamp to play the audio or a note citation to open the note. Hover or focus to preview the source. **≈** marks approximate timing. Check important claims against the original evidence. Finch disables old citations after the sources change.
-
 Use **Copy answer** to copy the reply with readable source labels. **Stop** keeps the partial reply visible. **Retry** sends the question again. Incomplete answers stay out of future prompts.
+
+### Check a citation
+
+For a question like “What did June say about Import?”, name the speaker in **Transcript** first. When Finch finishes answering, hover over a citation or focus it with the keyboard to preview the source.
+
+- Select **Transcript · 00:18** to play from 18 seconds. Switch to **Transcript** to follow the words as the audio plays. **≈** marks estimated timing.
+- Select a **Note** citation to read the saved note. A transcript without timing can be previewed but has no playback link.
+- If the answer shows **Sources changed**, Finch has disabled the old links. Ask again to use the current transcript and notes.
+
+A model may return plain text such as `[[T1],[T2],[T3]]`. Each `T` number refers to a transcript segment in order, starting at 1. Under **Transcript**, select **All** if a speaker filter is active, then click the corresponding row’s timestamp. An `N` number refers to a saved note. You can also ask the model to cite each source separately, like `[[T1]] [[T2]] [[T3]]`. Check the words yourself before quoting them.
 
 ### Manage chat tabs
 

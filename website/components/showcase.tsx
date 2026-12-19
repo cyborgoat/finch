@@ -13,7 +13,10 @@ import {
   UsersRound,
 } from "lucide-react"
 
-export function HeroDemo() {
+type Clip = "finch" | "record" | "chat"
+
+function DemoVideo({ clip, label }: { clip: Clip; label: string }) {
+  const hero = clip === "finch"
   const ref = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   useEffect(() => {
@@ -22,25 +25,37 @@ export function HeroDemo() {
     const pause = () => {
       if (motion.matches) video.pause()
     }
-    if (!motion.matches) void video.play().catch(() => {})
+    // Only the overview starts automatically. Respect a manual pause on return.
+    let started = false
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) video.pause()
+      else if (hero && !started && !motion.matches) {
+        started = true
+        void video.play().catch(() => {})
+      }
+    })
+    observer.observe(video)
     motion.addEventListener("change", pause)
-    return () => motion.removeEventListener("change", pause)
-  }, [])
+    return () => {
+      observer.disconnect()
+      motion.removeEventListener("change", pause)
+    }
+  }, [hero])
   return (
-    <figure className="stage">
+    <figure className={hero ? "stage" : "walkthrough"}>
       <video
         ref={ref}
         muted
-        loop
+        loop={hero}
         playsInline
         preload="none"
-        poster="/demo/transcript.webp"
+        poster={`/demo/${hero ? "transcript" : clip}.webp`}
         width={1520}
         height={1096}
-        src="/demo/finch.mp4"
+        src={`/demo/${clip}.mp4`}
         onPlaying={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        aria-label="Finch follows a design review transcript, shows the team’s notes and previews June’s original words from a Chat answer."
+        aria-label={label}
       />
       <button
         type="button"
@@ -52,6 +67,7 @@ export function HeroDemo() {
           else video.pause()
         }}
       >
+        {!hero && <span>{playing ? "Pause" : "Play demo"}</span>}
         {playing ? (
           <Pause size={14} fill="currentColor" />
         ) : (
@@ -62,6 +78,15 @@ export function HeroDemo() {
   )
 }
 
+export function HeroDemo() {
+  return (
+    <DemoVideo
+      clip="finch"
+      label="Minimize Finch during a design review, follow the transcript, read notes and play June’s words from a Chat citation."
+    />
+  )
+}
+
 const steps = [
   {
     id: "record",
@@ -69,7 +94,7 @@ const steps = [
     icon: AudioLines,
     title: "Capture both sides of a call.",
     body: "Record your microphone and system audio together. Minimize Finch to keep a timer above other apps. Pause, resume or stop to review the recording.",
-    alt: "Finch’s recording timer, microphone levels and pause control",
+    alt: "Minimize the recorder, pause and resume from the timer above the meeting agenda, then restore Finch.",
   },
   {
     id: "transcript",
@@ -100,8 +125,8 @@ const steps = [
     label: "Chat",
     icon: MessageCircle,
     title: "“What did June say about Import?”",
-    body: "Ask about the saved transcript and notes for this recording. Select a timestamp to hear the original audio or open a cited note to check the details.",
-    alt: "The Welcome screen tab sits beside Decisions and Next steps. Chat cites June at 00:18 and a follow-up note confirming she’ll move Import next to Record and share a mockup by Thursday.",
+    body: "Open a saved chat from History. Hover over a citation to preview June’s words, then select the timestamp to hear them in the recording.",
+    alt: "Reopen the Welcome screen chat, preview June’s reply and play the transcript from 00:18.",
   },
 ]
 
@@ -135,12 +160,16 @@ export function Examples() {
             )}
           </div>
           <div className="example-screen">
-            <Image
-              src={"/demo/" + id + ".webp"}
-              width={1520}
-              height={1096}
-              alt={alt}
-            />
+            {id === "record" || id === "chat" ? (
+              <DemoVideo clip={id} label={alt} />
+            ) : (
+              <Image
+                src={"/demo/" + id + ".webp"}
+                width={1520}
+                height={1096}
+                alt={alt}
+              />
+            )}
           </div>
         </Tabs.Content>
       ))}

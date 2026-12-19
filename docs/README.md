@@ -9,8 +9,13 @@ Finch runs on macOS and Windows. Recording, playback, editing, manual notes and 
 | Download the correct build for my computer | [Install a release](quickstart.md#install-a-release) |
 | Run transcription, notes and chat locally | [Offline setup with Ollama](local-ollama.md) |
 | Run the app, connect OpenRouter or Ollama, or fix a failed connection test | [Setup and API profiles](quickstart.md) |
-| Record a meeting, review a transcript or export notes | [Recording and review](features.md) |
+| Record while working in another app | [Use the floating timer](features.md#record-or-import) |
+| Check a speaker’s words or export a note | [Review a meeting](features.md#review-a-meeting) · [Write and export](features.md#write-and-export) |
+| Change the theme, spacing or reading size | [Customize the workspace](features.md#customize-the-workspace) |
+| Find a shortcut for macOS or Windows | [Keyboard shortcuts](features.md#keyboard-shortcuts) |
 | Ask a question and check the answer against audio or notes | [Chat with a recording](features.md#ask-about-a-recording) |
+| Follow a timestamp or understand a plain-text reference | [Check a citation](features.md#check-a-citation) |
+| Reopen a closed conversation | [Chat tabs and History](features.md#manage-chat-tabs) |
 | Choose Fast or Precise, interpret progress or retry a job | [Long recordings](long-audio.md) |
 | Identify speakers offline or understand estimated turn boundaries | [Speaker separation](diarization.md) |
 | Label my own turns or remove my enrollment | [Personal voiceprint](voiceprint-profiles.md) |
