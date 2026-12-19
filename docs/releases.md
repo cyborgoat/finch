@@ -17,6 +17,12 @@ The FFmpeg source, build script and license ship in each app’s `third-party` r
 
 The [product website](website.md) refreshes the release badge after a successful desktop workflow. Its download buttons always use the latest published assets.
 
+## Mac installer window
+
+Local Tauri DMGs and the universal release share the background and icon positions in [tauri.conf.json](../src-tauri/tauri.conf.json) under `bundle.macOS.dmg`. The release script uses `dmgbuild` to write the Finder layout without opening Finder in CI. To reproduce it locally, install the Python packages pinned in the [Desktop workflow](../.github/workflows/desktop.yml) and run `bash scripts/universal-dmg.sh release` with both native Mac ZIPs in `release/`.
+
+To update the guide, edit [render.swift](../src-tauri/dmg/render.swift) and run `swift src-tauri/dmg/render.swift` on macOS. Commit the regenerated `background.tiff`, which includes standard and Retina resolutions. Open the DMG in Finder to check the icon labels and the bottom of the guide. Update the [first-launch instructions](quickstart.md#install-a-release) and the background together when signing changes.
+
 ## Recovery
 
 Check the [Desktop runs](https://github.com/x21labs/finch/actions/workflows/desktop.yml). For a transient error, rerun failed jobs. If a fix needs a new commit, push it to `main`, then use **Run workflow** on `main` and select **Publish the current main version after fixing a failed release**. Confirm the version is still unpublished first. Inspect any existing draft or tag before retrying. For an already published release, ship fixes under a new version.

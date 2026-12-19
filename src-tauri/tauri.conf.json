@@ -63,7 +63,13 @@
     ],
     "macOS": {
       "minimumSystemVersion": "14.2",
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "dmg": {
+        "background": "dmg/background.tiff",
+        "windowSize": { "width": 680, "height": 464 },
+        "appPosition": { "x": 180, "y": 162 },
+        "applicationFolderPosition": { "x": 500, "y": 162 }
+      }
     }
   }
 }

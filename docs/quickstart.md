@@ -5,7 +5,13 @@
 - **[Download for Mac](https://github.com/x21labs/finch/releases/latest/download/Finch.dmg)** — Open the DMG and drag Finch to Applications. The same download works on Apple Silicon and Intel Macs running macOS 14.2 or later.
 - **[Download for Windows](https://github.com/x21labs/finch/releases/latest/download/Finch-Setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
-You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
+The Windows installer is unsigned. On macOS, Finch is ad hoc signed and hasn’t been notarized. If macOS says it can’t verify Finch, continue only if you trust the download.
+
+1. Open **Finch** from **Applications** once and dismiss the verification warning.
+2. Go to **System Settings → Privacy & Security**. Scroll down to **Security** and click **Open Anyway** next to Finch.
+3. Click **Open** to confirm. If **Open Anyway** is missing, try opening Finch from Applications again, then return to Privacy & Security.
+
+If macOS says the app is damaged or will harm your Mac, stop and review [Apple’s guidance on security alerts](https://support.apple.com/en-us/102445).
 
 Choose **Record** and then **Start recording**. Select **Minimize** to keep a [floating timer](features.md#record-or-import) above other apps. Choose **Stop and review**, then **Save**. You can also import audio. Set up API profiles below for transcription, AI notes or Chat.
 
