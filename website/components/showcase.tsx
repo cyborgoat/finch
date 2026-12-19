@@ -15,6 +15,10 @@ import {
 
 type Clip = "finch" | "record" | "chat"
 
+function demoAsset(file: string) {
+  return `/demo/${file}?v=${process.env.FINCH_DEMO_REVISION}`
+}
+
 function DemoVideo({ clip, label }: { clip: Clip; label: string }) {
   const hero = clip === "finch"
   const ref = useRef<HTMLVideoElement>(null)
@@ -49,10 +53,10 @@ function DemoVideo({ clip, label }: { clip: Clip; label: string }) {
         loop={hero}
         playsInline
         preload="none"
-        poster={`/demo/${hero ? "transcript" : clip}.webp`}
+        poster={demoAsset(`${hero ? "chat" : clip}.webp`)}
         width={1520}
         height={1096}
-        src={`/demo/${clip}.mp4`}
+        src={demoAsset(`${clip}.mp4`)}
         onPlaying={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         aria-label={label}
@@ -82,7 +86,7 @@ export function HeroDemo() {
   return (
     <DemoVideo
       clip="finch"
-      label="Minimize Finch during a design review, follow the transcript, read notes and play June’s words from a Chat citation."
+      label="See a Chat answer about June’s comments, play the cited transcript segment, review the notes and use the floating recorder."
     />
   )
 }
@@ -151,7 +155,7 @@ export function Examples() {
             <p>{body}</p>
             {id === "record" && (
               <Image
-                src="/demo/timer.webp"
+                src={demoAsset("timer.webp")}
                 width={260}
                 height={48}
                 className="mt-5 h-auto max-w-full"
@@ -164,7 +168,7 @@ export function Examples() {
               <DemoVideo clip={id} label={alt} />
             ) : (
               <Image
-                src={"/demo/" + id + ".webp"}
+                src={demoAsset(`${id}.webp`)}
                 width={1520}
                 height={1096}
                 alt={alt}
