@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod alignment;
 mod capture;
+mod floating;
 mod media;
 mod speakers;
 mod store;
@@ -96,6 +97,13 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(capture::Recorder::default())
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(panel) = window.get_webview_window("recorder") {
+                    let _ = panel.destroy();
+                }
+            }
+        })
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             app.manage(Store::open(root).map_err(std::io::Error::other)?);
@@ -123,6 +131,7 @@ fn main() {
             capture::pause_capture,
             capture::stop_capture,
             capture::meter,
+            floating::float_recorder,
             speakers::voice_status,
             speakers::remove_voice,
             speakers::enroll_voice,

@@ -7,7 +7,7 @@ Paths are relative to the repository root. Start with the [architecture](archite
 | Area | Files |
 | --- | --- |
 | Window, library, selection and job events | [main.tsx](../src/desktop/main.tsx), [api.ts](../src/desktop/api.ts) |
-| Recording, import, edits and playback | [Capture.tsx](../src/desktop/Capture.tsx), [Player.tsx](../src/desktop/Player.tsx) |
+| Recording, import, edits and playback | [Capture.tsx](../src/desktop/Capture.tsx), [FloatingRecorder.tsx](../src/desktop/FloatingRecorder.tsx), [Player.tsx](../src/desktop/Player.tsx) |
 | Progress, transcript preview and speaker filters | [Progress.tsx](../src/desktop/Progress.tsx), [Transcript.tsx](../src/desktop/Transcript.tsx) |
 | Settings, profiles and voice enrollment | [Settings.tsx](../src/desktop/Settings.tsx), [Profiles.tsx](../src/desktop/Profiles.tsx), [ModelGuide.tsx](../src/desktop/ModelGuide.tsx), [Voices.tsx](../src/desktop/Voices.tsx) |
 | Notes and Markdown editing | [Notes.tsx](../src/desktop/Notes.tsx), [MdxEditorCore.tsx](../src/components/documents/MdxEditorCore.tsx) |
@@ -19,6 +19,7 @@ Paths are relative to the repository root. Start with the [architecture](archite
 | --- | --- |
 | [main.rs](../src-tauri/src/main.rs) | Tauri setup, command registration and recording and note mutations |
 | [store.rs](../src-tauri/src/store.rs) | Serialized types, SQLite transactions, caches and recovery |
+| [floating.rs](../src-tauri/src/floating.rs) | Floating recorder window, position and handoff to review |
 | [capture.rs](../src-tauri/src/capture.rs), [tap.m](../src-tauri/src/tap.m) | Microphone capture, WASAPI loopback and the macOS Core Audio tap |
 | [media.rs](../src-tauri/src/media.rs) | FFmpeg operations, staged audio, imports, edits and exports |
 | [profiles.rs](../src-tauri/src/profiles.rs) | Profile validation, selection, migration and credential management |

@@ -5,8 +5,9 @@ Finch is a Tauri 2 application. Vite bundles a React client. The webview calls R
 ## From capture to playback
 
 1. CPAL captures the microphone on a dedicated thread. Optional system audio uses a Core Audio process tap on macOS or WASAPI loopback on Windows.
-2. A bundled FFmpeg executable handles mixing, imports and edits. The managed audio format is 16 kHz mono PCM16 WAV. The desktop stores previews in `staging/` and saved files in `audio/` inside Tauri's application data directory for `com.cyborgoat.finch`.
-3. The webview plays audio through Tauri's asset protocol, scoped to those two directories. TanStack Query loads the library list, selected recording and preferences separately.
+2. **Minimize** opens a separate always-on-top Tauri window. Rust updates the timer from the same capture session and monitors the two-hour limit while the main webview is minimized. The main window owns the unsaved preview. The timer position is stored locally in `recorder-position.json` in the application data directory.
+3. A bundled FFmpeg executable handles mixing, imports and edits. The managed audio format is 16 kHz mono PCM16 WAV. The desktop stores previews in `staging/` and saved files in `audio/` inside Tauri's application data directory for `com.cyborgoat.finch`.
+4. The webview plays audio through Tauri's asset protocol, scoped to those two directories. TanStack Query loads the library list, selected recording and preferences separately.
 
 ## From request to transcript
 

@@ -95,7 +95,7 @@ const questions = [
 
 export default function Home() {
   const tag = process.env.FINCH_RELEASE_TAG
-  const version = tag && /^v\d+\.\d+\.\d+$/.test(tag) ? tag : "v0.0.2"
+  const version = tag && /^v\d+\.\d+\.\d+$/.test(tag) ? tag : "v0.0.3"
   const badge = (
     <a className="badge" href={repository + "/releases/tag/" + version}>
       {version}

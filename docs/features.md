@@ -2,7 +2,9 @@
 
 ## Record or import
 
-**Record** uses the default microphone. For meetings, enable system audio to include other applications and grant the requested operating system permissions. Pause and resume, or minimize the recorder and use the floating controls. Stop to preview and name the recording.
+**Record** uses the default microphone. For meetings, enable system audio to include other applications and grant the requested operating system permissions. Choose **Pause** to leave a break out of the audio and elapsed time.
+
+Choose **Minimize** while recording or paused to keep a small timer above other apps. Drag the timer to move it. Finch remembers its position. You can pause or resume from the timer, or select **Restore Finch** to return to the full recorder without interrupting the session. **Stop and review** brings Finch back so you can listen, name the recording and decide whether to save or discard it.
 
 **Import** accepts WAV, MP3, M4A, WebM, OGG and FLAC files up to 500 MB and two hours. You can also drop a file into the library. Finch works with a normalized 16 kHz mono WAV copy and leaves the source file in place.
 

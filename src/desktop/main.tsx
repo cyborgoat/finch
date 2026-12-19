@@ -58,6 +58,7 @@ import {
 } from "./api"
 import { Icon, Divider, Menu, Rename } from "./controls"
 import { Capture, type Action } from "./Capture"
+import { FloatingRecorder } from "./FloatingRecorder"
 import { Player, EditAudio } from "./Player"
 import type { ExitGuard } from "./unsaved"
 import { Preferences } from "./Settings"
@@ -75,6 +76,27 @@ function App() {
     queryFn: () => call("settings"),
   })
   const appearance = preview ?? query.data?.appearance
+  useLayoutEffect(() => {
+    if (!appearance) return
+    const { theme, density, reading_size } = appearance
+    const root = document.documentElement
+    root.dataset.density = density
+    root.dataset.readingSize = reading_size
+    const media = matchMedia("(prefers-color-scheme: dark)")
+    const sync = () =>
+      root.classList.toggle(
+        "dark",
+        theme === "dark" || (theme === "system" && media.matches),
+      )
+    sync()
+    media.addEventListener("change", sync)
+    return () => media.removeEventListener("change", sync)
+  }, [appearance])
+
+  const language = query.data?.language
+  useLayoutEffect(() => {
+    if (language) document.documentElement.lang = language
+  }, [language])
   if (query.error)
     return (
       <div className="center">
@@ -90,12 +112,18 @@ function App() {
     )
   return (
     <Locale.Provider value={query.data.language}>
-      <Workspace
-        prefs={query.data}
-        appearance={appearance}
-        setPreview={setPreview}
-      />
-      <Toaster theme={appearance.theme} position="bottom-center" closeButton />
+      {getCurrentWindow().label === "recorder" ? (
+        <FloatingRecorder />
+      ) : (
+        <>
+          <Workspace prefs={query.data} setPreview={setPreview} />
+          <Toaster
+            theme={appearance.theme}
+            position="bottom-center"
+            closeButton
+          />
+        </>
+      )}
     </Locale.Provider>
   )
 }
@@ -122,11 +150,9 @@ type LiveUpdate = {
 
 function Workspace({
   prefs,
-  appearance,
   setPreview,
 }: {
   prefs: Settings
-  appearance: Appearance
   setPreview: (preview?: Appearance) => void
 }) {
   const t = useText()
@@ -250,24 +276,7 @@ function Workspace({
     }
     setCapture(action)
   }
-  const { theme, density, reading_size } = appearance
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    root.dataset.density = density
-    root.dataset.readingSize = reading_size
-    const media = matchMedia("(prefers-color-scheme: dark)")
-    const sync = () =>
-      root.classList.toggle(
-        "dark",
-        theme === "dark" || (theme === "system" && media.matches),
-      )
-    sync()
-    media.addEventListener("change", sync)
-    return () => media.removeEventListener("change", sync)
-  }, [theme, density, reading_size])
-
   useEffect(() => {
-    document.documentElement.lang = prefs.language
     const progress = listen<LiveUpdate>("job-progress", ({ payload }) => {
       setLive((old) => {
         const prior = old[payload.id]
@@ -294,7 +303,7 @@ function Workspace({
       void off.then((fn) => fn())
       void fail.then((fn) => fn())
     }
-  }, [prefs.language])
+  }, [])
   useEffect(() => {
     const hasWork = recording || !!editor.draft || hasJobs
     if (!hasWork && !settings) return

@@ -68,7 +68,7 @@ const steps = [
     label: "Record",
     icon: AudioLines,
     title: "Capture both sides of a call.",
-    body: "Record your microphone and system audio together. Minimize the recorder and keep your attention on the conversation.",
+    body: "Record your microphone and system audio together. Minimize Finch to keep a timer above other apps. Pause, resume or stop to review the recording.",
     alt: "Finch’s recording timer, microphone levels and pause control",
   },
   {
@@ -124,6 +124,15 @@ export function Examples() {
           <div className="example-copy">
             <h3>{title}</h3>
             <p>{body}</p>
+            {id === "record" && (
+              <Image
+                src="/demo/timer.webp"
+                width={260}
+                height={48}
+                className="mt-5 h-auto max-w-full"
+                alt="Floating timer with Pause, Stop and review, and Restore Finch controls"
+              />
+            )}
           </div>
           <div className="example-screen">
             <Image

@@ -1,18 +1,21 @@
-Finch 0.0.2 adds **Chat** beside Transcript and Notes. Ask what the team decided, then select a timestamp to hear the original audio or open a cited note.
+Finch 0.0.3 lets you keep recording while you work in another app. Choose **Minimize** to keep a small timer above your other windows.
 
 ## What’s new
 
-- Keep multiple named conversations with each recording. Finch saves them locally and marks earlier answers when the transcript or notes change.
-- Read answers as they arrive, stop a reply or retry a question. Use the same AI profile you use for notes, including a local model.
-- Get clearer connection errors and warnings when you configure an unencrypted HTTP endpoint.
+- **Floating recorder** — Drag the timer anywhere, pause or resume, and restore Finch without interrupting your recording. Stop brings you back to review the audio before saving.
+- **Chat tabs** — Switch conversations, rearrange tabs and reopen closed chats from History. Finch restores your open tabs for each recording when you return. Unsent drafts stay in memory only.
+- **Citations** — Finch now asks language models to cite each claim separately so you can follow the timestamps back to the audio.
+- **Settings** — Choose your theme, control spacing and reading size. Review keyboard shortcuts and use the setup guide for local or hosted speech and language models. Finch warns you before leaving with unsaved settings.
 
-Before your first question for each recording and model in a session, Finch asks you to confirm the destination. Chat sends the saved transcript, nonempty notes, your question and relevant conversation history to the selected model. Audio stays on your computer during chat.
+## Before you use Chat
 
-[Ask about a recording](https://github.com/x21labs/finch/blob/v0.0.2/docs/features.md#ask-about-a-recording) · [Set up an AI model](https://github.com/x21labs/finch/blob/v0.0.2/docs/quickstart.md#connect-an-ai-model)
+Sending a question now starts the request immediately, without a confirmation dialog. Finch sends the saved transcript, nonempty notes, your question and relevant chat history to the active language model. Chat does not send audio. Check the destination in Chat and review **What Finch sends** under **Settings → Models → Language model (LLM)**.
+
+[Recording guide](https://github.com/x21labs/finch/blob/v0.0.3/docs/features.md#record-or-import) · [Chat guide](https://github.com/x21labs/finch/blob/v0.0.3/docs/features.md#ask-about-a-recording) · [Model setup](https://github.com/x21labs/finch/blob/v0.0.3/docs/quickstart.md#manage-api-profiles)
 
 ## Downloads
 
-- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.2/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.2/Finch-Setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.3/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
+- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.3/Finch-Setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.

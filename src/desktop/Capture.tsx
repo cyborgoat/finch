@@ -3,7 +3,14 @@ import { QuickProfile } from "./Profiles"
 import { useEffect, useState, useRef, useEffectEvent } from "react"
 import { getCurrentWebview } from "@tauri-apps/api/webview"
 import { open, confirm } from "@tauri-apps/plugin-dialog"
-import { Pause, Play, Square, Mic, FileUp } from "lucide-react"
+import {
+  Pause,
+  Play,
+  Square,
+  Mic,
+  FileUp,
+  PictureInPicture2,
+} from "lucide-react"
 import {
   call,
   clock,
@@ -39,6 +46,7 @@ export function Capture({
     [drag, over] = useState(false)
   const [seconds, timer] = useState(0),
     [levels, level] = useState<number[]>([])
+  const [floating, setFloating] = useState(false)
   const stopping = useRef(false)
   const active = mode !== "idle"
   function defaultTitle() {
@@ -107,7 +115,7 @@ export function Capture({
     })
   }
   useEffect(() => {
-    if (!active || busy) return
+    if (!active || busy || floating) return
     let live = true
     const tick = setInterval(
       () =>
@@ -131,9 +139,28 @@ export function Capture({
       live = false
       clearInterval(tick)
     }
-  }, [active, busy, mode, setAction])
+  }, [active, busy, mode, floating])
+  async function minimize() {
+    if (!active || busy || floating || stopping.current) return
+    setAction("record")
+    setFloating(true)
+    fail("")
+    try {
+      if (await call("float_recorder")) {
+        stop()
+      } else {
+        const [, elapsed, paused] = await call("meter")
+        timer(elapsed)
+        setMode(paused ? "paused" : "recording")
+      }
+    } catch (e) {
+      fail(String(e))
+    } finally {
+      setFloating(false)
+    }
+  }
   function close() {
-    if (busy) return
+    if (busy || floating) return
     if (audio) {
       void confirm(t("Discard this unsaved audio?", "丢弃尚未保存的音频？"), {
         kind: "warning",
@@ -178,6 +205,7 @@ export function Capture({
   const controls = (
     <>
       <Icon
+        disabled={busy || floating}
         label={mode === "paused" ? t("Resume", "继续") : t("Pause", "暂停")}
         onClick={() =>
           void work(async () => {
@@ -188,7 +216,7 @@ export function Capture({
       >
         {mode === "paused" ? <Play /> : <Pause />}
       </Icon>
-      <button className="stop" disabled={busy} onClick={stop}>
+      <button className="stop" disabled={busy || floating} onClick={stop}>
         <Square fill="currentColor" />
         {t("Stop", "停止")}
       </button>
@@ -209,6 +237,13 @@ export function Capture({
             {clock(seconds)}
           </button>
           {controls}
+          <Icon
+            label={t("Minimize to floating timer", "最小化为悬浮计时器")}
+            disabled={busy}
+            onClick={() => void minimize()}
+          >
+            <PictureInPicture2 />
+          </Icon>
         </div>
       )}
       {action && (
@@ -336,12 +371,15 @@ export function Capture({
                   {mode === "paused"
                     ? t("Paused", "已暂停")
                     : t(
-                        "Recording continues when minimized.",
-                        "最小化后将继续录音。",
+                        "Minimize to keep the timer above other apps.",
+                        "最小化后，计时器将悬浮在其他应用上方。",
                       )}
                 </p>
                 <footer>
-                  <button onClick={close}>{t("Minimize", "最小化")}</button>
+                  <button disabled={floating} onClick={() => void minimize()}>
+                    <PictureInPicture2 />
+                    {t("Minimize", "最小化")}
+                  </button>
                   {controls}
                 </footer>
               </>

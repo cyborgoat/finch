@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Finch",
   "identifier": "com.cyborgoat.finch",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "build": {
     "beforeDevCommand": "node scripts/sidecar.mjs && npm run dev",
     "beforeBuildCommand": "node scripts/sidecar.mjs && npm run build",
@@ -30,6 +30,16 @@
             "dialog:allow-open",
             "dialog:allow-save",
             "dialog:allow-message"
+          ]
+        },
+        {
+          "identifier": "recorder",
+          "windows": ["recorder"],
+          "permissions": [
+            "core:event:allow-listen",
+            "core:event:allow-unlisten",
+            "core:event:allow-emit",
+            "core:window:allow-start-dragging"
           ]
         }
       ],

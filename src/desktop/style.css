@@ -2020,3 +2020,57 @@ dialog:has(> .preferences) {
   border-radius: 4px;
   color: var(--sub);
 }
+.floatingRecorder {
+  display: flex;
+  align-items: center;
+  height: 100vh;
+  gap: 3px;
+  padding: 0 7px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.recorderHandle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  cursor: grab;
+  font-size: 16px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.recorderHandle > svg:first-child {
+  color: var(--muted);
+}
+.recorderHandle .danger {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+}
+.recorderHandle .pausedMark {
+  color: #b47413;
+  width: 11px;
+}
+.dark .recorderHandle .pausedMark {
+  color: #eec16c;
+}
+.floatingRecorder .icon {
+  width: 33px;
+  height: 33px;
+  color: var(--accent);
+}
+.floatingRecorder .icon.danger {
+  color: var(--red);
+}
+.floatingRecorder .icon:last-child {
+  color: var(--sub);
+}
+.recorderDivider {
+  height: 18px;
+  width: 1px;
+  margin-inline: 3px;
+  background: var(--line);
+}

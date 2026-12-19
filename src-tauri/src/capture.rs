@@ -262,7 +262,7 @@ pub fn pause_capture(rec: State<Recorder>, paused: bool) -> Result<()> {
     Ok(())
 }
 #[tauri::command]
-pub fn meter(rec: State<Recorder>) -> Result<(f32, f64)> {
+pub fn meter(rec: State<Recorder>) -> Result<(f32, f64, bool)> {
     let guard = rec.0.lock().unwrap();
     let session = guard.as_ref().ok_or("No recording")?;
     let mut peak = 0f32;
@@ -279,7 +279,7 @@ pub fn meter(rec: State<Recorder>) -> Result<(f32, f64)> {
             .unwrap_or_else(Instant::now)
             .saturating_duration_since(t.start);
     }
-    Ok((peak, elapsed.as_secs_f64()))
+    Ok((peak, elapsed.as_secs_f64(), session.paused_at.is_some()))
 }
 #[tauri::command]
 pub async fn stop_capture(rec: State<'_, Recorder>, db: State<'_, Store>) -> Result<Audio> {
