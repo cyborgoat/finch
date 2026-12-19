@@ -11,7 +11,15 @@ Open [localhost:3000](http://localhost:3000). Run `npm --prefix website run buil
 
 ## Content and downloads
 
-Use fictional recordings for the walkthrough and screenshots. The [homepage video](../website/public/demo/finch.mp4) opens on a Chat answer, follows its citation to the transcript, then shows notes and the floating recorder. The Chat poster keeps the answer visible when autoplay is off. The Record and Chat tabs have separate videos. [Record](../website/public/demo/record.mp4) shows the timer above a meeting agenda, including pause, resume and restore. [Chat](../website/public/demo/chat.mp4) reopens a conversation from History, previews June’s comment and plays the transcript from 00:18. Use silent H.264 video and matching WebP posters at 1520 × 1096. Check the play and pause buttons and the reduced-motion view. Keep the posters, workflow images, social preview and icon in sync with the desktop UI. No microphone access or model credentials are needed to view the site.
+Use fictional meetings throughout the walkthrough. Each poster matches its video’s opening frame so the page stays consistent when autoplay is off.
+
+| Demo | What to check |
+| --- | --- |
+| [Homepage](../website/public/demo/finch.mp4) | Open on Chat, follow the citation to the transcript, show notes and the floating recorder, then loop back to Chat. |
+| [Record](../website/public/demo/record.mp4) | Minimize over the agenda, pause and resume the timer, then restore Finch. |
+| [Chat](../website/public/demo/chat.mp4) | Reopen a conversation from History, preview June’s words and play the transcript from 00:18. |
+
+Export silent H.264 video at 1520 × 1096 and 60 fps. Capture or render pointer movement, transitions and waveforms at that frame rate. Save the first frame as a WebP poster with the same base name. Check play, pause, the homepage loop and reduced motion. Keep screenshots and social previews in sync with the desktop UI.
 
 The website computes a content hash of `public/demo/` when Next.js starts. Each video and screenshot URL includes that revision so browsers fetch the updated walkthrough after a deployment. Restart the development server after replacing media to refresh the revision.
 

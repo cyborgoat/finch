@@ -53,7 +53,7 @@ function DemoVideo({ clip, label }: { clip: Clip; label: string }) {
         loop={hero}
         playsInline
         preload="none"
-        poster={demoAsset(`${hero ? "chat" : clip}.webp`)}
+        poster={demoAsset(`${clip}.webp`)}
         width={1520}
         height={1096}
         src={demoAsset(`${clip}.mp4`)}
