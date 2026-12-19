@@ -6,6 +6,7 @@ import {
   IconBrandWindowsFilled,
 } from "@tabler/icons-react"
 import { ArrowDownToLine } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { download } from "@/release"
 
 const subscribe = () => () => {}
@@ -23,14 +24,16 @@ export function DownloadButton({ compact = false }: { compact?: boolean }) {
   const Icon = platform ? icons[platform] : ArrowDownToLine
   const label = platform ? "Download for " + platform : "Download Finch"
   return (
-    <a
-      className={compact ? "button small" : "button dark"}
-      href={platform ? download(platform) : "#download"}
-      aria-label={label}
+    <Button
+      asChild
+      variant={compact ? "outline" : "default"}
+      size={compact ? "default" : "lg"}
     >
-      <Icon size={18} aria-hidden />
-      {compact ? "Download" : label}
-    </a>
+      <a href={platform ? download(platform) : "#download"} aria-label={label}>
+        <Icon size={18} aria-hidden />
+        {compact ? "Download" : label}
+      </a>
+    </Button>
   )
 }
 

@@ -21,9 +21,11 @@
   width: min(100% - 2 * clamp(1rem, 4vw, 3rem), 73rem);
   margin-inline: auto;
 }
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 4px;
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 4px;
+  }
 }
 button,
 summary {
@@ -54,8 +56,7 @@ header {
 .bar,
 .brand,
 nav,
-nav a,
-.button,
+nav a:where(:not([data-slot="button"])),
 .availability,
 .version,
 .installers a,
@@ -84,7 +85,7 @@ footer {
 nav {
   gap: 0.35rem;
 }
-nav a {
+nav a:where(:not([data-slot="button"])) {
   min-height: 2.5rem;
   padding: 0 0.68rem;
   font-size: 0.89rem;
@@ -96,41 +97,14 @@ nav .github {
   margin: 0 0.2rem;
   color: var(--ink);
 }
-.button {
-  display: inline-flex;
-  justify-content: center;
-  background: var(--paper);
-  color: var(--ink);
-  border: 1px solid var(--line);
-  padding: 0 1rem;
-  gap: 0.48rem;
-  min-height: 2.5rem;
-  border-radius: 7px;
-  font-weight: 540;
-  font-size: 0.875rem;
-}
-.button,
-nav a,
-[role="tab"],
+nav a:where(:not([data-slot="button"])),
 .installers a {
   transition:
     background 0.15s,
     border-color 0.15s;
 }
-nav a:hover,
-[role="tab"]:hover {
+nav a:where(:not([data-slot="button"])):hover {
   background: var(--wash);
-}
-.button.dark {
-  background: #1b212c;
-  color: white;
-  min-height: 3rem;
-  padding-inline: 1.3rem;
-  border: 0;
-  font-size: 0.94rem;
-}
-.button.dark:hover {
-  background: #343c49;
 }
 .hero {
   display: grid;
@@ -214,39 +188,16 @@ h1 {
     0 2px 5px #0c242d15;
 }
 .toggle {
-  display: grid;
-  place-items: center;
   position: absolute;
   bottom: 0.7rem;
   right: 0.7rem;
-  border-radius: 50%;
-  width: 2rem;
-  height: 2rem;
-  background: #0d171ede;
-  color: white;
-  border: 1px solid #ffffff50;
 }
 .walkthrough {
   position: relative;
 }
 .walkthrough .toggle {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  justify-content: center;
-  width: auto;
-  padding: 0 0.85rem;
-  font-size: 0.8125rem;
-  font-weight: 550;
-  border-radius: 1rem;
   bottom: -0.85rem;
   right: 0.75rem;
-}
-.toggle:hover {
-  background: #0a1016;
-}
-.toggle:focus-visible {
-  outline-color: white;
 }
 main > section:not(.hero),
 footer {
@@ -261,30 +212,7 @@ h2 {
   flex-wrap: wrap;
   margin-bottom: 2.25rem;
 }
-[role="tablist"] {
-  display: flex;
-  gap: 3px;
-  padding: 4px;
-  border-radius: 10px;
-  background: var(--wash);
-}
-[role="tab"] {
-  display: flex;
-  gap: 0.45rem;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  padding: 0.55rem 0.9rem;
-  border-radius: 7px;
-  font-weight: 540;
-  font-size: 0.88rem;
-}
-[role="tab"][data-state="active"] {
-  background: white;
-  color: var(--ink);
-  box-shadow: 0 1px 4px #171d2b1a;
-}
-[role="tabpanel"]:not([hidden]) {
+.example-panel:not([hidden]) {
   display: grid;
   grid-template-columns: 4fr 6fr;
   gap: 5%;
@@ -460,7 +388,7 @@ details a:hover,
 }
 @media (max-width: 800px) {
   .split,
-  [role="tabpanel"]:not([hidden]) {
+  .example-panel:not([hidden]) {
     grid-template-columns: 1fr;
     gap: 1.6rem;
   }
@@ -474,7 +402,7 @@ details a:hover,
   }
 }
 @media (max-width: 639px) {
-  nav a:not(.button, .github) {
+  nav a:not([data-slot="button"], .github) {
     display: none;
   }
   nav {
@@ -502,18 +430,6 @@ details a:hover,
   .example-screen img,
   .example-screen video {
     border-radius: 6px;
-  }
-  [role="tablist"] {
-    width: 100%;
-    gap: 0;
-  }
-  [role="tab"] {
-    flex: 1;
-    padding-inline: 0.15rem;
-    font-size: clamp(0.72rem, 3.3vw, 0.88rem);
-  }
-  [role="tab"] svg {
-    display: none;
   }
   .highlights {
     grid-template-columns: 1fr;

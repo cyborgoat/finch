@@ -1,7 +1,8 @@
 "use client"
 
 import Image from "next/image"
-import * as Tabs from "@radix-ui/react-tabs"
+import { Button } from "@/components/ui/button"
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs"
 import { useEffect, useRef, useState } from "react"
 import {
   AudioLines,
@@ -61,8 +62,10 @@ function DemoVideo({ clip, label }: { clip: Clip; label: string }) {
         onPause={() => setPlaying(false)}
         aria-label={label}
       />
-      <button
+      <Button
         type="button"
+        variant="media"
+        size={hero ? "icon" : "sm"}
         className="toggle"
         aria-label={playing ? "Pause demo" : "Play demo"}
         onClick={() => {
@@ -77,7 +80,7 @@ function DemoVideo({ clip, label }: { clip: Clip; label: string }) {
         ) : (
           <Play size={14} fill="currentColor" />
         )}
-      </button>
+      </Button>
     </figure>
   )
 }
@@ -136,20 +139,24 @@ const steps = [
 
 export function Examples() {
   return (
-    <Tabs.Root defaultValue="record" className="examples">
+    <Tabs defaultValue="record" className="examples">
       <div className="section-head">
         <h2 id="features-title">How Finch works</h2>
-        <Tabs.List aria-label="Explore Finch">
+        <TabsList aria-label="Explore Finch" className="max-sm:w-full">
           {steps.map(({ id, label, icon: Icon }) => (
-            <Tabs.Trigger key={id} value={id}>
-              <Icon size={16} aria-hidden />
+            <TabsTrigger
+              key={id}
+              value={id}
+              className="max-sm:px-1 max-sm:text-[clamp(0.72rem,3.3vw,0.88rem)]"
+            >
+              <Icon className="max-sm:hidden" aria-hidden />
               {label}
-            </Tabs.Trigger>
+            </TabsTrigger>
           ))}
-        </Tabs.List>
+        </TabsList>
       </div>
       {steps.map(({ id, title, body, alt }) => (
-        <Tabs.Content key={id} value={id}>
+        <TabsContent key={id} value={id} className="example-panel">
           <div className="example-copy">
             <h3>{title}</h3>
             <p>{body}</p>
@@ -175,8 +182,8 @@ export function Examples() {
               />
             )}
           </div>
-        </Tabs.Content>
+        </TabsContent>
       ))}
-    </Tabs.Root>
+    </Tabs>
   )
 }
