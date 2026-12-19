@@ -134,8 +134,45 @@ impl TranscriptLanguage {
         }
     }
 }
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    #[default]
+    Compact,
+    Comfortable,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadingSize {
+    #[default]
+    Default,
+    Small,
+    Large,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(default)]
+pub struct Appearance {
+    pub theme: Theme,
+    pub density: Density,
+    pub reading_size: ReadingSize,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
+    #[serde(default)]
+    pub appearance: Appearance,
     #[serde(default)]
     pub templates: Vec<crate::templates::Template>,
     #[serde(default = "enabled")]
@@ -161,6 +198,7 @@ fn enabled() -> bool {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            appearance: Appearance::default(),
             templates: vec![],
             diarization: true,
             match_voice: false,
@@ -438,6 +476,33 @@ impl Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn appearance_defaults_and_persists() {
+        let mut legacy = serde_json::to_value(Settings::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("appearance");
+        let prefs: Settings = serde_json::from_value(legacy).unwrap();
+        assert!(matches!(prefs.appearance.theme, Theme::System));
+        assert!(matches!(prefs.appearance.density, Density::Compact));
+        assert!(matches!(
+            prefs.appearance.reading_size,
+            ReadingSize::Default
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        db.update_settings(|p| {
+            p.appearance.theme = Theme::Dark;
+            p.appearance.density = Density::Comfortable;
+            p.appearance.reading_size = ReadingSize::Large;
+            Ok(())
+        })
+        .unwrap();
+        let saved = db.settings().unwrap().appearance;
+        assert!(matches!(saved.theme, Theme::Dark));
+        assert!(matches!(saved.density, Density::Comfortable));
+        assert!(matches!(saved.reading_size, ReadingSize::Large));
+    }
+
     #[test]
     fn transcript_language_defaults_and_persists() {
         let mut old = serde_json::to_value(Settings::default()).unwrap();

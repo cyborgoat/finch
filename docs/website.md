@@ -3,17 +3,17 @@
 [finch.x21labs.com](https://finch.x21labs.com) is a static Next.js site hosted on Cloudflare Pages. It builds independently of the Tauri app. From the repository root, run the following commands with Node.js 24.
 
 ```sh
-npm ci --prefix apps/website
-npm --prefix apps/website run dev
+npm ci --prefix website
+npm --prefix website run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). Run `npm --prefix apps/website run build` to export the site to `apps/website/out`. Check the preview at desktop and phone widths, including reduced motion and keyboard navigation.
+Open [localhost:3000](http://localhost:3000). Run `npm --prefix website run build` to export the site to `website/out`. Check the preview at desktop and phone widths, including reduced motion and keyboard navigation.
 
 ## Content and downloads
 
-Use fictional recordings for the walkthrough and screenshots. Keep the demo, transcript poster, workflow images, social preview and icon in sync with the desktop UI. No microphone access or model credentials are needed to view the site.
+Use fictional recordings for the walkthrough and screenshots. The design review example shows three open chat tabs and follows June’s comment at 00:18 through to a Chat answer citing both the transcript and a saved note. Keep the demo, transcript poster, workflow images, social preview and icon in sync with the desktop UI. No microphone access or model credentials are needed to view the site.
 
-The download buttons target the latest `Finch.dmg` and `Finch-Setup.exe` on [GitHub Releases](https://github.com/x21labs/finch/releases). Keep those filenames stable. The release badge uses `FINCH_RELEASE_TAG` at build time and falls back to the bundled release if unavailable. To preview a different badge, set that variable to a published tag such as `v0.0.1`.
+The download buttons target the latest `Finch.dmg` and `Finch-Setup.exe` on [GitHub Releases](https://github.com/x21labs/finch/releases). Keep those filenames stable. The release badge uses `FINCH_RELEASE_TAG` at build time and falls back to the bundled release if unavailable. To preview a different badge, set that variable to a published tag such as `v0.0.2`.
 
 ## Production
 
@@ -21,4 +21,4 @@ The [website workflow](../.github/workflows/website.yml) runs on website changes
 
 The Direct Upload project is `finch`, with production branch `main` and host `finch-bao.pages.dev`. Attach `finch.x21labs.com` through Pages → Custom domains and confirm the CNAME for the `finch` subdomain. Verify HTTPS and both installer links after deployment.
 
-For a manual deployment from a trusted checkout of the production branch, sign in to Wrangler, build with the current release tag, then run `npx wrangler@4 pages deploy apps/website/out --project-name=finch --branch=main`. To roll back, promote a previous working deployment in Cloudflare Pages and correct the source on `main` before the next run.
+For a manual deployment from a trusted checkout of the production branch, sign in to Wrangler, build with the current release tag, then run `npx wrangler@4 pages deploy website/out --project-name=finch --branch=main`. To roll back, promote a previous working deployment in Cloudflare Pages and correct the source on `main` before the next run.

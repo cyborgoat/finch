@@ -6,15 +6,11 @@ import {
   BookOpen,
   Check,
   Copy,
-  Ellipsis,
   FileText,
   LoaderCircle,
   MessageCircle,
-  Pencil,
-  Plus,
   RotateCcw,
   Square,
-  Trash2,
 } from "lucide-react"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -43,7 +39,8 @@ import {
   type Settings,
   type ChatTurn,
 } from "./api"
-import { Icon, Menu, Picker, Rename } from "./controls"
+import { ChatWorkspace } from "./ChatWorkspace"
+import { Icon } from "./controls"
 import { QuickProfile } from "./Profiles"
 import "./chat.css"
 
@@ -247,16 +244,11 @@ export default function Chat({
 }: Props) {
   const t = useText()
   const chat = useChats(r.id, updated)
-  const [renaming, rename] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const profile = prefs.llm[0]
   const noteCount = r.notes.filter((note) => note.body.trim()).length
   const transcript = !!r.transcript.text.trim()
   const ready = transcript || noteCount > 0
-  const title =
-    chat.threads.find((item) => item.id === chat.thread)?.title ||
-    chat.turns[0]?.question ||
-    t("New chat", "新对话")
   const sourceLabel = [
     transcript ? t("Transcript", "转写") : "",
     noteCount
@@ -310,238 +302,185 @@ export default function Chat({
   }
   return (
     <section className="chat" aria-label={t("Recording chat", "录音对话")}>
-      <header>
-        {chat.threads.length ? (
-          <Picker
-            label={t("Conversation", "对话")}
-            value={chat.thread}
-            title={title}
-            options={[
-              ...(!chat.threads.some((c) => c.id === chat.thread)
-                ? [[chat.thread, title] as const]
-                : []),
-              ...chat.threads.map(
-                (c) => [c.id, c.title || t("New chat", "新对话")] as const,
-              ),
-            ]}
-            onChange={select}
-          />
-        ) : (
-          <h2>{title}</h2>
-        )}
-        {chat.thread && (
-          <button className="plain" onClick={() => select("")}>
-            <Plus />
-            {t("New chat", "新对话")}
-          </button>
-        )}
-        {chat.thread && (
-          <Menu label={t("Chat options", "对话选项")} icon={<Ellipsis />}>
-            <button onClick={() => rename(true)}>
-              <Pencil />
-              {t("Rename", "重命名")}
-            </button>
-            <button
-              disabled={chat.answering}
-              className="danger"
-              onClick={() => void chat.remove().catch(report)}
-            >
-              <Trash2 />
-              {t("Delete chat", "删除对话")}
-            </button>
-          </Menu>
-        )}
-      </header>
-      {renaming && (
-        <Rename
-          initial={title}
-          title={t("Rename chat", "重命名对话")}
-          close={() => rename(false)}
-          save={(value) =>
-            chat
-              .rename(value)
-              .then(() => rename(false))
-              .catch(report)
-          }
-        />
-      )}
-      {chat.error ? (
-        <div className="chatEmpty">
-          <p>{String(chat.error)}</p>
-          <button onClick={chat.reload}>{t("Retry", "重试")}</button>
-        </div>
-      ) : chat.loading ? (
-        <div className="chatEmpty">
-          <LoaderCircle className="spin" />
-        </div>
-      ) : !chat.turns.length ? (
-        <div className="chatEmpty">
-          <MessageCircle />
-          <h2>
-            {ready
-              ? t("Ask about this recording", "关于这段录音，你想问什么？")
-              : t("Start with a transcript or note", "先转写或添加笔记")}
-          </h2>
-          {ready ? (
-            <div className="chatSuggestions">
-              {prompts.map((prompt) => (
-                <Suggestion
-                  key={prompt}
-                  onClick={() => {
-                    chat.draft(prompt)
-                    input.current?.focus()
-                  }}
-                >
-                  {prompt}
-                </Suggestion>
-              ))}
-            </div>
-          ) : (
-            sourceActions
-          )}
-        </div>
-      ) : (
-        <MessageScrollerProvider
-          autoScroll
-          key={chat.thread}
-          defaultScrollPosition="end"
-        >
-          <MessageScroller>
-            <MessageScrollerViewport aria-label={t("Messages", "消息")}>
-              <MessageScrollerContent>
-                {chat.turns.map((turn) => (
-                  <MessageScrollerItem
-                    key={turn.id}
-                    messageId={turn.id}
-                    scrollAnchor
+      <ChatWorkspace chat={chat} focusInput={() => input.current?.focus()}>
+        {chat.error ? (
+          <div className="chatEmpty">
+            <p>{String(chat.error)}</p>
+            <button onClick={chat.reload}>{t("Retry", "重试")}</button>
+          </div>
+        ) : chat.loading ? (
+          <div className="chatEmpty">
+            <LoaderCircle className="spin" />
+          </div>
+        ) : !chat.turns.length ? (
+          <div className="chatEmpty">
+            <MessageCircle />
+            <h2>
+              {ready
+                ? t("Ask about this recording", "关于这段录音，你想问什么？")
+                : t("Start with a transcript or note", "先转写或添加笔记")}
+            </h2>
+            {ready ? (
+              <div className="chatSuggestions">
+                {prompts.map((prompt) => (
+                  <Suggestion
+                    key={prompt}
+                    onClick={() => {
+                      chat.draft(prompt)
+                      input.current?.focus()
+                    }}
                   >
-                    <Message align="end">
-                      <MessageContent>
-                        <Bubble>
-                          <BubbleContent>{turn.question}</BubbleContent>
-                        </Bubble>
-                      </MessageContent>
-                    </Message>
-                    <Answer
-                      turn={turn}
-                      r={r}
-                      seek={seek}
-                      openNote={openNote}
-                      retry={
-                        !chat.busy &&
-                        ready &&
-                        (turn.status !== "complete" ||
-                          turn === chat.turns.at(-1))
-                          ? () => send(turn)
-                          : undefined
-                      }
-                    />
-                  </MessageScrollerItem>
+                    {prompt}
+                  </Suggestion>
                 ))}
-              </MessageScrollerContent>
-            </MessageScrollerViewport>
-            <MessageScrollerButton
-              aria-label={t("Jump to latest", "跳到最新消息")}
-            >
-              <ArrowDown />
-            </MessageScrollerButton>
-          </MessageScroller>
-        </MessageScrollerProvider>
-      )}
-      {ready || chat.answering ? (
-        <form
-          className="composer"
-          onSubmit={(event) => {
-            event.preventDefault()
-            send()
-          }}
-        >
-          <InputGroup>
-            <InputGroupTextarea
-              ref={input}
-              rows={2}
-              value={chat.text}
-              aria-label={t("Ask about this recording", "询问此录音")}
-              placeholder={t("Ask about this recording…", "询问此录音…")}
-              onChange={(e) => chat.draft(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing &&
-                  e.keyCode !== 229
-                ) {
-                  e.preventDefault()
-                  send()
-                }
-              }}
-            />
-            <div className="chatTools">
-              <small>
-                <BookOpen />
-                {sourceLabel}
-              </small>
-              {profile ? (
-                <>
-                  <QuickProfile kind="llm" profiles={prefs.llm} />
+              </div>
+            ) : (
+              sourceActions
+            )}
+          </div>
+        ) : (
+          <MessageScrollerProvider
+            autoScroll
+            key={chat.thread}
+            defaultScrollPosition="end"
+          >
+            <MessageScroller>
+              <MessageScrollerViewport aria-label={t("Messages", "消息")}>
+                <MessageScrollerContent>
+                  {chat.turns.map((turn) => (
+                    <MessageScrollerItem
+                      key={turn.id}
+                      messageId={turn.id}
+                      scrollAnchor
+                    >
+                      <Message align="end">
+                        <MessageContent>
+                          <Bubble>
+                            <BubbleContent>{turn.question}</BubbleContent>
+                          </Bubble>
+                        </MessageContent>
+                      </Message>
+                      <Answer
+                        turn={turn}
+                        r={r}
+                        seek={seek}
+                        openNote={openNote}
+                        retry={
+                          !chat.busy &&
+                          ready &&
+                          (turn.status !== "complete" ||
+                            turn === chat.turns.at(-1))
+                            ? () => send(turn)
+                            : undefined
+                        }
+                      />
+                    </MessageScrollerItem>
+                  ))}
+                </MessageScrollerContent>
+              </MessageScrollerViewport>
+              <MessageScrollerButton
+                aria-label={t("Jump to latest", "跳到最新消息")}
+              >
+                <ArrowDown />
+              </MessageScrollerButton>
+            </MessageScroller>
+          </MessageScrollerProvider>
+        )}
+        {ready || chat.answering ? (
+          <form
+            className="composer"
+            onSubmit={(event) => {
+              event.preventDefault()
+              send()
+            }}
+          >
+            <InputGroup>
+              <InputGroupTextarea
+                ref={input}
+                rows={2}
+                value={chat.text}
+                aria-label={t("Ask about this recording", "询问此录音")}
+                placeholder={t("Ask about this recording…", "询问此录音…")}
+                onChange={(e) => chat.draft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229
+                  ) {
+                    e.preventDefault()
+                    send()
+                  }
+                }}
+              />
+              <div className="chatTools">
+                <small>
+                  <BookOpen />
+                  {sourceLabel}
+                </small>
+                {profile ? (
+                  <>
+                    <QuickProfile kind="llm" profiles={prefs.llm} />
+                    <button
+                      type="button"
+                      className="plain destination"
+                      onClick={setup}
+                      title={profile.url + " · " + profile.model}
+                    >
+                      <span>
+                        {profile.model} · {new URL(profile.url).host}
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="link" onClick={setup}>
+                    {t("Set up language model", "配置语言模型")}
+                  </button>
+                )}
+                {chat.answering ? (
                   <button
                     type="button"
-                    className="plain destination"
-                    onClick={setup}
-                    title={profile.url + " · " + profile.model}
+                    className="primary send"
+                    aria-label={t("Stop reply", "停止回答")}
+                    onClick={chat.stop}
                   >
-                    <span>
-                      {profile.model} · {new URL(profile.url).host}
-                    </span>
+                    <Square fill="currentColor" />
                   </button>
-                </>
-              ) : (
-                <button type="button" className="link" onClick={setup}>
-                  {t("Set up AI model", "设置 AI 模型")}
-                </button>
-              )}
-              {chat.answering ? (
-                <button
-                  type="button"
-                  className="primary send"
-                  aria-label={t("Stop reply", "停止回答")}
-                  onClick={chat.stop}
-                >
-                  <Square fill="currentColor" />
-                </button>
-              ) : (
-                <button
-                  className="primary send"
-                  type="submit"
-                  disabled={
-                    !chat.text.trim() ||
-                    !profile ||
-                    chat.busy ||
-                    chat.loading ||
-                    !!chat.error
-                  }
-                  aria-label={t("Send", "发送")}
-                >
-                  <ArrowUp />
-                </button>
-              )}
-            </div>
-          </InputGroup>
-          {other && (
-            <button
-              type="button"
-              className="link"
-              onClick={() => select(other)}
-            >
-              {t("View the reply in progress", "查看正在生成的回答")}
-            </button>
-          )}
-        </form>
-      ) : (
-        chat.turns.length > 0 && (
-          <div className="chatMissing">{sourceActions}</div>
-        )
-      )}
+                ) : (
+                  <button
+                    className="primary send"
+                    type="submit"
+                    disabled={
+                      !chat.text.trim() ||
+                      !profile ||
+                      chat.busy ||
+                      chat.loading ||
+                      !!chat.error
+                    }
+                    aria-label={t("Send", "发送")}
+                  >
+                    <ArrowUp />
+                  </button>
+                )}
+              </div>
+            </InputGroup>
+            {other && (
+              <button
+                type="button"
+                className="link"
+                onClick={() => select(other)}
+              >
+                {t("View the reply in progress", "查看正在生成的回答")}
+              </button>
+            )}
+          </form>
+        ) : (
+          chat.turns.length > 0 && (
+            <div className="chatMissing">{sourceActions}</div>
+          )
+        )}
+      </ChatWorkspace>
     </section>
   )
 }

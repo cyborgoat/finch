@@ -1,6 +1,14 @@
 import { Icon, Picker } from "./controls"
+import { ModelGuide } from "./ModelGuide"
 import { Progress } from "./Progress"
-import { useEffect, useRef, useState } from "react"
+import { resolveUnsaved } from "./unsaved"
+import {
+  useEffect,
+  useRef,
+  useState,
+  useImperativeHandle,
+  type Ref,
+} from "react"
 import { version } from "../../package.json"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import {
@@ -113,11 +121,10 @@ const blank: Config = {
   credential: null,
 }
 
-export function discardChanges(t: ReturnType<typeof useText>) {
-  return confirm(
-    t("Discard unsaved profile changes?", "丢弃未保存的配置更改？"),
-    { kind: "warning" },
-  )
+export type ProfileEditor = {
+  dirty: boolean
+  save: () => Promise<boolean>
+  prompt: string
 }
 
 function ProfileSelect({
@@ -130,8 +137,8 @@ function ProfileSelect({
     <Picker
       label={
         kind === "speech"
-          ? t("Active transcription profile", "当前转写配置")
-          : t("Active AI profile", "当前 AI 配置")
+          ? t("Active speech model profile", "当前语音识别模型配置")
+          : t("Active language model profile", "当前语言模型配置")
       }
       title={profiles[0].url + " · " + profiles[0].model}
       value={profiles[0].id}
@@ -165,15 +172,48 @@ export function QuickProfile({ profiles, kind }: Profiles) {
   )
 }
 
+function PrivacyNotice({ kind }: { kind: Category }) {
+  const t = useText()
+  return (
+    <div className="modelPrivacy" role="note">
+      <ShieldCheck aria-hidden="true" />
+      <div>
+        <strong>{t("What Finch sends", "Finch 会发送哪些数据")}</strong>
+        {kind === "speech" ? (
+          <p>
+            {t(
+              "Transcribe sends audio to the active speech service. Recording, importing and saving audio stay on this device.",
+              "转写时，Finch 会将音频发送给当前语音服务。录制、导入和保存音频均在本机完成。",
+            )}
+          </p>
+        ) : (
+          <>
+            <p>
+              {t(
+                "AI notes send the transcript, template and writing preferences to the active model.",
+                "生成 AI 笔记时，Finch 会将转写文本、模板和写作偏好发送给当前模型。",
+              )}
+            </p>
+            <p>
+              {t(
+                "Chat sends the saved transcript and notes, your question and relevant chat history. Switching providers sends that context to the new provider on your next question.",
+                "对话会发送已保存的转写文本和笔记、你的问题及相关对话历史。切换服务后，下次提问时这些内容会发送给新服务。",
+              )}
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function Connection({
   kind,
   profiles,
-  dirty,
-  markDirty,
+  ref,
   lock,
 }: Profiles & {
-  dirty: boolean
-  markDirty: (dirty: boolean) => void
+  ref: Ref<ProfileEditor>
   lock: (locked: boolean) => void
 }) {
   const t = useText()
@@ -190,8 +230,8 @@ export function Connection({
   const original = profiles.find((p) => p.id === draft.id)
   const editing = !!original
   const title = speech
-    ? t("Transcription profiles", "转写配置")
-    : t("AI model profiles", "AI 模型配置")
+    ? t("Speech model profiles", "语音识别模型配置")
+    : t("Language model profiles", "语言模型配置")
   const changedUrl = original?.url !== draft.url.trim().replace(/\/+$/, "")
   const warning = httpWarning(draft.url, t)
   const clear = () => show({ error: false, text: "" })
@@ -199,41 +239,50 @@ export function Connection({
     openEditor(!!profile)
     set(profile ?? blank)
     setKey(null)
-    markDirty(false)
     clear()
   }
   const update = (patch: Partial<Config>, value = key) => {
     clear()
-    const next = { ...draft, ...patch }
-    const saved = original ?? blank
-    markDirty(
-      value !== null ||
-        next.name !== saved.name ||
-        next.url !== saved.url ||
-        next.model !== saved.model ||
-        next.protocol !== saved.protocol ||
-        next.mode !== saved.mode ||
-        next.format !== saved.format,
-    )
-    set(next)
+    set({ ...draft, ...patch })
     setKey(value)
   }
+  const saved = original ?? blank
+  const dirty =
+    key !== null ||
+    draft.name !== saved.name ||
+    draft.url !== saved.url ||
+    draft.model !== saved.model ||
+    draft.protocol !== saved.protocol ||
+    draft.mode !== saved.mode ||
+    draft.format !== saved.format
+  const prompt = editing
+    ? t("Save changes to this model profile?", "保存对此模型配置的更改吗？")
+    : t(
+        "Save this new model profile and make it active?",
+        "保存并启用此新模型配置吗？",
+      )
+  const save = async () => (await submit("save")) === true
+  useImperativeHandle(ref, () => ({ dirty, save, prompt }))
+  const guide = (
+    <ModelGuide
+      kind={kind}
+      onUse={
+        editing || dirty
+          ? undefined
+          : (example) => {
+              openEditor(true)
+              update(example, null)
+            }
+      }
+    />
+  )
   async function back() {
-    if (!dirty || (await discardChanges(t))) navigate()
+    if (!dirty || (await resolveUnsaved(t, prompt, save))) navigate()
   }
   async function submit(
     action: "switch" | "delete" | "test" | "save",
     id = draft.id,
   ) {
-    if (
-      action === "test" &&
-      warning &&
-      !(await confirm(warning, {
-        title: t("Test over HTTP?", "通过 HTTP 测试连接？"),
-        kind: "warning",
-      }))
-    )
-      return
     if (action === "delete" && original) {
       const next = original.id === profiles[0].id ? profiles[1] : undefined
       const msg =
@@ -247,7 +296,7 @@ export function Connection({
       if (!(await confirm(msg, { kind: "warning" }))) return
     }
     run(action)
-    if (action !== "test") lock(true)
+    lock(true)
     clear()
     try {
       if (action === "test") {
@@ -264,11 +313,12 @@ export function Connection({
             )
       client.setQueryData(["settings"], prefs)
       navigate()
+      return true
     } catch (e) {
       show({ error: true, text: String(e), test: action === "test" })
     } finally {
       run("")
-      if (action !== "test") lock(false)
+      lock(false)
     }
   }
   if (!inEditor) {
@@ -276,6 +326,7 @@ export function Connection({
       <fieldset className="profileManager" disabled={!!busy}>
         <header className="profileBar">
           <h2>{title}</h2>
+          {guide}
           <button className="primary" onClick={() => navigate(blank)}>
             <Plus />
             {t("Add profile", "添加配置")}
@@ -288,12 +339,12 @@ export function Connection({
             <p>
               {speech
                 ? t(
-                    "Add a transcription profile to turn your recordings into text.",
-                    "请先添加转写配置，将录音转换为文字。",
+                    "Add a speech model profile to turn your recordings into text.",
+                    "请先添加语音识别模型配置，将录音转换为文字。",
                   )
                 : t(
-                    "Add an AI model to generate notes and ask questions about recordings.",
-                    "添加 AI 模型配置即可生成笔记并针对录音提问。",
+                    "Add a language model to generate notes and ask questions about recordings.",
+                    "添加语言模型配置即可生成笔记并针对录音提问。",
                   )}
             </p>
           </div>
@@ -311,6 +362,11 @@ export function Connection({
                         : t(" · Precise", " · 精准"))}
                   </span>
                   <span title={profile.url}>{profile.url}</span>
+                  {httpWarning(profile.url, t) && (
+                    <small className="danger">
+                      {t("Unencrypted HTTP", "未加密的 HTTP 连接")}
+                    </small>
+                  )}
                 </div>
                 {index === 0 ? (
                   <span className="profileActive">
@@ -344,6 +400,7 @@ export function Connection({
             {message.text}
           </p>
         )}
+        <PrivacyNotice kind={kind} />
       </fieldset>
     )
   }
@@ -358,18 +415,8 @@ export function Connection({
             ? t("Edit profile", "编辑配置")
             : t("Add profile", "添加配置")}
         </h2>
+        {guide}
       </header>
-      <p>
-        {speech
-          ? t(
-              "Only Transcribe sends audio to this endpoint.",
-              "仅在选择转写时向此端点发送音频。",
-            )
-          : t(
-              "Generating a note sends transcript text and your note preferences.",
-              "生成笔记时会发送转写文本和笔记偏好。",
-            )}
-      </p>
       <label>
         {t("Profile name", "配置名称")}
         <input
@@ -505,7 +552,6 @@ export function Connection({
         </details>
       )}
       <small>
-        <ShieldCheck />
         {speech
           ? t("Test sends a short sample clip.", "测试使用内置音频片段。")
           : t("Test sends a short prompt.", "测试使用简短提示词。")}{" "}
@@ -545,6 +591,7 @@ export function Connection({
             : t("Save & use", "保存并使用")}
         </button>
       </footer>
+      <PrivacyNotice kind={kind} />
     </fieldset>
   )
 }

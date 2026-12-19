@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'apps/website/**'
+      - 'website/**'
       - '.github/workflows/website.yml'
   workflow_run:
     workflows: [Desktop]
@@ -41,8 +41,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: apps/website/package-lock.json
-      - run: npm ci --prefix apps/website
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci --prefix website
       - name: Read the latest published desktop version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,7 +53,9 @@ jobs:
           else
             echo "::warning::Latest release unavailable. Using the bundled version."
           fi
-      - run: npm --prefix apps/website run build
+      - run: npm --prefix website run build
+      - name: Check the static export
+        run: test -s website/out/index.html && test -s website/out/demo/chat.webp
       - name: Deploy to Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -61,4 +63,4 @@ jobs:
         run: |
           : "${CLOUDFLARE_API_TOKEN:?Set the website-production Cloudflare Pages token}"
           : "${CLOUDFLARE_ACCOUNT_ID:?Set the website-production Cloudflare account ID}"
-          npx --yes wrangler@4 pages deploy apps/website/out --project-name=finch --branch=main
+          npx --yes wrangler@4 pages deploy website/out --project-name=finch --branch=main

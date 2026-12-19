@@ -1,6 +1,6 @@
 # Finch desktop documentation
 
-Finch runs on macOS and Windows. Recording, playback, editing, manual notes and speaker identification work offline. Transcription uses a speech API. Generated notes and Chat share the AI model you choose.
+Finch runs on macOS and Windows. Recording, playback, editing, manual notes and speaker identification work offline. Transcription uses a speech API. Generated notes and Chat share the language model you choose.
 
 ## Using Finch
 

@@ -10,7 +10,7 @@ Finch is a Tauri 2 desktop app. Your library lives on your computer. Record from
 
 [Website](https://finch.x21labs.com) · **[Download for Mac](https://github.com/x21labs/finch/releases/latest/download/Finch.dmg)** · **[Download for Windows](https://github.com/x21labs/finch/releases/latest/download/Finch-Setup.exe)** · [Install guide](docs/quickstart.md#install-a-release)
 
-**Transcription sends audio to the speech API you choose.** Generating a note sends transcript text and relevant writing preferences to your language model API. Chat sends the selected recording’s saved transcript and notes, your question and relevant conversation history to the active AI model. Each connection is optional. Finch bundles CPU models for local speaker separation and an optional personal voiceprint. Speech recognition and text generation use only the APIs you configure.
+**Transcription sends audio to the speech API you choose.** Generating a note sends transcript text and relevant writing preferences to your language model API. Chat sends the selected recording’s saved transcript and notes, your question and relevant conversation history to the active language model. Each connection is optional. Finch bundles CPU models for local speaker separation and an optional personal voiceprint. Speech recognition and text generation use only the APIs you configure.
 
 **Working offline?** [Configure local transcription, notes and chat with Ollama](docs/local-ollama.md). You choose the address and model for each profile. After setup, both can run on this computer without an internet connection.
 
@@ -29,17 +29,17 @@ For subsequent launches, run `npm run tauri dev`. Tauri starts Vite on port 2001
 
 For a native bundle, run `npm run tauri build -- --bundles app` on macOS or `npm run tauri build -- --bundles nsis` on Windows. See [local packaging](docs/quickstart.md#build-and-test) and [publishing through GitHub Actions](docs/releases.md).
 
-The React client lives in [src/](src/), the Rust core in [src-tauri/](src-tauri/) and the [product website](docs/website.md) in `apps/website/`. See the [module map](docs/modules.md) for entry points.
+The React client lives in [src/](src/), the Rust core in [src-tauri/](src-tauri/) and the [product website](docs/website.md) in `website/`. See the [module map](docs/modules.md) for entry points.
 
 ## Use Finch
 
 1. Choose **Record** or **Import**. Select **Save** to keep the recording local.
-2. Open **Settings → Models → Transcription** and click **Add profile**. Give the profile a name, enter the base URL, model ID, and API key, then choose **Save & use**.
+2. Open **Settings → Models → Speech model (ASR)** and click **Add profile**. Give the profile a name, enter the base URL, model ID, and API key, then choose **Save & use**.
 3. Choose **Transcribe** on a recording, or **Save & transcribe** for new audio. Fast mode previews text while Finch identifies speakers locally. An ≈ marks estimated timing. Check these boundaries against the audio before quoting a speaker.
-4. Open **Notes → New note** to write a blank note, generate an AI summary or choose a template. Set up **Settings → Models → AI model** for AI notes. Use one of eight built-in templates or [create your own](docs/features.md#make-a-template).
+4. Open **Notes → New note** to write a blank note, generate an AI summary or choose a template. Set up **Settings → Models → Language model (LLM)** for AI notes. Use one of eight built-in templates or [create your own](docs/features.md#make-a-template).
 5. Open **Chat** to [ask about the recording](docs/features.md#ask-about-a-recording). Check an answer against a timestamp or open the note it cites.
 
-Transcription has its own profile. AI notes and Chat share the active AI model. See [OpenRouter and local Ollama setup](docs/quickstart.md#connect-a-speech-api) for the exact base URLs and model IDs.
+Transcription has its own profile. AI notes and Chat share the active language model. See [OpenRouter and local Ollama setup](docs/quickstart.md#connect-a-speech-api) for the exact base URLs and model IDs.
 
 ## Processing a meeting
 

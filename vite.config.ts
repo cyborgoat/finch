@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     port: 2001,
     strictPort: true,
-    watch: { ignored: ["**/src-tauri/**", "**/apps/website/**"] },
+    watch: { ignored: ["**/src-tauri/**", "**/website/**"] },
   },
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src") } },
   plugins: [react(), tailwind()],

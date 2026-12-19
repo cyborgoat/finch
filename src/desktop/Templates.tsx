@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { resolveUnsaved, type ExitGuard } from "./unsaved"
+import { useState, useImperativeHandle, type Ref } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { Copy, Feather, Pencil, Plus, Trash2 } from "lucide-react"
@@ -19,12 +20,14 @@ const labels: Record<string, string> = {
 const blank: Template = { id: "", name: "", body: "" }
 
 export function Templates({
+  ref,
   prefs,
   close,
   setup,
   unavailable,
   generate,
 }: {
+  ref?: Ref<ExitGuard>
   prefs: Settings
   close: () => void
   setup?: () => void
@@ -51,17 +54,21 @@ export function Templates({
     "Write a brief handoff for a teammate who missed the meeting. Start with a one-sentence summary, then list decisions and next steps. Include owners and due dates only when someone mentioned them.",
     "给没参会的同事写一份简短的交接笔记。先用一句话概括会议内容，再分点列出已做的决定和下一步计划。只写会上明确提到的负责人和截止日期。",
   )
-  async function leave(action: () => void) {
-    if (busy) return
-    if (
-      draft &&
-      (draft.body !== (draft.id ? current?.body : "") ||
-        draft.name !== (draft.id ? current?.name : "")) &&
-      !(await confirm(t("Discard template changes?", "放弃模板更改？"), {
-        kind: "warning",
-      }))
+  async function canLeave() {
+    if (busy) return false
+    if (!draft) return true
+    const original = draft.id ? current : blank
+    if (draft.body === original?.body && draft.name === original?.name)
+      return true
+    return resolveUnsaved(
+      t,
+      t("Save changes to this note template?", "保存对此笔记模板的更改吗？"),
+      async () => (await save(draft)) === true,
     )
-      return
+  }
+  useImperativeHandle(ref, () => ({ canLeave }))
+  async function leave(action: () => void) {
+    if (!(await canLeave())) return
     edit(undefined)
     show("")
     action()
@@ -88,6 +95,7 @@ export function Templates({
       select(item ? item.id || next.templates[0].id : "meeting_summary")
       edit(undefined)
       show("")
+      return true
     } catch (e) {
       show(String(e))
     } finally {
@@ -199,8 +207,8 @@ export function Templates({
                   <h3>{name}</h3>
                   <HelpTip label={t("How templates work", "如何使用模板")}>
                     {t(
-                      "A template is a reusable prompt. When you generate a note, Finch sends the prompt and transcript to your AI model. Choose New template or duplicate this one, give it a name, write your instructions and save it under My templates.",
-                      "模板是可以重复使用的提示词。生成笔记时，Finch 会把提示词和转写文本一起发送给你的 AI 模型。选择「新建模板」或复制当前模板，填写名称和提示词，保存后就能在「我的模板」中找到它。",
+                      "A template is a reusable prompt. When you generate a note, Finch sends the prompt and transcript to your language model. Choose New template or duplicate this one, give it a name, write your instructions and save it under My templates.",
+                      "模板是可以重复使用的提示词。生成笔记时，Finch 会把提示词和转写文本一起发送给你的语言模型。选择「新建模板」或复制当前模板，填写名称和提示词，保存后就能在「我的模板」中找到它。",
                     )}
                   </HelpTip>
                 </div>
@@ -267,7 +275,7 @@ export function Templates({
                         setup?.()
                       }}
                     >
-                      {t("Set up AI model", "配置 AI 模型")}
+                      {t("Set up language model", "配置语言模型")}
                     </button>
                   )}
                 </>

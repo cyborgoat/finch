@@ -2,10 +2,10 @@ import Image from "next/image"
 import { IconBrandGithub } from "@tabler/icons-react"
 import {
   ArrowUpRight,
-  AudioLines,
   ChevronDown,
   Feather,
   FolderLock,
+  MessageCircle,
   Mic,
   Scissors,
   UsersRound,
@@ -32,9 +32,9 @@ const highlights = [
     "Save a short voice sample on your device so Finch can label your turns in future recordings.",
   ],
   [
-    AudioLines,
-    "Follow the conversation",
-    "Switch between the transcript and notes without interrupting playback. Collapse the player to make room to write.",
+    MessageCircle,
+    "Keep separate chats",
+    "Keep decisions and follow-up questions in separate chats. Give each one a name so you can find it again with the recording.",
   ],
   [
     Feather,
@@ -44,7 +44,7 @@ const highlights = [
   [
     FolderLock,
     "Choose your models",
-    "Use different providers for speech and writing, or run both locally with Ollama.",
+    "Pick a speech model for transcription and a language model for notes and chat. You can run both locally with Ollama.",
   ],
 ] as const
 
@@ -57,20 +57,30 @@ const questions = [
     "Can I use Finch offline?",
     <>
       Recording, playback, editing, speaker separation and manual notes work
-      offline. For offline transcription and generated notes,{" "}
+      offline. For offline transcription, generated notes and chat,{" "}
       <a href={docs + "local-ollama.md"}>set up local models with Ollama</a>.
     </>,
   ],
   [
     "How do I transcribe my first recording?",
     <>
-      In Settings → Models → Transcription, add a speech profile. Save the
-      recording and choose Transcribe. To generate notes, add an AI model and
-      select Notes → New note.{" "}
+      Under Settings → Models, add a profile in Speech model (ASR). Save
+      the recording and choose Transcribe. For notes and Chat, add a
+      profile in Language model (LLM).{" "}
       <a href={docs + "quickstart.md#manage-api-profiles"}>
         See the setup guide
       </a>
       .
+    </>,
+  ],
+  [
+    "Can I ask what one person said about a topic?",
+    <>
+      Yes. Give the speaker a name in the transcript, then open Chat and ask
+      “What did June say about the import button?” Select a cited timestamp
+      to hear her exact words. You can ask follow-up questions as you go,
+      stop a reply or retry it.{" "}
+      <a href={docs + "features.md#ask-about-a-recording"}>Learn about Chat</a>.
     </>,
   ],
   [
@@ -85,7 +95,7 @@ const questions = [
 
 export default function Home() {
   const tag = process.env.FINCH_RELEASE_TAG
-  const version = tag && /^v\d+\.\d+\.\d+$/.test(tag) ? tag : "v0.0.1"
+  const version = tag && /^v\d+\.\d+\.\d+$/.test(tag) ? tag : "v0.0.2"
   const badge = (
     <a className="badge" href={repository + "/releases/tag/" + version}>
       {version}
@@ -122,8 +132,8 @@ export default function Home() {
           <div className="intro">
             <h1 id="headline">Turn conversations into clear notes.</h1>
             <p>
-              Record meetings, follow each speaker and turn the transcript into
-              summaries and action items.
+              Record a meeting, ask what each speaker said and jump back to
+              the audio to check the answer.
             </p>
             <DownloadButton />
             <div className="availability">
@@ -149,14 +159,19 @@ export default function Home() {
           <h2>A local library. Your choice of models.</h2>
           <div className="prose">
             <p>
-              Finch saves your library on your computer. Recording, editing and
-              identifying speakers all happen there.
+              Finch stores recordings, transcripts, notes and chats on your
+              computer. Recording, editing and speaker separation work offline.
             </p>
             <p>
-              When you transcribe, Finch sends audio to your chosen speech
-              model. When you generate a note, it sends the transcript,
-              instructions and writing preferences to your chosen AI model. You
-              can review the destination before sending.
+              Transcription sends audio to your chosen speech model. Generating
+              a note sends the transcript, instructions and writing preferences
+              to your chosen language model.
+            </p>
+            <p>
+              Chat shows the destination beside the send button. Your language model
+              receives your question, the recording’s saved transcript and
+              nonempty notes, and relevant messages from that chat. The audio
+              stays on your computer during chat.
             </p>
             <a href={docs + "local-ollama.md"}>
               Keep both models on your computer <ArrowUpRight size={16} />

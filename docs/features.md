@@ -25,15 +25,15 @@ Use **Transcript**, **Notes** and **Chat** in the recording header to switch vie
 
 Choose **New note** to get started.
 
-- **Choose a template** lets you pick or create a template, select an AI profile and choose **Generate note**.
-- **Generate AI summary** uses the meeting summary template, your note settings and the active AI profile.
+- **Choose a template** lets you pick or create a template, select a language model profile and choose **Generate note**.
+- **Generate AI summary** uses the meeting summary template, your note settings and the active language model profile.
 - **Write a blank note** opens the editor immediately, even without a transcript.
 
-AI notes require a transcript. Review the destination before confirming. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. The finished note opens for reading if you stay on the grid. If you move on, you can find it later in the same recording’s grid.
+AI notes require a transcript. Review the active language model profile before selecting **Generate note**. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. The finished note opens for reading if you stay on the grid. If you move on, you can find it later in the same recording’s grid.
 
 ### Make a template
 
-Choose **Settings → Notes → Manage note templates** or **Notes → New note → Choose a template**. Browse meeting summaries, action items, key decisions, follow-up emails, project updates, interview insights, study notes and open questions. You can browse and edit templates without an AI profile.
+Choose **Settings → Notes → Manage note templates** or **Notes → New note → Choose a template**. Browse meeting summaries, action items, key decisions, follow-up emails, project updates, interview insights, study notes and open questions. You can browse and edit templates without a language model profile.
 
 Select **New template** or duplicate an existing template. Give it a name and describe who will read the note, what to include and how to organize it. If the instructions are blank, **Use example prompt** inserts a meeting handoff you can adapt. Finch appends the transcript automatically. Place `{{TRANSCRIPT}}` once in the instructions to position it yourself. **Save template** adds it to **My templates** on this computer. You can edit or delete your copies without changing existing notes.
 
@@ -41,17 +41,33 @@ Select **New template** or duplicate an existing template. Give it a name and de
 
 Use **Settings → Notes** for output language, summary style, format and autosave. Export WAV audio, a TXT transcript or a saved Markdown note from the toolbar. Deleting a recording removes the managed audio, transcript, notes, chats and cached analysis from the library. Exported copies and data already received by a provider are separate.
 
+## Customize the workspace
+
+Open **Settings → Appearance** to preview System, Light or Dark mode. System follows your computer. Choose Compact or Comfortable spacing, then select a reading size for transcript text, notes and chat. Light uses warm paper and green accents. Dark uses charcoal and mint green. The defaults are System, Compact and Default text size.
+
+If you close Settings with unsaved changes, choose **Save**, **Discard** or **Keep editing**. Discard restores the saved appearance. Changes in General, Appearance and Notes stay in the form while you switch sections. Finch also checks for unsaved edits before leaving a model profile or note template. If saving fails, the editor stays open so you can correct the problem.
+
 ## Ask about a recording
 
-Open **Chat** and type a question or pick a suggestion to edit. Press Enter to send or Shift+Enter to add a line. Finch needs a saved transcript or at least one note with text. Choose an AI profile under **Settings → Models → AI model**. Check the model and destination by the send button.
+Open **Chat** and type a question or pick a suggestion to edit. Press Enter to send or Shift+Enter to add a line. Finch needs a saved transcript or at least one note with text. Choose a language model profile under **Settings → Models → Language model (LLM)**. Check the model and destination by the send button.
 
-The first question for each recording and model during a session asks for confirmation. Each request sends the full saved transcript, all saved notes with text, your question and completed turns from the current conversation since the sources last changed. Chat excludes audio, unsaved drafts and other conversations. If you switch providers, the new provider receives the relevant history when you send your next question. If the model rejects the input length, start a new chat or choose a model with a larger context window.
+Review **What Finch sends** in **Settings → Models → Language model (LLM)**. Sending a question starts the request immediately. Each request sends the full saved transcript, all saved notes with text, your question and completed turns from the current conversation since the sources last changed. Chat excludes audio, unsaved drafts and other conversations. If you switch providers, the new provider receives the relevant history when you send your next question. If the model rejects the input length, start a new chat or choose a model with a larger context window.
 
 Select a transcript timestamp to play the audio or a note citation to open the note. Hover or focus to preview the source. **≈** marks approximate timing. Check important claims against the original evidence. Finch disables old citations after the sources change.
 
-Use **Copy answer** to copy the reply with readable source labels. Use **New chat** to start a separate conversation. Finch names it from your first question. Switch chats with the title menu and use **⋯** to rename or delete one. **Stop** keeps the partial reply visible. **Retry** sends the question again. Incomplete answers stay out of future prompts. Chats are saved locally. Deleting a chat cannot recall information already sent to a provider.
+Use **Copy answer** to copy the reply with readable source labels. **Stop** keeps the partial reply visible. **Retry** sends the question again. Incomplete answers stay out of future prompts.
+
+### Manage chat tabs
+
+- Select **+** to start a chat. Finch saves the conversation locally when you send your first question. Double-click its tab to rename it.
+- Drag tabs to reorder them. Each recording remembers its open saved tabs and active conversation across restarts. Unsent drafts stay in memory while Finch runs. A dot marks a draft.
+- Select **×** to close a tab. **History** lists this recording’s saved conversations by recent activity. Search by title and select a result to reopen it. A checkmark identifies open tabs.
+- You can switch tabs while a reply streams. Follow the progress indicator back to that conversation to stop it. Only one reply can run at a time per recording.
+- Use **⋯ → Delete chat** to permanently remove a conversation and its messages. Deletion cannot recall information already sent to a provider.
 
 ## Keyboard shortcuts
+
+Open **Settings → Shortcuts** to search the list. With a chat tab focused, press ← or → to switch tabs, Home or End to jump to either end, and Option (macOS) or Alt (Windows) with an arrow to move the tab. Press forward Delete to close it.
 
 | Action | macOS | Windows |
 | --- | --- | --- |

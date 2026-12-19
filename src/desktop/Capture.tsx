@@ -9,7 +9,6 @@ import {
   clock,
   report,
   refresh,
-  httpWarning,
   useText,
   type AudioData,
   type Settings,
@@ -154,17 +153,6 @@ export function Capture({
   }
   function save(transcribe: boolean) {
     void work(async () => {
-      if (transcribe) {
-        const warning = httpWarning(prefs.speech[0].url, t)
-        if (
-          warning &&
-          !(await confirm(warning, {
-            title: t("Transcribe over HTTP?", "通过 HTTP 转写？"),
-            kind: "warning",
-          }))
-        )
-          return
-      }
       const id = await call("save_audio", {
         file: audio!.file,
         title: title.trim() || defaultTitle(),
@@ -262,8 +250,8 @@ export function Capture({
                       " · " +
                       prefs.speech[0]?.model
                     : t(
-                        "Save locally. Set up transcription later in Settings.",
-                        "先保存到本机，稍后可在设置中配置转写。",
+                        "Save locally. Set up a speech model later in Settings.",
+                        "先保存到本机，稍后可在设置中配置语音识别模型。",
                       )}
                 </p>
                 {prefs.speech[0]?.model && prefs.diarization && (

@@ -196,7 +196,7 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<String>) ->
         return Err("Enter a question.".into());
     }
     let prefs = db.settings()?;
-    let active = prefs.llm.first().ok_or("Set up an AI model first.")?;
+    let active = prefs.llm.first().ok_or("Set up a language model first.")?;
     if active != &profile {
         return Err("Active profile changed. Review the destination and try again.".into());
     }

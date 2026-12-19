@@ -1,28 +1,28 @@
-import { useCallback, useSyncExternalStore } from "react"
+import { useCallback, useMemo, useSyncExternalStore } from "react"
 import { Channel } from "@tauri-apps/api/core"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import {
   call,
   client,
-  httpWarning,
   report,
   useText,
   type ChatTurn,
   type Config,
 } from "./api"
 
+import { restoreTabs, saveTabs, withoutTab, type TabState } from "./chatTabs"
+
 type Live = ChatTurn & { thread: string; retry?: string }
 type Session = {
-  selected?: string
+  tabs?: TabState
   drafts: Record<string, string>
-  approved: string[]
   live?: Live
 }
 
 // Query observers batch updates. Subscribe synchronously for controlled input
 // so pressing Enter immediately after editing sends the visible text.
-const empty: Session = { drafts: {}, approved: [] }
+const empty: Session = { drafts: {} }
 client.setQueryDefaults(["chat-session"], { gcTime: Infinity })
 
 // Keep drafts and the in-flight turn available while switching views. Only saved
@@ -31,6 +31,7 @@ export function useChats(id: string, updated: number) {
   const t = useText()
   const key = ["chat", id]
   const sessionKey = ["chat-session", id]
+  const listKey = [...key, "threads"]
   const subscribe = useCallback(
     (notify: () => void) =>
       client.getQueryCache().subscribe((event) => {
@@ -49,32 +50,72 @@ export function useChats(id: string, updated: number) {
     () => client.getQueryData<Session>(sessionKey) ?? empty,
   )
   function patch(update: (s: Session) => Session) {
-    client.setQueryData<Session>(sessionKey, (s) => update(s ?? empty))
+    // Do not resurrect a deleted recording when an in-flight request settles.
+    if (!client.getQueryData(sessionKey) && !client.getQueryData(listKey))
+      return
+    const previous = client.getQueryData<Session>(sessionKey)
+    const next = update(previous ?? empty)
+    client.setQueryData(sessionKey, next)
+    if (next.tabs && next.tabs !== previous?.tabs) saveTabs(id, next.tabs)
   }
-  const listKey = [...key, "threads"]
   const list = useQuery({
     queryKey: listKey,
     queryFn: () => call("chat_threads", { id }),
   })
   const threads = list.data ?? []
-  const thread = session.selected ?? threads[0]?.id ?? ""
+  const tabs = useMemo(
+    () => session.tabs ?? restoreTabs(id, list.data ?? []),
+    [id, list.data, session.tabs],
+  )
+  const thread = tabs.active
   const history = useQuery({
     queryKey: [...key, "turns", thread, updated],
     queryFn: () => call("chat_messages", { id, thread }),
     enabled: !!thread,
   })
-  function select(selected?: string) {
-    patch((s) => ({ ...s, selected }))
+  function select(active: string) {
+    if (!list.data) return
+    if (active === thread) return
+    const ids = tabs.ids.includes(active)
+      ? tabs.ids
+      : tabs.ids.length === 1 && !thread && !session.drafts[""]
+        ? [active]
+        : [...tabs.ids, active]
+    patch((s) => ({ ...s, tabs: { ids, active } }))
+  }
+  function move(from: number, to: number) {
+    if (from === to || to < 0 || to >= tabs.ids.length) return
+    const ids = [...tabs.ids]
+    ids.splice(to, 0, ...ids.splice(from, 1))
+    patch((s) => ({ ...s, tabs: { ids, active: tabs.active } }))
+  }
+  function forget(target: string) {
+    patch((s) => {
+      const drafts = { ...s.drafts }
+      delete drafts[target]
+      return { ...s, drafts, tabs: withoutTab(s.tabs ?? tabs, target) }
+    })
+  }
+  async function close(target: string) {
+    if (
+      session.drafts[target]?.trim() &&
+      !(await confirm(
+        t("Discard this unsent message?", "丢弃这条未发送的消息？"),
+        { kind: "warning" },
+      ))
+    )
+      return
+    forget(target)
   }
   function draft(text: string) {
     patch((s) => ({ ...s, drafts: { ...s.drafts, [thread]: text } }))
   }
   const refresh = () => client.invalidateQueries({ queryKey: listKey })
-  async function rename(title: string) {
+  async function rename(thread: string, title: string) {
     await call("rename_chat", { id, thread, title })
     await refresh()
   }
-  async function remove() {
+  async function remove(thread: string) {
     if (
       !(await confirm(
         t("Delete this chat and all its messages?", "删除此对话及其全部消息？"),
@@ -83,15 +124,7 @@ export function useChats(id: string, updated: number) {
     )
       return
     await call("delete_chat", { id, thread })
-    patch((s) => {
-      const drafts = { ...s.drafts }
-      delete drafts[thread]
-      return {
-        ...s,
-        drafts,
-        selected: threads.find((item) => item.id !== thread)?.id ?? "",
-      }
-    })
+    forget(thread)
     client.removeQueries({ queryKey: [...key, "turns", thread] })
     await refresh()
   }
@@ -109,36 +142,6 @@ export function useChats(id: string, updated: number) {
       profile: Config
       previous?: Pick<ChatTurn, "id" | "status">
     }) => {
-      const destination = JSON.stringify([
-        profile.id,
-        profile.protocol,
-        profile.url,
-        profile.model,
-      ])
-      if (!session.approved.includes(destination)) {
-        const warning = httpWarning(profile.url, t)
-        if (
-          !(await confirm(
-            [
-              t(
-                "Send this recording’s saved transcript and notes, your question and this chat’s relevant history to this AI model? Audio stays on this device.",
-                "将此录音已保存的转写、笔记、你的问题和本对话的相关历史发送给此 AI 模型？音频保留在本机。",
-              ),
-              [profile.name, profile.url, profile.model].join("\n"),
-              warning,
-              t(
-                "Remember for this recording and model until Finch quits.",
-                "本次使用 Finch 期间，记住此录音和模型的选择。",
-              ),
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-            { title: "Finch", kind: warning ? "warning" : "info" },
-          ))
-        )
-          return
-        patch((s) => ({ ...s, approved: [...s.approved, destination] }))
-      }
       const retry = previous?.status === "complete" ? undefined : previous?.id
       const target = thread || (await call("create_chat", { id }))
       const request = crypto.randomUUID()
@@ -156,7 +159,12 @@ export function useChats(id: string, updated: number) {
       }
       patch((s) => ({
         ...s,
-        selected: target,
+        tabs: thread
+          ? (s.tabs ?? tabs)
+          : {
+              ids: (s.tabs ?? tabs).ids.map((item) => item || target),
+              active: (s.tabs ?? tabs).active || target,
+            },
         live,
         drafts: previous ? s.drafts : { ...s.drafts, [thread]: "" },
       }))
@@ -200,14 +208,21 @@ export function useChats(id: string, updated: number) {
   if (live?.thread === thread) turns.push(live)
   return {
     threads,
+    tabs: tabs.ids,
     thread,
+    live,
+    move,
+    close,
+    drafts: session.drafts,
+    initializing: !list.data,
+    creating: ask.isPending && !live,
     select,
     rename,
     remove,
     turns,
     draft,
     text: session.drafts[thread] ?? "",
-    loading: list.isLoading || (history.isLoading && !live),
+    loading: list.isLoading || (history.isLoading && live?.thread !== thread),
     error: list.error || history.error,
     reload: () => void client.invalidateQueries({ queryKey: key }),
     busy: !!live || ask.isPending,

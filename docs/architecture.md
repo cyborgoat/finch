@@ -10,7 +10,7 @@ Finch is a Tauri 2 application. Vite bundles a React client. The webview calls R
 
 ## From request to transcript
 
-Rust checks the profile confirmed by the UI against the active saved profile. Each recording admits one job at a time. Different recordings can run concurrently within shared limits of four remote speech requests, one loopback speech request and one local speaker inference pass.
+Rust checks that the profile supplied by the UI still matches the active saved profile. Each recording admits one job at a time. Different recordings can run concurrently within shared limits of four remote speech requests, one loopback speech request and one local speaker inference pass.
 
 - **Fast** plans contiguous WAV spans of up to 30 seconds. It looks for a quiet 100 ms window in the final two seconds before a cut. The uploader copies PCM samples into each WAV without re-encoding. Speaker analysis runs alongside speech recognition.
 - **Precise** uses the detected local turns as request boundaries. Without local speakers, it uses 12-minute spans. [Mode comparison](long-audio.md)
@@ -23,7 +23,7 @@ The local `library.sqlite` database contains seven tables.
 
 | Table | Contents and lifetime |
 | --- | --- |
-| `prefs` | Preferences, custom templates and ordered speech and AI profile lists. The first entry in each list is active. |
+| `prefs` | Appearance, language and note preferences, custom templates and ordered speech and language model profile lists. The first entry in each list is active. |
 | `library` | Recording metadata, audio reference, saved transcript, notes and latest job. A failed run preserves the saved result. |
 | `chat_threads` | Named conversations owned by a recording |
 | `chat_messages` | Question and answer pairs with inline source identifiers, source digest, model, time and completion status |
@@ -41,6 +41,8 @@ API keys and the optional model-tagged personal embedding use macOS Keychain or 
 
 ## Recording chat
 
-The webview confirms each recording and AI destination for the session. Rust checks the active profile and loads the saved transcript, nonempty notes and current conversation from SQLite. Only completed turns from the current source revision accompany the question. The model receives no audio. A SHA-256 digest of the audio identity, transcript and notes prevents old references from resolving against changed material.
+The webview stores the ordered list of open chat IDs and active ID in local storage per recording. On restore, Finch checks those IDs against the recording’s SQLite threads. Closing a tab keeps its chat in SQLite. Deleting a recording clears its tab state. Drafts and streaming state live in the in-memory query cache.
+
+Model settings describe the data sent to each service. The composer shows the active destination. Rust checks the active profile and loads the saved transcript, nonempty notes and current conversation from SQLite. Only completed turns from the current source revision accompany the question. The model receives no audio. A SHA-256 digest of the audio identity, transcript and notes prevents old references from resolving against changed material.
 
 One request per recording can stream through its own Tauri channel. Chat cancellation is independent of transcription and note generation. Stopped replies retain partial text. On startup, unfinished questions are marked interrupted and can be retried. Deleting a recording cascades to its chats and messages.

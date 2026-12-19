@@ -132,8 +132,8 @@ export function Voices({
       </label>
       <p>
         {t(
-          "Finch identifies speakers locally. Choose Fast or Precise in your transcription profile.",
-          "Finch 在本机区分说话人。可在转写配置中选择快速或精准模式。",
+          "Finch identifies speakers locally. Choose Fast or Precise in your speech model profile.",
+          "Finch 在本机区分说话人。可在语音识别模型配置中选择快速或精准模式。",
         )}
       </p>
       <div className="voiceCard stack">

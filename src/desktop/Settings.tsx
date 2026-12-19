@@ -1,46 +1,130 @@
-import { Connection, discardChanges } from "./Profiles"
+import { Connection, type ProfileEditor } from "./Profiles"
 import { Templates } from "./Templates"
 import { Voices } from "./Voices"
-import { useState } from "react"
+import { resolveUnsaved, type ExitGuard } from "./unsaved"
+import { useState, useRef, useImperativeHandle, type Ref } from "react"
 import {
   UsersRound,
   Cpu,
+  Palette,
+  Keyboard,
+  Search,
+  Check,
   SlidersHorizontal,
   LayoutTemplate,
   NotebookPen,
 } from "lucide-react"
-import { call, client, type Settings, type Tab, useText } from "./api"
+import {
+  call,
+  client,
+  mac,
+  mod,
+  type Appearance,
+  type Settings,
+  type Tab,
+  useText,
+} from "./api"
 import { HelpTip, Modal, Picker } from "./controls"
 
 export function Preferences({
+  ref,
   prefs,
   initial,
+  preview,
   close,
 }: {
+  ref: Ref<ExitGuard>
   prefs: Settings
+  preview: (value: Appearance) => void
   initial: Tab
   close: () => void
 }) {
   const [templates, showTemplates] = useState(false)
-  const [dirty, markDirty] = useState(false)
+  const profile = useRef<ProfileEditor>(null)
+  const template = useRef<ExitGuard>(null)
   const [locked, lock] = useState(false)
   const [tab, setTab] = useState<Tab>(initial)
   const [draft, set] = useState(prefs)
   const [error, setError] = useState("")
   const t = useText()
+  // Speaker switches, model profiles and templates save independently.
+  const changed =
+    draft.name !== prefs.name ||
+    draft.language !== prefs.language ||
+    draft.transcript_language !== prefs.transcript_language ||
+    draft.output !== prefs.output ||
+    draft.style !== prefs.style ||
+    draft.format !== prefs.format ||
+    draft.autosave !== prefs.autosave ||
+    draft.appearance.theme !== prefs.appearance.theme ||
+    draft.appearance.density !== prefs.appearance.density ||
+    draft.appearance.reading_size !== prefs.appearance.reading_size
+  async function save() {
+    lock(true)
+    setError("")
+    try {
+      await call("preferences", {
+        prefs: {
+          ...draft,
+          diarization: prefs.diarization,
+          match_voice: prefs.match_voice,
+        },
+      })
+      await client.invalidateQueries({ queryKey: ["settings"] })
+      return true
+    } catch (e) {
+      setError(String(e))
+      return false
+    } finally {
+      lock(false)
+    }
+  }
+  async function canLeave(next?: Tab) {
+    if (locked || next === tab) return false
+    if (template.current && !(await template.current.canLeave())) return false
+    const editor = profile.current
+    const leavingSettings = !next && changed
+    if (editor?.dirty) {
+      const question = leavingSettings
+        ? editor.prompt +
+          " " +
+          t(
+            "Your other settings changes will also be saved or discarded.",
+            "其他设置更改也将一并保存或放弃。",
+          )
+        : editor.prompt
+      return resolveUnsaved(t, question, async () => {
+        if (!(await editor.save())) return false
+        return !leavingSettings || save()
+      })
+    }
+    return (
+      !leavingSettings ||
+      resolveUnsaved(
+        t,
+        t(
+          "Save your changes before closing Settings?",
+          "关闭设置前保存更改吗？",
+        ),
+        save,
+      )
+    )
+  }
+  useImperativeHandle(ref, () => ({ canLeave }))
   async function leave(next?: Tab) {
-    if (locked || next === tab || (dirty && !(await discardChanges(t)))) return
-    markDirty(false)
+    if (!(await canLeave(next))) return
     if (next) setTab(next)
     else close()
   }
   const tabs = [
     ["general", t("General", "通用"), SlidersHorizontal],
+    ["appearance", t("Appearance", "外观"), Palette],
     ["speech", t("Models", "模型"), Cpu],
     ["speakers", t("Speakers", "说话人"), UsersRound],
-
     ["notes", t("Notes", "笔记"), NotebookPen],
+    ["shortcuts", t("Shortcuts", "快捷键"), Keyboard],
   ] as const
+  const section = tab === "llm" ? "speech" : tab
   const langs = [
     ["en", "English"],
     ["zh", "简体中文"],
@@ -66,13 +150,12 @@ export function Preferences({
           {tabs.map(([id, title, Symbol]) => (
             <button
               key={id}
-              className={
-                tab === id || (id === "speech" && tab === "llm") ? "active" : ""
-              }
+              className={section === id ? "active" : ""}
+              aria-current={section === id ? "page" : undefined}
               disabled={locked}
-              onClick={() =>
-                void leave(id === "speech" && tab === "llm" ? tab : id)
-              }
+              onClick={() => {
+                if (section !== id) void leave(id)
+              }}
             >
               <Symbol />
               {title}
@@ -80,10 +163,17 @@ export function Preferences({
           ))}
         </nav>
         <section key={tab}>
+          {error && (
+            <p role="alert" className="danger">
+              {error}
+            </p>
+          )}
           {tab !== "speech" && tab !== "llm" && (
             <h2>{tabs.find(([k]) => k === tab)?.[1]}</h2>
           )}
-          {tab === "speakers" ? (
+          {tab === "shortcuts" ? (
+            <Shortcuts />
+          ) : tab === "speakers" ? (
             <Voices prefs={prefs} lock={lock} />
           ) : tab === "speech" || tab === "llm" ? (
             <>
@@ -100,8 +190,8 @@ export function Preferences({
                     onClick={() => void leave(category)}
                   >
                     {category === "speech"
-                      ? t("Transcription", "转写")
-                      : t("AI model", "AI 模型")}
+                      ? t("Speech model (ASR)", "语音识别模型 (ASR)")
+                      : t("Language model (LLM)", "大语言模型 (LLM)")}
                   </button>
                 ))}
               </div>
@@ -109,13 +199,20 @@ export function Preferences({
                 profiles={prefs[tab]}
                 kind={tab}
                 lock={lock}
-                dirty={dirty}
-                markDirty={markDirty}
+                ref={profile}
               />
             </>
           ) : (
-            <div className="stack">
-              {tab === "general" ? (
+            <div className="stack settingRows">
+              {tab === "appearance" ? (
+                <AppearanceSettings
+                  value={draft.appearance}
+                  change={(appearance) => {
+                    set({ ...draft, appearance })
+                    preview(appearance)
+                  }}
+                />
+              ) : tab === "general" ? (
                 <>
                   <div className="nameField">
                     <div className="nameLabel">
@@ -129,8 +226,8 @@ export function Preferences({
                         )}
                       >
                         {t(
-                          "With voice matching on, Finch labels your speech with this name. Leave it blank to use “Me”. Finch also sends your name to your AI model when you generate a meeting summary.",
-                          "开启声纹匹配后，Finch 会用这个名字标记你的发言。留空时显示“我”。生成会议摘要时，Finch 也会将你的名字发送给所选的 AI 模型。",
+                          "With voice matching on, Finch labels your speech with this name. Leave it blank to use “Me”. Finch also sends your name to your language model when you generate a meeting summary.",
+                          "开启声纹匹配后，Finch 会用这个名字标记你的发言。留空时显示“我”。生成会议摘要时，Finch 也会将你的名字发送给所选的语言模型。",
                         )}
                       </HelpTip>
                     </div>
@@ -175,6 +272,7 @@ export function Preferences({
                   </button>
                   {templates && (
                     <Templates
+                      ref={template}
                       prefs={prefs}
                       close={() => showTemplates(false)}
                     />
@@ -201,24 +299,16 @@ export function Preferences({
                   </label>
                 </>
               )}
-              {error && <p className="danger">{error}</p>}
               <footer>
+                <button onClick={() => void leave()} disabled={locked}>
+                  {t("Cancel", "取消")}
+                </button>
                 <button
+                  disabled={locked}
                   className="primary"
-                  onClick={() =>
-                    call("preferences", {
-                      prefs: {
-                        ...draft,
-                        diarization: prefs.diarization,
-                        match_voice: prefs.match_voice,
-                      },
-                    })
-                      .then(() =>
-                        client.invalidateQueries({ queryKey: ["settings"] }),
-                      )
-                      .then(close)
-                      .catch((e) => setError(String(e)))
-                  }
+                  onClick={async () => {
+                    if (!changed || (await save())) close()
+                  }}
                 >
                   {t("Save", "保存")}
                 </button>
@@ -228,5 +318,130 @@ export function Preferences({
         </section>
       </div>
     </Modal>
+  )
+}
+
+function AppearanceSettings({
+  value,
+  change,
+}: {
+  value: Appearance
+  change: (value: Appearance) => void
+}) {
+  const t = useText()
+  const themes = [
+    ["system", t("System", "跟随系统")],
+    ["light", t("Light", "浅色")],
+    ["dark", t("Dark", "深色")],
+  ] as const
+  return (
+    <>
+      <div
+        className="themeChoices"
+        role="group"
+        aria-label={t("Theme", "主题")}
+      >
+        {themes.map(([theme, label]) => (
+          <button
+            key={theme}
+            data-theme={theme}
+            aria-pressed={value.theme === theme}
+            onClick={() => change({ ...value, theme })}
+          >
+            <span className="themeWindow" aria-hidden>
+              <i />
+              <i />
+              <i />
+            </span>
+            <span>
+              {label}
+              {value.theme === theme && <Check aria-hidden />}
+            </span>
+          </button>
+        ))}
+      </div>
+      <Picker
+        showLabel
+        label={t("Interface density", "界面密度")}
+        value={value.density}
+        options={[
+          ["compact", t("Compact", "紧凑")],
+          ["comfortable", t("Comfortable", "舒适")],
+        ]}
+        onChange={(density) => change({ ...value, density })}
+      />
+      <Picker
+        showLabel
+        label={t("Reading text size", "阅读字号")}
+        value={value.reading_size}
+        options={[
+          ["small", t("Small", "小")],
+          ["default", t("Default", "默认")],
+          ["large", t("Large", "大")],
+        ]}
+        onChange={(reading_size) => change({ ...value, reading_size })}
+      />
+      <div className="readingSample">
+        <small>{t("Transcript, notes and chat", "转写、笔记与对话")}</small>
+        <p>
+          {t(
+            "Let’s review the new design on Thursday.",
+            "我们周四一起看看新的设计。",
+          )}
+        </p>
+      </div>
+    </>
+  )
+}
+
+function Shortcuts() {
+  const t = useText()
+  const [filter, search] = useState("")
+  const actions = [
+    [t("Record", "录音"), mod + "N"],
+    [t("Import audio", "导入音频"), mod + "O"],
+    [t("Search recordings", "搜索录音"), mod + "F"],
+    [t("Settings", "设置"), mod + ","],
+    [t("Save note", "保存笔记"), mod + "S"],
+    [t("Play or pause", "播放或暂停"), t("Space", "空格")],
+    [t("Skip back 15 seconds", "快退 15 秒"), "←"],
+    [t("Skip forward 15 seconds", "快进 15 秒"), "→"],
+    [t("Send chat message", "发送消息"), "Enter"],
+    [t("New line in chat", "对话中换行"), "Shift + Enter"],
+    [t("Switch focused chat tab", "切换聚焦的对话标签"), "← / →"],
+    [
+      t("Move focused chat tab", "移动聚焦的对话标签"),
+      mac ? "⌥ ← / →" : "Alt + ← / →",
+    ],
+    [
+      t("Close focused chat tab", "关闭聚焦的对话标签"),
+      mac ? "Fn + ⌫" : "Delete",
+    ],
+  ].filter((row) =>
+    row.join(" ").toLowerCase().includes(filter.toLowerCase().trim()),
+  )
+  const label = t("Search shortcuts", "搜索快捷键")
+  return (
+    <div className="shortcutList">
+      <label className="search">
+        <Search />
+        <input
+          type="search"
+          aria-label={label}
+          placeholder={label}
+          value={filter}
+          onChange={(e) => search(e.target.value)}
+        />
+      </label>
+      {actions.map(([name, keys]) => (
+        <div key={name}>
+          {name}
+          <kbd>{keys}</kbd>
+        </div>
+      ))}
+      {!actions.length && (
+        <p role="status">{t("No matching shortcuts", "没有匹配的快捷键")}</p>
+      )}
+    </div>
   )
 }

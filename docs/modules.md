@@ -9,7 +9,7 @@ Paths are relative to the repository root. Start with the [architecture](archite
 | Window, library, selection and job events | [main.tsx](../src/desktop/main.tsx), [api.ts](../src/desktop/api.ts) |
 | Recording, import, edits and playback | [Capture.tsx](../src/desktop/Capture.tsx), [Player.tsx](../src/desktop/Player.tsx) |
 | Progress, transcript preview and speaker filters | [Progress.tsx](../src/desktop/Progress.tsx), [Transcript.tsx](../src/desktop/Transcript.tsx) |
-| Settings, profiles and voice enrollment | [Settings.tsx](../src/desktop/Settings.tsx), [Profiles.tsx](../src/desktop/Profiles.tsx), [Voices.tsx](../src/desktop/Voices.tsx) |
+| Settings, profiles and voice enrollment | [Settings.tsx](../src/desktop/Settings.tsx), [Profiles.tsx](../src/desktop/Profiles.tsx), [ModelGuide.tsx](../src/desktop/ModelGuide.tsx), [Voices.tsx](../src/desktop/Voices.tsx) |
 | Notes and Markdown editing | [Notes.tsx](../src/desktop/Notes.tsx), [MdxEditorCore.tsx](../src/components/documents/MdxEditorCore.tsx) |
 | Shared controls and appearance | [controls.tsx](../src/desktop/controls.tsx), [style.css](../src/desktop/style.css) |
 
@@ -31,7 +31,7 @@ Paths are relative to the repository root. Start with the [architecture](archite
 
 ## Recording chat
 
-[Chat.tsx](../src/desktop/Chat.tsx) renders messages and citations with [shadcn/ui components](../src/components/ui/). [chatSession.ts](../src/desktop/chatSession.ts) manages drafts, destination confirmation and streamed replies. [providers/chat.rs](../src-tauri/src/providers/chat.rs) assembles evidence and reads model responses. [store/chat.rs](../src-tauri/src/store/chat.rs) owns the local conversation tables and source revisions.
+[Chat.tsx](../src/desktop/Chat.tsx) renders messages and citations with [shadcn/ui components](../src/components/ui/). [ChatWorkspace.tsx](../src/desktop/ChatWorkspace.tsx) renders open tabs and searchable history. [chatTabs.ts](../src/desktop/chatTabs.ts) restores tab order and selection. [chatSession.ts](../src/desktop/chatSession.ts) manages drafts and streamed replies. [providers/chat.rs](../src-tauri/src/providers/chat.rs) assembles evidence and reads model responses. [store/chat.rs](../src-tauri/src/store/chat.rs) owns the local conversation tables and source revisions.
 
 ## Packaging
 

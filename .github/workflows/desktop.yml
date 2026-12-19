@@ -3,13 +3,13 @@ on:
   push:
     branches: ['**']
     paths-ignore:
-      - 'apps/website/**'
+      - 'website/**'
       - '.github/workflows/website.yml'
       - 'docs/**'
       - 'README.md'
   pull_request:
     paths-ignore:
-      - 'apps/website/**'
+      - 'website/**'
       - '.github/workflows/website.yml'
       - 'docs/**'
       - 'README.md'

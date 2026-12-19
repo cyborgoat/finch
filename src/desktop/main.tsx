@@ -1,3 +1,4 @@
+import { saveTabs } from "./chatTabs"
 import { JobProgress } from "./Progress"
 import { createRoot } from "react-dom/client"
 import {
@@ -5,6 +6,7 @@ import {
   Suspense,
   useState,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
   type CSSProperties,
@@ -42,7 +44,6 @@ import {
   call,
   clock,
   refresh,
-  httpWarning,
   report,
   useText,
   Locale,
@@ -50,6 +51,7 @@ import {
   type Job,
   type Segment,
   type Tab,
+  type Appearance,
   type Settings,
   type Summary,
   type RecordingData,
@@ -57,6 +59,7 @@ import {
 import { Icon, Divider, Menu, Rename } from "./controls"
 import { Capture, type Action } from "./Capture"
 import { Player, EditAudio } from "./Player"
+import type { ExitGuard } from "./unsaved"
 import { Preferences } from "./Settings"
 import { Notes, createBlankNote, useDraft, type NotesPage } from "./Notes"
 import { Transcript } from "./Transcript"
@@ -66,10 +69,12 @@ const Chat = lazy(() => import("./Chat"))
 type Page = NotesPage | { mode: "transcript" } | { mode: "chat" }
 
 function App() {
+  const [preview, setPreview] = useState<Appearance>()
   const query = useQuery({
     queryKey: ["settings"],
     queryFn: () => call("settings"),
   })
+  const appearance = preview ?? query.data?.appearance
   if (query.error)
     return (
       <div className="center">
@@ -77,7 +82,7 @@ function App() {
         <button onClick={() => void query.refetch()}>Retry</button>
       </div>
     )
-  if (!query.data)
+  if (!query.data || !appearance)
     return (
       <div className="center">
         <LoaderCircle className="spin" />
@@ -85,8 +90,12 @@ function App() {
     )
   return (
     <Locale.Provider value={query.data.language}>
-      <Workspace prefs={query.data} />
-      <Toaster theme="system" position="bottom-center" closeButton />
+      <Workspace
+        prefs={query.data}
+        appearance={appearance}
+        setPreview={setPreview}
+      />
+      <Toaster theme={appearance.theme} position="bottom-center" closeButton />
     </Locale.Provider>
   )
 }
@@ -111,7 +120,15 @@ type LiveUpdate = {
   replace: boolean
 }
 
-function Workspace({ prefs }: { prefs: Settings }) {
+function Workspace({
+  prefs,
+  appearance,
+  setPreview,
+}: {
+  prefs: Settings
+  appearance: Appearance
+  setPreview: (preview?: Appearance) => void
+}) {
   const t = useText()
   const list = useQuery({
     queryKey: ["library"],
@@ -146,6 +163,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       ? update
       : undefined
   const r = data && current ? { ...data, job: current.job } : data
+  const settingsGuard = useRef<ExitGuard>(null)
   const [settings, setup] = useState<Tab>(),
     [capture, setCapture] = useState<Action>(null),
     [recording, setRecording] = useState(false)
@@ -232,13 +250,24 @@ function Workspace({ prefs }: { prefs: Settings }) {
     }
     setCapture(action)
   }
-  useEffect(() => {
-    document.documentElement.lang = prefs.language
+  const { theme, density, reading_size } = appearance
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.density = density
+    root.dataset.readingSize = reading_size
     const media = matchMedia("(prefers-color-scheme: dark)")
     const sync = () =>
-      document.documentElement.classList.toggle("dark", media.matches)
+      root.classList.toggle(
+        "dark",
+        theme === "dark" || (theme === "system" && media.matches),
+      )
     sync()
     media.addEventListener("change", sync)
+    return () => media.removeEventListener("change", sync)
+  }, [theme, density, reading_size])
+
+  useEffect(() => {
+    document.documentElement.lang = prefs.language
     const progress = listen<LiveUpdate>("job-progress", ({ payload }) => {
       setLive((old) => {
         const prior = old[payload.id]
@@ -261,31 +290,35 @@ function Workspace({ prefs }: { prefs: Settings }) {
     })
     const fail = listen<string>("job-error", (event) => report(event.payload))
     return () => {
-      media.removeEventListener("change", sync)
       void progress.then((fn) => fn())
       void off.then((fn) => fn())
       void fail.then((fn) => fn())
     }
   }, [prefs.language])
   useEffect(() => {
-    if (!recording && !editor.draft && !hasJobs) return
+    const hasWork = recording || !!editor.draft || hasJobs
+    if (!hasWork && !settings) return
     const off = getCurrentWindow().onCloseRequested(async (event) => {
       event.preventDefault()
       if (
-        await confirm(
+        hasWork &&
+        !(await confirm(
           t(
             "Quit Finch? Unsaved audio or notes will be lost and active requests will stop.",
             "退出 Finch？未保存的录音或笔记将丢失，正在处理的请求将停止。",
           ),
           { kind: "warning" },
-        )
+        ))
       )
-        await getCurrentWindow().destroy()
+        return
+      if (settingsGuard.current && !(await settingsGuard.current.canLeave()))
+        return
+      await getCurrentWindow().destroy()
     })
     return () => {
       void off.then((fn) => fn())
     }
-  }, [recording, editor.draft, hasJobs, t])
+  }, [recording, editor.draft, hasJobs, settings, t])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || document.querySelector("dialog[open]"))
@@ -330,30 +363,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
       setup(kind === "speech" ? "speech" : "llm")
       return
     }
-    const message =
-      kind === "speech"
-        ? config.mode === "fast"
-          ? t(
-              "Send audio in chunks for fast transcription? Speaker timing may be approximate.",
-              "分段发送音频以快速转写？说话人时间可能为估算值。",
-            )
-          : prefs.diarization
-            ? t(
-                "Send each speaker turn as a separate transcription request? This may increase API usage.",
-                "将每个说话片段分别发送以转写？这可能增加 API 用量。",
-              )
-            : t("Send audio for transcription?", "发送音频进行转写？")
-        : t("Send the transcript to generate a note?", "发送转写文本生成笔记？")
-    const warning = httpWarning(config.url, t)
-    if (
-      !(await confirm(
-        [message, warning, [config.name, config.url, config.model].join("\n")]
-          .filter(Boolean)
-          .join("\n\n"),
-        { title: "Finch", kind: warning ? "warning" : "info" },
-      ))
-    )
-      return
     if (kind !== "speech" && !(await guard())) return
     await call("process", { id: r.id, kind, profile: config })
     if (kind !== "speech") {
@@ -383,6 +392,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     )
       return
     await call("delete_recording", { id: row.id })
+    saveTabs(row.id, undefined)
     client.removeQueries({ queryKey: ["chat", row.id] })
     client.removeQueries({ queryKey: ["chat-session", row.id] })
     if (id === row.id) {
@@ -689,7 +699,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
             {!prefs.speech.length && (
               <button className="link" onClick={() => setup("speech")}>
                 <AudioLines />
-                {t("Set up transcription", "配置转写")}
+                {t("Set up speech model", "配置语音识别模型")}
               </button>
             )}
           </section>
@@ -796,9 +806,14 @@ function Workspace({ prefs }: { prefs: Settings }) {
       </main>
       {settings && (
         <Preferences
+          ref={settingsGuard}
           prefs={prefs}
           initial={settings}
-          close={() => setup(undefined)}
+          preview={setPreview}
+          close={() => {
+            setPreview(undefined)
+            setup(undefined)
+          }}
         />
       )}
       {editing && r && (

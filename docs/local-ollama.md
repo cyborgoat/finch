@@ -48,9 +48,9 @@ Keep the scheme, host and port, then replace `/api/tags` with `/v1`. For example
 
 ## 4. Create the two profiles in Finch
 
-Open **Settings → Models → Transcription → Add profile** and fill in the speech column. Select **Test connection**, then **Save & use**. Repeat under **Settings → Models → AI model → Add profile** with the notes column. The example values are editable. Finch remembers each selection independently.
+Open **Settings → Models → Speech model (ASR) → Add profile** and fill in the speech column. Select **Test connection**, then **Save & use**. Repeat under **Settings → Models → Language model (LLM) → Add profile** with the language model column. The example values are editable. Finch remembers each selection independently.
 
-| Field | Transcription | AI model |
+| Field | Speech model (ASR) | Language model (LLM) |
 | --- | --- | --- |
 | Profile name | Local speech | Local notes |
 | Base URL | Your local base URL from step 3 | Your local base URL from step 3 |
@@ -87,13 +87,13 @@ For an extra safeguard, you can disable Ollama cloud models and web search for *
 
 ### Optional longer context for notes and chat
 
-To give the AI model its own context size, save these lines in a plain-text file named `Modelfile`. Adjust the model ID to match the installed language model.
+To give the language model its own context size, save these lines in a plain-text file named `Modelfile`. Adjust the model ID to match the installed language model.
 
 ```text
 FROM qwen2.5:7b
 PARAMETER num_ctx 16384
 ```
 
-In the directory containing that file, run `ollama create finch-notes -f Modelfile`. Copy the new name shown by `ollama list` into your **AI model** profile, test it and save. A larger context uses more memory. See the [Ollama Modelfile reference](https://docs.ollama.com/modelfile).
+In the directory containing that file, run `ollama create finch-notes -f Modelfile`. Copy the new name shown by `ollama list` into your **Language model (LLM)** profile, test it and save. A larger context uses more memory. See the [Ollama Modelfile reference](https://docs.ollama.com/modelfile).
 
 [Other API profiles](quickstart.md) · [Long recordings](long-audio.md) · [Local benchmark](performance.md)

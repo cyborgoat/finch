@@ -348,7 +348,7 @@ export function Notes({
                 <span>
                   {prefs.llm.length
                     ? t("Generate AI summary", "生成 AI 摘要")
-                    : t("Set up AI model", "配置 AI 模型")}
+                    : t("Set up language model", "配置语言模型")}
                   <small>
                     {busy
                       ? t(
@@ -374,7 +374,7 @@ export function Notes({
                 <span>
                   {prefs.speech.length
                     ? t("Transcribe", "转写")
-                    : t("Set up transcription", "配置转写")}
+                    : t("Set up speech model", "配置语音识别模型")}
                   <small>
                     {t(
                       "AI notes need a transcript first.",

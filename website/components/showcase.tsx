@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react"
 import {
   AudioLines,
   Feather,
+  MessageCircle,
   Pause,
   Play,
   TextAlignStart,
@@ -39,7 +40,7 @@ export function HeroDemo() {
         src="/demo/finch.mp4"
         onPlaying={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        aria-label="Finch follows a design review transcript during playback, opens the team’s action items and shows the recorder."
+        aria-label="Finch follows a design review transcript, shows the team’s notes and previews June’s original words from a Chat answer."
       />
       <button
         type="button"
@@ -93,6 +94,14 @@ const steps = [
     title: "One recording, as many notes as you need.",
     body: "Save your own notes, a summary and a task list alongside one recording. Choose a built-in template or write your own instructions.",
     alt: "Three notes in Finch’s grid for one design review",
+  },
+  {
+    id: "chat",
+    label: "Chat",
+    icon: MessageCircle,
+    title: "“What did June say about Import?”",
+    body: "Ask about the saved transcript and notes for this recording. Select a timestamp to hear the original audio or open a cited note to check the details.",
+    alt: "The Welcome screen tab sits beside Decisions and Next steps. Chat cites June at 00:18 and a follow-up note confirming she’ll move Import next to Record and share a mockup by Thursday.",
   },
 ]
 

@@ -79,7 +79,7 @@ export function Transcript({
         ? text
           ? t("Transcribe again", "重新转写")
           : t("Transcribe", "转写")
-        : t("Set up transcription", "设置转写")}
+        : t("Set up speech model", "配置语音识别模型")}
     </button>
   )
   const analyzeLabel = t("Identify speakers", "区分说话人")

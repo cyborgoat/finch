@@ -172,6 +172,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
+      aria-label={title}
       className={wide ? "wide" : ""}
       onKeyDownCapture={(e) => {
         // Let the open popup handle Escape before dismissing the native dialog.

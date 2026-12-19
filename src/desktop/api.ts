@@ -48,7 +48,13 @@ export type Config = {
   format: string
 }
 export type Template = { id: string; name: string; body: string }
+export type Appearance = {
+  theme: "system" | "light" | "dark"
+  density: "compact" | "comfortable"
+  reading_size: "small" | "default" | "large"
+}
 export type Settings = {
+  appearance: Appearance
   templates: Template[]
   language: string
   transcript_language: "auto" | "en" | "zh"
@@ -63,7 +69,8 @@ export type Settings = {
   llm: Config[]
 }
 export type Category = "speech" | "llm"
-export type Tab = Category | "general" | "notes" | "speakers"
+export type Tab =
+  Category | "general" | "notes" | "speakers" | "appearance" | "shortcuts"
 type Id = { id: string }
 type Connection = { kind: Category; config: Config; key: string | null }
 export type ChatTurn = {
@@ -188,7 +195,7 @@ export function httpWarning(base: string, t: ReturnType<typeof useText>) {
   )
     return ""
   return t(
-    `HTTP sends your data and any API key to ${url.host} without encryption. Only continue on a trusted network.`,
+    `HTTP sends your data and any API key to ${url.host} without encryption. Use HTTP only on a trusted network.`,
     `HTTP 会将数据和 API 密钥以明文发送至 ${url.host}。请仅在可信网络上继续。`,
   )
 }

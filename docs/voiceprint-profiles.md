@@ -4,7 +4,7 @@ Finch keeps one optional voiceprint on this computer. It works across speech pro
 
 ## Enroll and check a match
 
-1. Enter a name in **Settings → General → Your name** or leave it blank to use **Me**. Finch also includes your name in requests to your AI model when you generate a meeting summary.
+1. Enter a name in **Settings → General → Your name** or leave it blank to use **Me**. Finch also includes your name in requests to your language model when you generate a meeting summary.
 2. Open **Settings → Speakers** and enable **Separate speakers on this device**. Choose **Record my voice** and speak alone into the microphone for 10–15 seconds. The sample stops automatically. You can also choose **Use sample** or **Cancel**.
 3. Enable labeling of matching turns. On a recording without a transcript, choose **Identify speakers** to try matching offline. Review your labeled turns by playing them back.
 
@@ -18,6 +18,6 @@ Replacing or removing the voiceprint invalidates cached speaker analysis. Change
 
 ## What stays on this computer
 
-Finch deletes the enrollment clip after processing and stores the resulting numeric voice embedding in macOS Keychain or Windows Credential Manager. The enrollment clip and embedding stay local. Normal transcription sends the recording, including your speech, to the selected speech API. Generating notes or asking a question in Chat sends speaker names in the transcript to the AI model. Chat also includes names in saved notes and the conversation history.
+Finch deletes the enrollment clip after processing and stores the resulting numeric voice embedding in macOS Keychain or Windows Credential Manager. The enrollment clip and embedding stay local. Normal transcription sends the recording, including your speech, to the selected speech API. Generating notes or asking a question in Chat sends speaker names in the transcript to the language model. Chat also includes names in saved notes and the conversation history.
 
 See [speaker separation](diarization.md) and [API profiles](quickstart.md#manage-api-profiles).

@@ -490,8 +490,8 @@ details a:hover,
   }
   [role="tab"] {
     flex: 1;
-    padding-inline: 0.3rem;
-    font-size: clamp(0.74rem, 3.4vw, 0.88rem);
+    padding-inline: 0.15rem;
+    font-size: clamp(0.72rem, 3.3vw, 0.88rem);
   }
   [role="tab"] svg {
     display: none;
