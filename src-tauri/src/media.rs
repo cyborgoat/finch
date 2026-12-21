@@ -150,6 +150,10 @@ fn commit(
             }
             r.audio = audio;
             r.transcript = Transcript::default();
+            for note in &mut r.side_notes {
+                note.row = None;
+                note.replaced = true;
+            }
             r.job = None;
             Ok(())
         });
@@ -163,6 +167,7 @@ fn commit(
             created: now(),
             audio,
             title,
+            side_notes: vec![],
             notes: vec![],
             transcript: Transcript::default(),
             job: None,
@@ -231,6 +236,9 @@ pub async fn export_file(
                 .await
                 .map_err(err)?;
         }
+        "side-notes" => tokio::fs::write(path, r.side_markdown())
+            .await
+            .map_err(err)?,
         "txt" => tokio::fs::write(path, r.transcript.plain())
             .await
             .map_err(err)?,

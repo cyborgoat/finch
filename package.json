@@ -1,12 +1,13 @@
 {
   "name": "finch",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "node scripts/desktop.mjs",
+    "test": "node --experimental-strip-types --test scripts/proposals.test.mjs",
     "lint": "eslint src/desktop"
   },
   "dependencies": {

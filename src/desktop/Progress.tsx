@@ -75,7 +75,9 @@ export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
     job.stage === "align"
       ? t("Aligning transcript", "正在对齐转写")
       : job.stage === "note"
-        ? t("Writing note", "正在撰写笔记")
+        ? total > done + 1
+          ? t("Reviewing transcript", "分批阅读转写")
+          : t("Writing note", "正在撰写笔记")
         : job.stage === "prepare"
           ? t("Preparing audio", "正在准备音频")
           : total && done === total

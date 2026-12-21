@@ -1,6 +1,7 @@
 pub mod chat;
 mod context;
 mod pipeline;
+mod review;
 use crate::{profiles, store::*};
 use reqwest::{
     multipart::{Form, Part},
@@ -229,26 +230,36 @@ impl Api {
             .multipart(form))
     }
     async fn complete(&self, text: &str) -> Result<String> {
+        self.complete_limited(text, None).await
+    }
+    async fn complete_limited(&self, text: &str, limit: Option<usize>) -> Result<String> {
         let anthropic = self.config.protocol == "anthropic";
-        let payload =
+        let mut payload =
             json!({"model":self.config.model,"messages":[{"role":"user","content":text}]});
+        context::Budget::new(&self.config, text)?.apply_limit(&self.config, &mut payload, limit);
+        let _permit = self.slots.acquire().await.map_err(err)?;
         let v = self.send(self.llm_request(payload)).await?;
+        if v["stop_reason"] == "max_tokens"
+            || v.pointer("/choices/0/finish_reason")
+                .is_some_and(|r| r == "length")
+        {
+            return Err("Reply reached the model output limit.".into());
+        }
         reply_text(&v, anthropic).map(str::to_owned)
     }
     fn llm_request(&self, mut payload: Value) -> reqwest::RequestBuilder {
-        let limit = self.config.max_output_tokens.map(|n| n.get());
+        // Auto must omit the parameter for gateways without effort controls.
+        let effort = self.config.thinking_effort;
+        if effort != ThinkingEffort::Auto {
+            if self.config.protocol == "anthropic" {
+                payload["output_config"] = json!({"effort":effort});
+            } else {
+                payload["reasoning_effort"] = json!(effort);
+            }
+        }
         let path = if self.config.protocol == "anthropic" {
-            payload["max_tokens"] = limit.unwrap_or(4096).into();
             "v1/messages"
         } else {
-            if let Some(limit) = limit {
-                let field = if self.config.legacy_max_tokens {
-                    "max_tokens"
-                } else {
-                    "max_completion_tokens"
-                };
-                payload[field] = limit.into();
-            }
             "chat/completions"
         };
         self.client
@@ -277,7 +288,8 @@ fn reply_text(v: &Value, anthropic: bool) -> Result<&str> {
 #[derive(serde::Serialize)]
 pub struct ConnectionTest {
     warning: Option<String>,
-    context_limit: Option<u32>,
+    #[serde(flatten)]
+    limits: ModelLimits,
 }
 
 #[tauri::command]
@@ -290,15 +302,12 @@ pub async fn test_config(
     profiles::prepare(&mut db.settings()?, &kind, &mut config)?;
     let api = Api::new(&db.credentials, &kind, config, key)?;
     let warning = connection_result(test_connection(&api, &kind).await)?;
-    let context_limit = if kind == "llm" && warning.is_none() {
-        api.model_context_limit().await
+    let limits = if kind == "llm" && warning.is_none() {
+        api.model_limits().await.unwrap_or_default()
     } else {
-        None
+        ModelLimits::default()
     };
-    Ok(ConnectionTest {
-        warning,
-        context_limit,
-    })
+    Ok(ConnectionTest { warning, limits })
 }
 
 // Only a failed server certificate check can offer a retry without verification.
@@ -400,7 +409,7 @@ async fn run(
     app: &AppHandle,
     r: &Recording,
     p: &Settings,
-    api: Option<&Api>,
+    api: Option<&mut Api>,
     kind: &str,
     track: &std::sync::Arc<pipeline::Tracker>,
 ) -> Result<Output> {
@@ -410,16 +419,15 @@ async fn run(
             crate::speakers::root(app)?,
             r,
             p,
-            api,
+            api.as_deref(),
             track,
         )
         .await
         .map(Output::Text);
     }
     let api = api.ok_or("Missing API configuration.")?;
-    let text = prompt(kind, p, &r.transcript.plain())?;
-    context::remaining(&api.config, &text)?;
-    let reply = api.complete(&text).await?;
+    api.resolve_limits(&app.state::<Store>()).await;
+    let reply = review::generate(api, r, p, kind, track).await?;
     Ok(Output::Generated(parse_note(
         &reply,
         &api.config.model,
@@ -437,7 +445,7 @@ pub async fn process(
     let p = db.settings()?;
     let speech = kind == "speech";
     let local_only = kind == "speakers";
-    let api = if local_only {
+    let mut api = if local_only {
         None
     } else {
         let config = if speech { &p.speech } else { &p.llm };
@@ -495,7 +503,7 @@ pub async fn process(
         let track = pipeline::Tracker::new(&r, token.clone(), move |update| {
             let _ = handle.emit("job-progress", update);
         });
-        let result = tokio::select! {biased; _=token.cancelled()=>Err("Cancelled".to_string()),output=run(&app,&r,&p,api.as_ref(),&kind,&track)=>output};
+        let result = tokio::select! {biased; _=token.cancelled()=>Err("Cancelled".to_string()),output=run(&app,&r,&p,api.as_mut(),&kind,&track)=>output};
         let cancelled = token.is_cancelled();
         // A dropped blocking inference future may still finish. Silence all late callbacks.
         token.cancel();
@@ -509,7 +517,7 @@ pub async fn process(
                 job.progress = 100;
             }
             match result {
-                Ok(Output::Text(text)) => record.transcript = text,
+                Ok(Output::Text(text)) => record.replace_transcript(text),
                 Ok(Output::Generated(note)) => record.notes.insert(0, note),
                 Err(e) => {
                     job.status = if cancelled { "cancelled" } else { "failed" }.into();
@@ -547,6 +555,14 @@ mod tests {
             ("openai", true, Some(12345), json!({"max_tokens":12345})),
             ("anthropic", false, None, json!({"max_tokens":4096})),
             ("anthropic", false, Some(16384), json!({"max_tokens":16384})),
+            (
+                "openai",
+                false,
+                Some(32768),
+                json!({"max_completion_tokens":32735}),
+            ),
+            ("openai", true, Some(32768), json!({"max_tokens":32735})),
+            ("anthropic", false, Some(32768), json!({"max_tokens":32735})),
         ] {
             let config = Config {
                 protocol: protocol.into(),
@@ -554,6 +570,46 @@ mod tests {
                 url: "http://localhost".into(),
                 max_output_tokens: limit.and_then(std::num::NonZeroU32::new),
                 legacy_max_tokens: legacy,
+                context_window: ContextWindow::K32,
+                ..Default::default()
+            };
+            let api = Api::new(&Default::default(), "llm", config, None).unwrap();
+            let mut payload = json!({});
+            context::Budget::new(&api.config, "Hello")
+                .unwrap()
+                .apply(&api.config, &mut payload);
+            let request = api.llm_request(payload).build().unwrap();
+            let bytes = request.body().unwrap().as_bytes().unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn thinking_effort_is_opt_in_and_protocol_specific() {
+        for (protocol, effort, expected) in [
+            ("openai", ThinkingEffort::Auto, json!({})),
+            ("anthropic", ThinkingEffort::Auto, json!({})),
+            (
+                "openai",
+                ThinkingEffort::Low,
+                json!({"reasoning_effort":"low"}),
+            ),
+            (
+                "openai",
+                ThinkingEffort::Medium,
+                json!({"reasoning_effort":"medium"}),
+            ),
+            (
+                "anthropic",
+                ThinkingEffort::High,
+                json!({"output_config":{"effort":"high"}}),
+            ),
+        ] {
+            let config = Config {
+                protocol: protocol.into(),
+                model: "test".into(),
+                url: "http://localhost".into(),
+                thinking_effort: effort,
                 ..Default::default()
             };
             let api = Api::new(&Default::default(), "llm", config, None).unwrap();
@@ -741,6 +797,7 @@ mod workflow {
             created: now(),
             audio,
             transcript,
+            side_notes: vec![],
             notes: vec![note],
             job: None,
         })

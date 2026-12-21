@@ -1,50 +1,41 @@
 import { useEffect, useState } from "react"
 import { emit, listen } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
-import { GripVertical, Maximize2, Pause, Play, Square } from "lucide-react"
-import { call, clock, useText } from "./api"
+import { GripVertical, Maximize2, Pause, Square } from "lucide-react"
+import { call, clock, useText, type CaptureStatus } from "./api"
 import { Icon } from "./controls"
-
-type Reading = [seconds: number, paused: boolean]
-
-async function readTimer(): Promise<Reading> {
-  const [, seconds, paused] = await call("meter")
-  return [seconds, paused]
-}
+import { AllMuted, RecorderControls, useRecorder } from "./RecorderControls"
 
 export function FloatingRecorder() {
   const t = useText()
-  const [reading, update] = useState<Reading>()
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState("")
+  const { reading, update, changing, toggle } = useRecorder(fail)
+  const disabled = busy || changing
   const ready = !!reading
 
   useEffect(() => {
-    const off = listen<Reading>("recorder-time", ({ payload }) =>
+    const off = listen<CaptureStatus>("recorder-time", ({ payload }) =>
       update(payload),
     )
     void off
-      .then(readTimer)
+      .then(() => call("meter"))
       .then(update)
       .catch(() => emit("recorder-action", "restore"))
     return () => {
       void off.then((unlisten) => unlisten())
     }
-  }, [])
+  }, [update])
   useEffect(() => {
     if (ready) void emit("recorder-action", "ready")
   }, [ready])
 
-  async function act(action: "stop" | "restore" | "pause") {
-    if (!reading || busy) return
+  async function act(action: "stop" | "restore") {
+    if (!reading || disabled) return
     setBusy(true)
     fail("")
     try {
-      if (action === "pause") {
-        await call("pause_capture", { paused: !reading[1] })
-        update(await readTimer())
-        setBusy(false)
-      } else await emit("recorder-action", action)
+      await emit("recorder-action", action)
     } catch (e) {
       fail(String(e))
       setBusy(false)
@@ -52,7 +43,7 @@ export function FloatingRecorder() {
   }
 
   if (!reading) return null
-  const [seconds, paused] = reading
+  const { elapsed, paused } = reading
   const status = paused ? t("Paused", "已暂停") : t("Recording", "录音中")
   const stop = t("Stop and review", "停止并预览")
   return (
@@ -86,24 +77,21 @@ export function FloatingRecorder() {
             ) : (
               <b className="red" />
             )}
-            <span role="timer" aria-label={status}>
-              {clock(seconds).padStart(8, "00:")}
-            </span>
+            <div className="recorderTime">
+              <span role="timer" aria-label={status}>
+                {clock(elapsed).padStart(8, "00:")}
+              </span>
+              <AllMuted reading={reading} />
+            </div>
           </>
         )}
       </div>
-      <Icon
-        label={paused ? t("Resume", "继续") : t("Pause", "暂停")}
-        disabled={busy}
-        onClick={() => void act("pause")}
-      >
-        {paused ? <Play fill="currentColor" /> : <Pause fill="currentColor" />}
-      </Icon>
+      <RecorderControls reading={reading} disabled={disabled} toggle={toggle} />
       <button
         className="icon danger"
         aria-label={stop}
         title={stop}
-        disabled={busy}
+        disabled={disabled}
         onClick={() => void act("stop")}
       >
         <Square fill="currentColor" />
@@ -111,7 +99,7 @@ export function FloatingRecorder() {
       <span className="recorderDivider" />
       <Icon
         label={t("Restore Finch", "还原 Finch")}
-        disabled={busy}
+        disabled={disabled}
         onClick={() => void act("restore")}
       >
         <Maximize2 />

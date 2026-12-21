@@ -85,6 +85,12 @@ impl Tracker {
             replace,
         });
     }
+    pub(super) fn note(&self, done: usize, total: usize) {
+        self.update(|s| {
+            s.job.parts = Some((done, total + 1));
+            (vec![], false)
+        });
+    }
     fn speakers(&self, stage: &str, value: u32) {
         self.update(|s| {
             if s.job.speaker_stage.as_deref() != Some(stage) {
@@ -414,6 +420,7 @@ mod tests {
             title: "fixture".into(),
             created: 0,
             audio,
+            side_notes: vec![],
             notes: vec![],
             transcript: Transcript::default(),
             job: Some(Job {

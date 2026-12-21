@@ -2,7 +2,9 @@
 
 ## Record or import
 
-**Record** uses the default microphone. For meetings, enable system audio to include other applications and grant the requested operating system permissions. Choose **Pause** to leave a break out of the audio and elapsed time.
+Choose **Record**, select **Microphone**, **System audio**, or both, then choose **Start recording**. Finch starts with the microphone selected by default. System audio records sound from other apps. Select system audio alone to record without opening your microphone.
+
+Use the microphone and speaker buttons in the recorder, compact bar, or floating timer to mute and unmute the sources you selected. A crossed-out icon means that source is muted in Finch. Your computer's volume and microphone settings in other apps stay unchanged. **All muted** means Finch records silence while the timer continues. Choose **Pause** to leave a break out of the audio and elapsed time. Resuming keeps your mute choices.
 
 Choose **Minimize** while recording or paused to keep a small timer above other apps. Drag the timer to move it. Finch remembers its position. You can pause or resume from the timer, or select **Restore Finch** to return to the full recorder without interrupting the session. **Stop and review** brings Finch back so you can listen, name the recording and decide whether to save or discard it.
 
@@ -20,15 +22,21 @@ In **Settings → General → Transcript language**, choose **Auto-detect** (def
 4. Filter by speaker or click a name to rename that speaker within the recording. [Enroll your own voice](voiceprint-profiles.md) to recognize your turns across recordings.
 5. Select the magnifying glass in **Transcript** to find text within the visible turns. Use **Enter** and **Shift+Enter** to move between matches and **Escape** to close. Finding a match leaves playback alone. Click its timestamp to listen.
 
+## Annotate a recording
+
+Hover over a timestamped transcript row or focus it with the keyboard. Choose **Add side note** to write a Markdown annotation, or choose **Ask** to ask Chat about that segment. Each saved row has room for one side note. Live transcription previews can change, so wait for transcription to finish before annotating. Manual annotations work offline and follow your note autosave setting.
+
+Choose **Side notes** to see annotated moments together. Search matches transcript text and side notes. Use a timestamp to listen, the pencil to edit, or **Export → Side notes .md** to export a timestamped copy with the original quotations. To remove a side note, open its editor and choose the trash button.
+
+After retranscription, Finch reattaches an annotation when its quote and timing have a unique match. Other annotations remain available for review with their original quotes. Replacing the audio also disables playback from earlier annotations.
+
 ## Write and export
 
-Use **Transcript**, **Notes** and **Chat** in the recording header to switch views without interrupting playback. Choose **Collapse player** to replace the waveform with a slim seek bar and playback controls. **Expand player** restores the waveform. Finch remembers your choice until you close the app.
+Switch between **Transcript** and **Notes** in the recording header. Toggle **Chat** to work alongside either view. Drag the divider to resize Chat or use the expand button to give it the full workspace. On smaller windows Chat overlays the recording. Finch remembers the sidebar width and visibility. Notes starts with a compact player. **Expand player** shows the waveform and **Collapse player** restores the slim seek bar. Finch remembers this choice separately for Transcript and Notes until you close the app.
 
 **Notes** shows this recording’s notes, newest first. Open a card to read it or start a new note in Edit mode. Use **Edit / View** to preview your current draft without forcing a save. The formatting toolbar stays visible as you write. On smaller screens, open **More formatting** for images, tables, code blocks and dividers. The back arrow returns to the grid or the chat you came from.
 
 In **Edit**, the last two toolbar buttons switch between **Rich text** and **Source mode**. Use Source mode to type or paste Markdown directly. **View** and Chat both render tables, inline math (`$x^2$`), display math (`$$x^2$$`) and fenced code blocks. Add a language such as `python` after the opening fence for highlighting. Use `mermaid` to draw a diagram. **Source** reveals its definition, and the copy button copies the original code. If a diagram cannot render, Finch shows the source.
-
-Notes and Chat start with the compact player. Use **Expand player** to see the waveform. Finch remembers this choice separately from Transcript for the current session.
 
 Use **Save** or the save shortcut to keep changes manually. With autosave off, leaving an edited note offers **Save**, **Discard** or **Keep editing**. If saving fails, choose **Retry save**. Use the note’s **⋯** menu to export or delete it.
 
@@ -44,7 +52,7 @@ AI notes require a transcript. Review the active language model profile before s
 
 Choose **Settings → Notes → Manage note templates** or **Notes → New note → Choose a template**. Browse meeting summaries, action items, key decisions, follow-up emails, project updates, interview insights, study notes and open questions. You can browse and edit templates without a language model profile.
 
-Select **New template** or duplicate an existing template. Give it a name and describe who will read the note, what to include and how to organize it. If the instructions are blank, **Use example prompt** inserts a meeting handoff you can adapt. Finch appends the transcript automatically. Place `{{TRANSCRIPT}}` once in the instructions to position it yourself. **Save template** adds it to **My templates** on this computer. You can edit or delete your copies without changing existing notes.
+Select **New template** or duplicate an existing template. Give it a name and describe who will read the note, what to include and how to organize it. If the instructions are blank, **Use example prompt** inserts a meeting handoff you can adapt. Finch appends the transcript or, for a long recording, the findings from each batch. Place `{{TRANSCRIPT}}` once in the instructions to position this material yourself. **Save template** adds it to **My templates** on this computer. You can edit or delete your copies without changing existing notes.
 
 ### Preferences and exports
 
@@ -60,15 +68,31 @@ Search Settings for a term like “tokens”, “certificate” or “folder” 
 
 ## Ask about a recording
 
-Open **Chat** and type a question or pick a suggestion to edit. Press Enter to send or Shift+Enter to add a line. Finch needs a saved transcript or at least one note with text. Choose a language model profile under **Settings → Language models**. Check the model and destination by the send button.
+Open **Chat** and type a question or pick a suggestion to edit. Press Enter to send or Shift+Enter to add a line. Start with a saved transcript, note or side note, or explicitly attach a draft. Choose a language model profile under **Settings → Language models**. Check the model and destination by the send button.
 
-Review **What Finch sends** in **Settings → Language models**. Sending a question starts the request immediately. Each request sends the full saved transcript, all saved notes with text, your question and the most recent completed turns that fit since the sources last changed. Earlier turns stay in your chat history. If the sources and question alone exceed the context budget, Finch asks you to adjust the model settings before sending. Chat excludes audio, unsaved drafts and other conversations. If you switch providers, the new provider receives the relevant history when you send your next question. If the model rejects the input length, start a new chat or choose a model with a larger context window.
+Type `@` to find a saved note from this recording. Filter by title, use the arrow keys and press Enter to attach the note. Press Escape to dismiss the picker. You can attach several notes or remove one with ×. A mention prioritizes that note and leaves other sources in scope. To edit a note, focus it and use the edit action.
+
+Check **What Finch sends** in **Settings → Language models**. Chat starts with your question, source metadata and recent completed exchanges from the same source revision. The model can request relevant transcript passages, notes and annotations through local read-only tools. Explicitly targeting a draft or selection includes its text. Chat excludes audio and other conversations. Switching providers can send recent history to the new provider.
+
+Use the source menu below the message to choose **Transcript only**, **Notes only** (including side notes and their quotes), or just the focused note, selection or segment. A focused segment includes its side note. Narrowing the scope excludes history. Remove note references before switching to a restricted scope that excludes them.
+
+Expand **Source activity** to see reads during this session. **Local retrieval** means Finch selected excerpts locally for the configured model. This can miss related passages that use different words. Complete reviews and AI notes can send all permitted content in batches. Multiple requests can increase processing time and cost. **Stop** cancels remaining work.
 
 When the model sends visible reasoning, **Thinking** opens as it streams and folds when the answer starts. Select it to review the text later. Finch saves it locally with the chat and excludes it from follow-up requests, copied answers and note drafts. Models that only return an answer skip this section.
 
 Use **Copy answer** to copy the reply with readable source labels. **Stop** keeps the partial reply visible. **Retry** sends the question again. If a retry also fails, you can still copy the previous partial answer. Incomplete answers stay out of future prompts.
 
 Select **Create note** under a completed reply to open a draft with the question as its title and the reply as Markdown. This makes no new model request. You can preview the draft and go back to Chat without changing the recording. **Save** keeps it immediately. Once you edit it, your usual autosave setting applies. Saving a new note changes the sources for future questions, which can disable links in earlier replies.
+
+### Review AI edits
+
+Use the **Ask AI** menu in a note to rewrite, expand, shorten, reorganize or proofread it. Highlight text first to work on a passage. For precise replacement, select a unique passage that matches the underlying Markdown. You can also translate, explain or convert a passage to a table. Review the attached context in Chat and add instructions before sending.
+
+Choose **New note** in Chat to draft a document. Choose **Recap** to turn annotated moments into a note with citations for decisions, tasks, owners and open questions. You can ask for several side notes in one message, for example “Add a side note at each mention of a launch deadline.”
+
+Review each proposal. **Accept** opens a new draft or updates the focused note according to your autosave preference. **Save side note** explicitly saves that annotation. **Reject** leaves your work alone. Use **Undo** in the confirmation to reverse a change while its target is unchanged. **Insert** places a regular answer at the cursor in an open editor. **Append** adds it at the end.
+
+If you change the target while a reply streams, request a fresh edit. A model may send an ordinary answer instead of a usable edit. Only completed, valid proposals can be applied. After you restart Finch, earlier proposals are available as previews in history. Ask again to edit against current sources.
 
 ### Check a citation
 
@@ -78,7 +102,7 @@ For a question like “What did June say about Import?”, name the speaker in *
 - Select a **Note** citation to read the saved note. A transcript without timing can be previewed but has no playback link.
 - If the answer shows **Sources changed**, Finch has disabled the old links. Ask again to use the current transcript and notes.
 
-A model may return plain text such as `[[T1],[T2],[T3]]`. Each `T` number refers to a transcript segment in order, starting at 1. Under **Transcript**, select **All** if a speaker filter is active, then click the corresponding row’s timestamp. An `N` number refers to a saved note. You can also ask the model to cite each source separately, like `[[T1]] [[T2]] [[T3]]`. Check the words yourself before quoting them.
+A model may return plain text such as `[[T1],[T2],[T3]]`. Each `T` number refers to a transcript segment in order, starting at 1. Under **Transcript**, select **All** if a speaker filter is active, then click the corresponding row’s timestamp. An `N` number refers to a saved note and an `S` number refers to a side note. You can also ask the model to cite each source separately, like `[[T1]] [[T2]] [[T3]]`. Check the words yourself before quoting them.
 
 ### Manage chat tabs
 
@@ -98,7 +122,9 @@ Open **Settings → Shortcuts** to search the list. With a chat tab focused, pre
 | Import | ⌘ O | Ctrl O |
 | Search recording titles | ⌘ F | Ctrl F |
 | Settings | ⌘ , | Ctrl , |
-| Save a note | ⌘ S | Ctrl S |
+| Toggle Chat | ⌘ J | Ctrl J |
+| Annotate the focused or playing transcript segment | ⌘ Shift M | Ctrl Shift M |
+| Save a note or side note | ⌘ S | Ctrl S |
 | Switch between Edit and View | ⌘ Shift E | Ctrl Shift E |
 
 Outside interactive controls, press Space to play or pause and the left or right arrow to skip 15 seconds.

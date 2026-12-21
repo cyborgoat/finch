@@ -357,6 +357,7 @@ mod tests {
                 text: "test transcript".into(),
                 ..Default::default()
             },
+            side_notes: vec![],
             notes: vec![],
             job: None,
         })
@@ -414,6 +415,7 @@ mod tests {
                 text: "Transcript".into(),
                 ..Default::default()
             },
+            side_notes: vec![],
             notes: vec![Note {
                 id: uid(),
                 title: "Notes".into(),
@@ -428,6 +430,7 @@ mod tests {
             .start_turn(
                 &item.id,
                 chat::Active {
+                    mentions: vec![],
                     thread: String::new(),
                     request: "turn".into(),
                     retry: None,

@@ -3,7 +3,24 @@ import { createContext, useContext, useCallback } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 export type AudioData = { file: string; duration: number; peaks: number[] }
+export type CaptureSource = "microphone" | "system"
+export type CaptureStatus = {
+  elapsed: number
+  paused: boolean
+  peak: number
+  // null means the source was not selected when recording started.
+  muted: Record<CaptureSource, boolean | null>
+}
 export type Note = { id: string; title: string; body: string; model: string }
+export type SideNote = {
+  id: string
+  row: number | null
+  start: number
+  end: number
+  quote: string
+  body: string
+  replaced: boolean
+}
 export type Job = {
   kind: string
   status: "running" | "completed" | "cancelled" | "failed"
@@ -34,6 +51,7 @@ export type Summary = {
 export type RecordingData = Omit<Summary, "ready" | "audio"> & {
   audio: AudioData
   notes: Note[]
+  side_notes: SideNote[]
   transcript: { text: string; language: string | null; segments: Segment[] }
 }
 export const contextWindows = ["32K", "64K", "128K", "256K"] as const
@@ -46,8 +64,10 @@ export type Config = {
   url: string
   unverified_tls_url: string | null
   model: string
-  context_window: (typeof contextWindows)[number]
+  thinking_effort: "auto" | "low" | "medium" | "high"
+  context_window: "auto" | (typeof contextWindows)[number]
   model_context_limit: number | null
+  model_output_limit: number | null
   max_output_tokens: number | null
   legacy_max_tokens: boolean
   keyed: boolean
@@ -107,10 +127,22 @@ export type DataFolder = {
 }
 type Id = { id: string }
 type Connection = { kind: Category; config: Config; key: string | null }
+export type Mention = Pick<Note, "id" | "title">
+export type Activity = {
+  can_replace_focus?: boolean
+  action: string
+  detail: string
+  count: number
+  total: number
+}
 export type ChatDelta =
   | { kind: "start" }
   | { kind: "thinking" | "answer"; text: string }
+  | { kind: "activity"; text: Activity }
+export type ChatScope = "all" | "transcript" | "notes" | "focus"
 export type ChatTurn = {
+  mentions: Mention[]
+  activity?: Activity[]
   id: string
   question: string
   answer: string
@@ -151,6 +183,16 @@ type Commands = {
         request: string
         question: string
         retry?: string
+        mentions: string[]
+        recap: boolean
+        explicit_focus: boolean
+        scope: ChatScope
+        focus?: {
+          row?: string
+          note?: string
+          draft?: string
+          selection?: string
+        }
         profile: Config
       }
       delta: Channel<ChatDelta>
@@ -169,6 +211,17 @@ type Commands = {
   speaker: [Id & { old: string; name: string }, void]
   delete_recording: [Id, void]
   save_note: [Id & { note: Note }, string]
+  edit_side_note: [
+    Id & {
+      edit: {
+        previous?: SideNote
+        row?: number
+        segment?: Segment
+        body?: string
+      }
+    },
+    SideNote | null,
+  ]
   delete_note: [Id & { note: string }, void]
   import_audio: [{ path: string }, AudioData]
   save_audio: [{ file: string; title: string }, string]
@@ -192,10 +245,11 @@ type Commands = {
   ]
   enroll_voice: [{ file: string }, void]
   remove_voice: [void, void]
-  start_capture: [{ system: boolean }, void]
-  pause_capture: [{ paused: boolean }, void]
+  start_capture: [Record<CaptureSource, boolean>, CaptureStatus]
+  pause_capture: [{ paused: boolean }, CaptureStatus]
+  set_capture_muted: [{ source: CaptureSource; muted: boolean }, CaptureStatus]
   stop_capture: [void, AudioData]
-  meter: [void, [number, number, boolean]]
+  meter: [void, CaptureStatus]
   float_recorder: [void, boolean]
   process: [Id & { kind: string; profile?: Config }, void]
   cancel: [Id, void]
@@ -204,7 +258,11 @@ type Commands = {
   delete_profile: [Id & { kind: Category }, Settings]
   test_config: [
     Connection,
-    { warning: string | null; context_limit: number | null },
+    {
+      warning: string | null
+      context_limit: number | null
+      output_limit: number | null
+    },
   ]
 }
 export function call<K extends keyof Commands>(
@@ -275,6 +333,27 @@ export function providerMessage(
   message: string,
   t: ReturnType<typeof useText>,
 ) {
+  if (message === "A referenced note is no longer available.")
+    return t(message, "引用的笔记已不可用，请移除后重试。")
+  if (message === "Switch to a scope that includes notes.")
+    return t(message, "请切换到包含笔记的来源范围。")
+  if (message === "Could not condense the recording within the model limit.")
+    return t(message, "无法在模型限制内合并录音摘要。")
+  if (message === "Invalid tool arguments." || message === "Invalid tool call.")
+    return t(
+      "The model requested an invalid read. Retry or switch models.",
+      "模型请求的读取操作无效。请重试或切换模型。",
+    )
+  const budget = /^chat-budget (\d+) (\d+) (\d+) (\d+) (\d+)$/.exec(message)
+  if (budget) {
+    const [sources, question, instructions, output, limit] = budget
+      .slice(1)
+      .map((n) => Number(n).toLocaleString())
+    return t(
+      `Estimated tokens exceed the ${limit} limit. Sources use ${sources}, your message ${question}, and instructions ${instructions}. Finch reserves ${output} for the reply. Narrow the sources or choose a larger context window.`,
+      `预计令牌数超出 ${limit} 上限。来源占 ${sources}，消息占 ${question}，指令占 ${instructions}，回复预留 ${output}。请缩小来源范围或选择更大的上下文窗口。`,
+    )
+  }
   if (message === "Connection closed before the reply finished.")
     return t(
       "The stream ended without confirming completion. Check your connection or gateway and retry.",

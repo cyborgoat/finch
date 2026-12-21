@@ -7,8 +7,9 @@ Paths are relative to the repository root. Start with the [architecture](archite
 | Area | Files |
 | --- | --- |
 | Window, library, selection and job events | [main.tsx](../src/desktop/main.tsx), [api.ts](../src/desktop/api.ts) |
-| Recording, import, edits and playback | [Capture.tsx](../src/desktop/Capture.tsx), [FloatingRecorder.tsx](../src/desktop/FloatingRecorder.tsx), [Player.tsx](../src/desktop/Player.tsx) |
+| Recording, import, edits and playback | [Capture.tsx](../src/desktop/Capture.tsx), [FloatingRecorder.tsx](../src/desktop/FloatingRecorder.tsx), [RecorderControls.tsx](../src/desktop/RecorderControls.tsx), [Player.tsx](../src/desktop/Player.tsx) |
 | Progress, transcript preview and speaker filters | [Progress.tsx](../src/desktop/Progress.tsx), [Transcript.tsx](../src/desktop/Transcript.tsx) |
+| Timestamped annotations and export | [SideNotes.tsx](../src/desktop/SideNotes.tsx), [side_notes.rs](../src-tauri/src/store/side_notes.rs) |
 | Settings, profiles and voice enrollment | [Settings.tsx](../src/desktop/Settings.tsx), [Profiles.tsx](../src/desktop/Profiles.tsx), [ModelGuide.tsx](../src/desktop/ModelGuide.tsx), [Voices.tsx](../src/desktop/Voices.tsx) |
 | Notes and Markdown editing | [Notes.tsx](../src/desktop/Notes.tsx), [MdxEditorCore.tsx](../src/components/documents/MdxEditorCore.tsx) |
 | Shared controls and appearance | [controls.tsx](../src/desktop/controls.tsx), [style.css](../src/desktop/style.css) |
@@ -26,6 +27,8 @@ Paths are relative to the repository root. Start with the [architecture](archite
 | [media.rs](../src-tauri/src/media.rs) | FFmpeg operations, staged audio, imports, edits and exports |
 | [profiles.rs](../src-tauri/src/profiles.rs) | Profile validation, selection, migration and credential management |
 | [providers.rs](../src-tauri/src/providers.rs) | HTTP formats, limits, retries, connection tests, job lifecycle and [note prompts](../src-tauri/prompts/) |
+| [providers/context.rs](../src-tauri/src/providers/context.rs) | Model limit discovery and request token budgets |
+| [providers/review.rs](../src-tauri/src/providers/review.rs) | Batch review and note synthesis |
 | [providers/pipeline.rs](../src-tauri/src/providers/pipeline.rs) | Chunk planning, orchestration, ordered previews, checkpoint reuse and timings |
 | [alignment.rs](../src-tauri/src/alignment.rs) | Qwen output cleanup, response timing, speaker overlap and estimated splits |
 | [speakers.rs](../src-tauri/src/speakers.rs) | Local segmentation, clustering, enrollment, voice matching and WAV slicing |
@@ -34,7 +37,11 @@ Paths are relative to the repository root. Start with the [architecture](archite
 
 ## Recording chat
 
-[Chat.tsx](../src/desktop/Chat.tsx) renders messages and citations with [shadcn/ui components](../src/components/ui/). [ChatWorkspace.tsx](../src/desktop/ChatWorkspace.tsx) renders open tabs and searchable history. [chatTabs.ts](../src/desktop/chatTabs.ts) restores tab order and selection. [chatSession.ts](../src/desktop/chatSession.ts) manages drafts and streamed replies. [providers/chat.rs](../src-tauri/src/providers/chat.rs) assembles evidence and reads model responses. [store/chat.rs](../src-tauri/src/store/chat.rs) owns the local conversation tables and source revisions.
+[Chat.tsx](../src/desktop/Chat.tsx) renders messages and citations with [shadcn/ui components](../src/components/ui/). [ChatWorkspace.tsx](../src/desktop/ChatWorkspace.tsx) renders open tabs and searchable history. [chatTabs.ts](../src/desktop/chatTabs.ts) restores tab order and selection. [chatSession.ts](../src/desktop/chatSession.ts) manages drafts and streamed replies. [ChatPrompt.tsx](../src/desktop/ChatPrompt.tsx) handles note references and read activity.
+
+[Assistant.tsx](../src/desktop/Assistant.tsx) connects the sidebar to the current editor. [proposals.ts](../src/desktop/proposals.ts) validates changes before [ChangeReview.tsx](../src/desktop/ChangeReview.tsx) offers them for review.
+
+[providers/chat.rs](../src-tauri/src/providers/chat.rs) scopes the recording and streams replies. [agent.rs](../src-tauri/src/providers/chat/agent.rs) coordinates tool calls against the read-only [recording index](../src-tauri/src/providers/chat/library.rs). [store/chat.rs](../src-tauri/src/store/chat.rs) owns the local conversation tables and source revisions.
 
 ## Packaging
 

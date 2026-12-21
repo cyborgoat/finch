@@ -78,15 +78,17 @@ If supported by your provider, select `verbose_json` for timestamps, `diarized_j
 
 In **Settings → Language models**, Finch defaults to OpenAI Chat Completions and appends `/chat/completions` to the base URL. For the native Anthropic API, select **API format → Anthropic Messages** and enter `https://api.anthropic.com`. Finch appends `/v1/messages`.
 
-Select **Edit** beside a profile to set its **Context window**. New and existing profiles start at **32K**. Choose **64K**, **128K** or **256K** if the model and server support it. **Test connection** checks for a known model limit and narrows the choices when one is available. If the limit is unknown, check your server configuration. Select **Save changes** to keep the setting.
+New language profiles use **Auto** for **Context window (tokens)**, **Max output tokens** and **Thinking effort**. To change these, select **Edit** and expand **Advanced settings** below the API key and privacy notice. Select **Reset to Auto** and **Save changes** to restore all three defaults. Finch checks for missing limits on first use. **Test connection** checks immediately and shows available limits. Save changes to keep those values.
 
-Finch estimates how much input and output fit together. Increasing this setting does not resize the model on your server. For a local model, check [Ollama context settings](local-ollama.md#optional-longer-context-for-notes-and-chat).
+Auto uses the full detected context window, including sizes above 262,144 tokens. When the limit is unknown, Finch estimates a 262,144-token budget. This does not change your server configuration. For local models, check [Ollama context settings](local-ollama.md#optional-longer-context-for-notes-and-chat).
 
-To adjust reply length, under **Max output tokens**, choose a preset or enter a custom positive whole number. Select **Save changes**. This applies to future chat replies and AI notes. **Auto** leaves the limit to the OpenAI-compatible server. Anthropic Messages defaults to 4,096 tokens. Your provider can enforce a lower limit or reject a request that exceeds the model’s capacity.
+For Chat and AI notes, Auto uses the reported maximum output that fits after input. If the server does not publish a maximum, OpenAI-compatible servers choose the reply limit and Anthropic Messages uses a fallback of 4,096 tokens. Set a smaller ceiling to control cost or enter a custom limit if your provider's default cuts replies short. Internal tool selection and intermediate summaries use smaller budgets.
 
-For an OpenAI-compatible gateway that requires `max_tokens`, choose a specific limit, then select **Advanced compatibility → Output limit parameter → max_tokens (legacy)**. Finch otherwise sends explicit limits as `max_completion_tokens` for OpenAI Chat Completions.
+**Thinking effort** leaves reasoning up to the model by default. Select **Low**, **Medium** or **High** only when supported by your model and gateway. Thinking can use part of the reply budget.
 
-To [ask a question about a recording](features.md#ask-about-a-recording), open **Chat** and check the destination beside the send button. The **What Finch sends** notice under **Settings → Language models** explains what each service receives. Transcription, note generation and chat start when you select the action, without a separate confirmation. Chat sends the saved transcript, nonempty notes, your question and relevant turns from that conversation. Switching models can send those earlier turns to the new provider.
+For an OpenAI-compatible gateway that requires `max_tokens`, select **Advanced settings → Output limit parameter → max_tokens (legacy)**. Finch otherwise sends explicit limits as `max_completion_tokens` for OpenAI Chat Completions.
+
+To [ask a question about a recording](features.md#ask-about-a-recording), open **Chat** and check the destination beside the send button. The **What Finch sends** notice under **Settings → Language models** explains what each service receives. Transcription, note generation and chat start when you select the action, without a separate confirmation. Chat sends the question, source metadata and relevant history. It can then request excerpts from the selected sources. Type `@` to prioritize a saved note. Comprehensive reviews can send all permitted sources in batches and incur multiple API charges. Switching models can send those earlier turns to the new provider.
 
 ## Test and save
 
@@ -114,7 +116,7 @@ If **Test connection** fails, use **Copy details** in the profile editor. The re
 
 ## Build and test
 
-From the repository root, run `npm run lint` and `npm run build`. Run `node scripts/sidecar.mjs` before `cargo test --locked --manifest-path src-tauri/Cargo.toml`. The provider test binds to a temporary loopback port and needs no real credentials.
+From the repository root, run `npm run lint`, `npm test` and `npm run build`. Run `node scripts/sidecar.mjs` before `cargo test --locked --manifest-path src-tauri/Cargo.toml`. The provider test binds to a temporary loopback port and needs no real credentials.
 
 The two ONNX files are included in the repository. The build verifies their checksums before packaging. The first Cargo build downloads the matching static sherpa-onnx runtime. For an offline native build, provide its release archive through `SHERPA_ONNX_ARCHIVE_DIR`.
 

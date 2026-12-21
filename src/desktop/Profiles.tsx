@@ -149,18 +149,28 @@ function LastTest({ result }: { result?: TestResult }) {
   )
 }
 
-// Providers may describe 128K as either 128,000 or 131,072 tokens.
-// The backend always caps the budget at the exact detected limit.
-function availableWindows(limit: number | null) {
-  return contextWindows.filter(
-    (size) => size === "32K" || !limit || parseInt(size) * 1000 <= limit,
-  )
+// Keep the saved preset IDs, but display the exact budget used by Rust.
+function presetTokens(size: (typeof contextWindows)[number]) {
+  return parseInt(size, 10) * 1024
 }
-function contextSize(profile: Config) {
+function availableWindows(limit: number | null) {
+  if (!limit) return contextWindows
+  // The first preset at or above the model limit represents that exact limit.
+  const last = contextWindows.findIndex((size) => presetTokens(size) >= limit)
+  return last < 0 ? contextWindows : contextWindows.slice(0, last + 1)
+}
+function autoLabel(limit: number | null, t: ReturnType<typeof useText>) {
+  return limit
+    ? t(`Auto (${limit.toLocaleString()})`, `自动（${limit.toLocaleString()}）`)
+    : t("Auto", "自动")
+}
+function contextLabel(profile: Config, t: ReturnType<typeof useText>) {
+  const size = profile.context_window
+  if (size === "auto") return autoLabel(profile.model_context_limit, t)
   return Math.min(
-    parseInt(profile.context_window) * 1024,
+    presetTokens(size),
     profile.model_context_limit ?? Infinity,
-  )
+  ).toLocaleString()
 }
 const tokenPresets = [4096, 8192, 16384, 32768]
 const blank: Config = {
@@ -170,7 +180,9 @@ const blank: Config = {
   url: "",
   unverified_tls_url: null,
   model: "",
-  context_window: "32K",
+  context_window: "auto",
+  thinking_effort: "auto",
+  model_output_limit: null,
   model_context_limit: null,
   max_output_tokens: null,
   legacy_max_tokens: false,
@@ -249,14 +261,14 @@ function PrivacyNotice({ kind }: { kind: Category }) {
           <>
             <p>
               {t(
-                "AI notes send the transcript, template and writing preferences to the active model.",
-                "生成 AI 笔记时，Finch 会将转写文本、模板和写作偏好发送给当前模型。",
+                "AI notes send your template, writing preferences and transcript to the active model. Long recordings are reviewed in batches.",
+                "生成 AI 笔记时，会将模板、写作偏好和转写文本发送给当前模型。长录音会分批处理。",
               )}
             </p>
             <p>
               {t(
-                "Chat sends the saved transcript and notes, your question and relevant chat history. Switching providers sends that context to the new provider on your next question.",
-                "对话会发送已保存的转写文本和笔记、你的问题及相关对话历史。切换服务后，下次提问时这些内容会发送给新服务。",
+                "Chat sends your question, source metadata and recent history, then reads relevant excerpts within your chosen scope. Narrowing sources excludes history. Mentions prioritize saved notes. Targeting a draft or selection includes its text. Full reviews can send all allowed content over multiple requests. Switching providers sends future requests to the new provider.",
+                "对话会发送问题、来源概况和近期历史，再按需读取所选范围内的片段。缩小范围后不发送历史。@ 引用的已保存笔记优先读取。指定草稿或选区也会发送其内容。完整回顾可能分多次发送全部允许的内容。切换服务后，后续请求将发送给新服务。",
               )}
             </p>
           </>
@@ -326,7 +338,10 @@ export function Connection({
     set({
       ...draft,
       ...patch,
-      ...(changedModel && { model_context_limit: null }),
+      ...(changedModel && {
+        model_context_limit: null,
+        model_output_limit: null,
+      }),
     })
     setKey(value)
   }
@@ -336,16 +351,13 @@ export function Connection({
     (!/^\d+$/.test(customTokens) ||
       Number(customTokens) < 1 ||
       Number(customTokens) > 4294967295)
-  const outputTooLarge =
-    !speech &&
-    !invalidLimit &&
-    (draft.max_output_tokens ?? (draft.protocol === "anthropic" ? 4096 : 0)) >=
-      contextSize(draft)
   const dirty =
     key !== null ||
     invalidLimit ||
+    draft.thinking_effort !== saved.thinking_effort ||
     draft.context_window !== saved.context_window ||
     draft.model_context_limit !== saved.model_context_limit ||
+    draft.model_output_limit !== saved.model_output_limit ||
     draft.max_output_tokens !== saved.max_output_tokens ||
     draft.legacy_max_tokens !== saved.legacy_max_tokens ||
     draft.name !== saved.name ||
@@ -396,8 +408,7 @@ export function Connection({
       if (!(await confirm(msg, { kind: "warning" }))) return
     }
     const testing = action === "test" || action === "continue"
-    if ((testing || action === "save") && (invalidLimit || outputTooLarge))
-      return false
+    if ((testing || action === "save") && invalidLimit) return false
     const started = performance.now()
     function finishTest(ok: boolean) {
       const result = {
@@ -419,19 +430,27 @@ export function Connection({
             ? { ...draft, unverified_tls_url: baseUrl }
             : draft
         if (action === "continue") set(config)
-        const { warning, context_limit } = await call("test_config", {
-          kind,
-          config,
-          key,
-        })
-        if (!speech && !warning && context_limit) {
-          const sizes = availableWindows(context_limit)
+        const { warning, context_limit, output_limit } = await call(
+          "test_config",
+          {
+            kind,
+            config,
+            key,
+          },
+        )
+        if (!speech && !warning && (context_limit || output_limit)) {
+          const sizes = availableWindows(
+            context_limit ?? config.model_context_limit,
+          )
           set({
             ...config,
-            model_context_limit: context_limit,
-            context_window: sizes.includes(config.context_window)
-              ? config.context_window
-              : sizes[sizes.length - 1],
+            model_context_limit: context_limit ?? config.model_context_limit,
+            model_output_limit: output_limit ?? config.model_output_limit,
+            context_window:
+              config.context_window === "auto" ||
+              sizes.includes(config.context_window)
+                ? config.context_window
+                : sizes[sizes.length - 1],
           })
         }
         finishTest(!warning)
@@ -455,7 +474,13 @@ export function Connection({
                       `${context_limit.toLocaleString()} context tokens`,
                       `上下文上限 ${context_limit.toLocaleString()} 个令牌`,
                     )
-                  : t("Context limit unknown", "上下文上限未知")),
+                  : t("Context limit unknown", "上下文上限未知")) +
+                (output_limit
+                  ? t(
+                      ` · ${output_limit.toLocaleString()} output tokens`,
+                      ` · 输出上限 ${output_limit.toLocaleString()} 个令牌`,
+                    )
+                  : ""),
           })
         }
         return
@@ -537,24 +562,17 @@ export function Connection({
                       {!speech && (
                         <>
                           {" "}
-                          ·{" "}
-                          {contextSize(profile) < 32000
-                            ? contextSize(profile).toLocaleString()
-                            : profile.context_window}{" "}
-                          {t("context", "上下文")}
+                          · {contextLabel(profile, t)} {t("context", "上下文")}
+                          {" · "}
+                          {profile.max_output_tokens
+                            ? Math.min(
+                                profile.max_output_tokens,
+                                profile.model_output_limit ?? Infinity,
+                              ).toLocaleString()
+                            : autoLabel(profile.model_output_limit, t)}{" "}
+                          {t("max output", "最大输出")}
                         </>
                       )}
-                      {!speech &&
-                        !profile.max_output_tokens &&
-                        (profile.protocol === "anthropic"
-                          ? t(" · 4,096 output", " · 输出 4,096")
-                          : t(" · Auto output", " · 自动输出"))}
-                      {!speech &&
-                        profile.max_output_tokens &&
-                        t(
-                          ` · ${profile.max_output_tokens.toLocaleString()} output`,
-                          ` · 输出 ${profile.max_output_tokens.toLocaleString()}`,
-                        )}
                       {speech &&
                         (profile.mode === "fast"
                           ? t(" · Fast", " · 快速")
@@ -605,6 +623,7 @@ export function Connection({
                       credential: null,
                       unverified_tls_url: null,
                       model_context_limit: null,
+                      model_output_limit: null,
                     })
                   }}
                 >
@@ -668,7 +687,7 @@ export function Connection({
           />
         )}
       </div>
-      <h3>{speech ? t("Transcription", "转写") : t("Generation", "生成")}</h3>
+      {speech && <h3>{t("Transcription", "转写")}</h3>}
       <div className="row profileIdentity">
         <label>
           {t("Model ID", "模型 ID")}
@@ -686,62 +705,7 @@ export function Connection({
           />
         </label>
       </div>
-      {!speech && (
-        <div className="row profileIdentity">
-          <Picker<Config["context_window"]>
-            label={t("Context window", "上下文窗口")}
-            showLabel
-            value={draft.context_window}
-            options={availableWindows(draft.model_context_limit).map(
-              (size) =>
-                [
-                  size,
-                  size !== "32K"
-                    ? size
-                    : draft.model_context_limit &&
-                        draft.model_context_limit < 32000
-                      ? t(
-                          `${draft.model_context_limit.toLocaleString()} (model limit)`,
-                          `${draft.model_context_limit.toLocaleString()}（模型上限）`,
-                        )
-                      : t("32K (default)", "32K（默认）"),
-                ] as const,
-            )}
-            onChange={(context_window) => update({ context_window })}
-          />
-          <Picker
-            label={t("Max output tokens", "最大输出令牌数")}
-            showLabel
-            value={
-              customTokens !== null
-                ? "custom"
-                : String(draft.max_output_tokens ?? "auto")
-            }
-            options={[
-              [
-                "auto",
-                draft.protocol === "anthropic"
-                  ? t("Default (4,096)", "默认（4,096）")
-                  : t("Auto (provider default)", "自动（服务商默认值）"),
-              ],
-              ...tokenPresets.map(
-                (n) => [String(n), n.toLocaleString()] as const,
-              ),
-              ["custom", t("Custom", "自定义")],
-            ]}
-            onChange={(choice) => {
-              setCustomTokens(choice === "custom" ? "" : null)
-              update({
-                max_output_tokens:
-                  choice === "auto" || choice === "custom"
-                    ? null
-                    : Number(choice),
-              })
-            }}
-          />
-        </div>
-      )}
-      {speech ? (
+      {speech && (
         <>
           <div className="row">
             <Picker<Config["mode"]>
@@ -778,83 +742,6 @@ export function Connection({
                   "启用说话人区分后逐段转写，可能耗时更长并增加 API 用量。",
                 )}
           </p>
-        </>
-      ) : (
-        <>
-          {customTokens !== null && (
-            <label>
-              {t("Custom limit", "自定义上限")}
-              <input
-                autoFocus
-                inputMode="numeric"
-                placeholder="8192"
-                value={customTokens}
-                aria-invalid={invalidLimit}
-                onChange={(e) => {
-                  const text = e.target.value
-                  setCustomTokens(text)
-                  update({ max_output_tokens: Number(text) })
-                }}
-              />
-            </label>
-          )}
-          {invalidLimit ? (
-            <small role="alert" className="danger">
-              {t(
-                "Enter a positive whole number within your model’s limit.",
-                "请输入模型支持范围内的正整数。",
-              )}
-            </small>
-          ) : outputTooLarge ? (
-            <small role="alert" className="danger">
-              {t(
-                "Leave room for the input. Lower Max output tokens or choose a larger supported context window.",
-                "请为输入预留空间。降低最大输出令牌数，或选择模型支持的更大上下文窗口。",
-              )}
-            </small>
-          ) : (
-            <small>
-              {t(
-                "Context covers the input and reply for Chat and AI notes.",
-                "对话和 AI 笔记的上下文包括输入和回复。",
-              )}{" "}
-              {draft.model_context_limit
-                ? t(
-                    `Detected model limit of ${draft.model_context_limit.toLocaleString()} tokens. Finch will use up to ${contextSize(draft).toLocaleString()}.`,
-                    `检测到模型上限为 ${draft.model_context_limit.toLocaleString()} 个令牌。Finch 最多使用 ${contextSize(draft).toLocaleString()} 个。`,
-                  )
-                : t(
-                    "Choose a size your server supports. Use Test connection to check its limit.",
-                    "请选择服务器支持的大小。测试连接时将尝试检测模型上限。",
-                  )}
-            </small>
-          )}
-          {draft.protocol === "openai" &&
-            draft.max_output_tokens !== null &&
-            !invalidLimit && (
-              <details>
-                <summary>{t("Advanced compatibility", "高级兼容设置")}</summary>
-                <Picker
-                  label={t("Output limit parameter", "输出上限参数")}
-                  showLabel
-                  value={
-                    draft.legacy_max_tokens
-                      ? "max_tokens"
-                      : "max_completion_tokens"
-                  }
-                  onChange={(field) =>
-                    update({ legacy_max_tokens: field === "max_tokens" })
-                  }
-                  options={[
-                    ["max_completion_tokens", "max_completion_tokens"],
-                    [
-                      "max_tokens",
-                      t("max_tokens (legacy)", "max_tokens（旧版）"),
-                    ],
-                  ]}
-                />
-              </details>
-            )}
         </>
       )}
       <h3>{t("Connection", "连接")}</h3>
@@ -945,6 +832,195 @@ export function Connection({
         {t("API usage may incur charges.", "可能产生 API 费用。")}
       </small>
       <PrivacyNotice kind={kind} />
+      {!speech && (
+        <details className="modelAdvanced">
+          <summary>
+            {t("Advanced settings", "高级设置")}
+            {invalidLimit && (
+              <small className="danger">
+                {t("Check output limit", "请检查输出上限")}
+              </small>
+            )}
+          </summary>
+          <div className="stack">
+            <div className="row profileIdentity">
+              <Picker<Config["context_window"]>
+                label={t("Context window (tokens)", "上下文窗口（令牌数）")}
+                title={
+                  draft.context_window === "auto" && !draft.model_context_limit
+                    ? t(
+                        "If the model limit is unknown, Finch budgets 262,144 tokens.",
+                        "若无法检测模型上限，上下文按 262,144 个令牌估算。",
+                      )
+                    : undefined
+                }
+                showLabel
+                value={draft.context_window}
+                options={[
+                  ["auto", autoLabel(draft.model_context_limit, t)],
+                  ...availableWindows(draft.model_context_limit).map(
+                    (size) =>
+                      [
+                        size,
+                        contextLabel({ ...draft, context_window: size }, t),
+                      ] as const,
+                  ),
+                ]}
+                onChange={(context_window) => update({ context_window })}
+              />
+              <Picker
+                label={t("Max output tokens", "最大输出令牌数")}
+                title={
+                  draft.max_output_tokens === null && !draft.model_output_limit
+                    ? draft.protocol === "anthropic"
+                      ? t(
+                          "If the limit is unknown, Finch requests up to 4,096 tokens.",
+                          "若无法检测输出上限，Finch 最多请求 4,096 个令牌。",
+                        )
+                      : t(
+                          "If the limit is unknown, the server decides.",
+                          "若无法检测输出上限，由服务商决定。",
+                        )
+                    : undefined
+                }
+                showLabel
+                value={
+                  customTokens !== null
+                    ? "custom"
+                    : String(draft.max_output_tokens ?? "auto")
+                }
+                options={[
+                  ["auto", autoLabel(draft.model_output_limit, t)],
+                  ...tokenPresets.map(
+                    (n) => [String(n), n.toLocaleString()] as const,
+                  ),
+                  ["custom", t("Custom", "自定义")],
+                ]}
+                onChange={(choice) => {
+                  setCustomTokens(choice === "custom" ? "" : null)
+                  update({
+                    max_output_tokens:
+                      choice === "auto" || choice === "custom"
+                        ? null
+                        : Number(choice),
+                  })
+                }}
+              />
+            </div>
+            {customTokens !== null && (
+              <label>
+                {t("Custom limit", "自定义上限")}
+                <input
+                  autoFocus
+                  inputMode="numeric"
+                  placeholder="8192"
+                  value={customTokens}
+                  aria-invalid={invalidLimit}
+                  onChange={(e) => {
+                    const text = e.target.value
+                    setCustomTokens(text)
+                    update({ max_output_tokens: Number(text) })
+                  }}
+                />
+              </label>
+            )}
+            {invalidLimit ? (
+              <small role="alert" className="danger">
+                {t(
+                  "Enter a positive whole number within your model’s limit.",
+                  "请输入模型支持范围内的正整数。",
+                )}
+              </small>
+            ) : (
+              <small>
+                {t(
+                  "Auto uses the model’s limits. Input and reply share the context window.",
+                  "自动模式采用模型上限。输入和回复共用上下文窗口。",
+                )}{" "}
+                {((draft.context_window === "auto" &&
+                  !draft.model_context_limit) ||
+                  (draft.max_output_tokens === null &&
+                    !draft.model_output_limit)) &&
+                  t(
+                    "Finch checks on first use or when you test the connection.",
+                    "首次使用或测试连接时自动检测。",
+                  )}
+                {draft.model_output_limit &&
+                draft.max_output_tokens &&
+                draft.max_output_tokens > draft.model_output_limit
+                  ? t(
+                      ` Output is capped at ${draft.model_output_limit.toLocaleString()} tokens by the model.`,
+                      ` 模型输出上限为 ${draft.model_output_limit.toLocaleString()} 个令牌。`,
+                    )
+                  : null}
+                {(draft.context_window !== "auto" ||
+                  draft.max_output_tokens !== null ||
+                  draft.thinking_effort !== "auto") && (
+                  <>
+                    {" "}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        setCustomTokens(null)
+                        update({
+                          context_window: "auto",
+                          max_output_tokens: null,
+                          thinking_effort: "auto",
+                        })
+                      }}
+                    >
+                      {t("Reset to Auto", "恢复自动设置")}
+                    </button>
+                  </>
+                )}
+              </small>
+            )}
+
+            <div className="row profileIdentity">
+              <Picker<Config["thinking_effort"]>
+                label={t("Thinking effort", "思考强度")}
+                showLabel
+                value={draft.thinking_effort}
+                onChange={(thinking_effort) => update({ thinking_effort })}
+                options={[
+                  ["auto", t("Auto", "自动")],
+                  ["low", t("Low", "低")],
+                  ["medium", t("Medium", "中")],
+                  ["high", t("High", "高")],
+                ]}
+              />
+              {draft.protocol === "openai" && (
+                <Picker
+                  label={t("Output limit parameter", "输出上限参数")}
+                  showLabel
+                  value={
+                    draft.legacy_max_tokens
+                      ? "max_tokens"
+                      : "max_completion_tokens"
+                  }
+                  onChange={(field) =>
+                    update({ legacy_max_tokens: field === "max_tokens" })
+                  }
+                  options={[
+                    ["max_completion_tokens", "max_completion_tokens"],
+                    [
+                      "max_tokens",
+                      t("max_tokens (legacy)", "max_tokens（旧版）"),
+                    ],
+                  ]}
+                />
+              )}
+            </div>
+            <small>
+              {t(
+                "Auto leaves thinking effort to the model. Only choose a level if your provider supports it.",
+                "自动模式由模型决定思考强度。仅在服务商支持时选择具体等级。",
+              )}
+            </small>
+          </div>
+        </details>
+      )}
       <div className="profileActions">
         {busy !== "test" && !message.test && !message.text && (
           <LastTest result={tested} />
@@ -985,17 +1061,14 @@ export function Connection({
             </button>
           )}
           <button onClick={() => void back()}>{t("Cancel", "取消")}</button>
-          <button
-            disabled={invalidLimit || outputTooLarge}
-            onClick={() => void submit("test")}
-          >
+          <button disabled={invalidLimit} onClick={() => void submit("test")}>
             {busy === "test"
               ? t("Testing…", "测试中…")
               : t("Test connection", "测试连接")}
           </button>
           <button
             className="primary"
-            disabled={invalidLimit || outputTooLarge}
+            disabled={invalidLimit}
             onClick={() => void submit("save")}
           >
             {editing

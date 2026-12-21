@@ -1,4 +1,5 @@
 pub mod chat;
+pub mod side_notes;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -22,7 +23,7 @@ pub fn now() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
-#[derive(Serialize, Deserialize, Clone, Default, Debug)]
+#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 pub struct Segment {
     pub start: f64,
     pub end: f64,
@@ -73,6 +74,8 @@ pub struct Recording {
     pub audio: Audio,
     pub transcript: Transcript,
     pub notes: Vec<Note>,
+    #[serde(default)]
+    pub side_notes: Vec<side_notes::SideNote>,
     pub job: Option<Job>,
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -104,8 +107,20 @@ pub enum Mode {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ThinkingEffort {
+    #[default]
+    Auto,
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum ContextWindow {
     #[default]
+    #[serde(rename = "auto")]
+    Auto = 0,
     #[serde(rename = "32K")]
     K32 = 32768,
     #[serde(rename = "64K")]
@@ -128,8 +143,10 @@ pub struct Config {
     pub url: String,
     pub unverified_tls_url: Option<String>,
     pub model: String,
+    pub thinking_effort: ThinkingEffort,
     pub context_window: ContextWindow,
     pub model_context_limit: Option<std::num::NonZeroU32>,
+    pub model_output_limit: Option<std::num::NonZeroU32>,
     pub max_output_tokens: Option<std::num::NonZeroU32>,
     pub legacy_max_tokens: bool,
     pub keyed: bool,
@@ -232,7 +249,14 @@ impl Default for Settings {
         }
     }
 }
+#[derive(Default, Clone, Copy, Serialize)]
+pub struct ModelLimits {
+    pub context_limit: Option<std::num::NonZeroU32>,
+    pub output_limit: Option<std::num::NonZeroU32>,
+}
+
 pub struct Store {
+    pub model_limits: tokio::sync::Mutex<HashMap<String, (Config, ModelLimits)>>,
     pub root: PathBuf,
     pub staging: PathBuf,
     db: Mutex<Connection>,
@@ -280,6 +304,7 @@ impl Store {
         Ok(Self {
             staging,
             credentials: Default::default(),
+            model_limits: Default::default(),
             chats: Mutex::default(),
             root,
             db: Mutex::new(conn),
@@ -349,7 +374,7 @@ impl Store {
     }
     pub fn list(&self) -> Result<Vec<serde_json::Value>> {
         let db = self.db.lock().unwrap();
-        let mut stmt=db.prepare("SELECT json_remove(data,'$.transcript','$.notes','$.audio.peaks'),length(json_extract(data,'$.transcript.text')) FROM library ORDER BY json_extract(data,'$.created') DESC").map_err(err)?;
+        let mut stmt=db.prepare("SELECT json_remove(data,'$.transcript','$.notes','$.side_notes','$.audio.peaks'),length(json_extract(data,'$.transcript.text')) FROM library ORDER BY json_extract(data,'$.created') DESC").map_err(err)?;
         let rows = stmt
             .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
             .map_err(err)?;
@@ -624,6 +649,7 @@ mod tests {
                 text: "keep".into(),
                 ..Default::default()
             },
+            side_notes: vec![],
             notes: vec![],
             job: Some(Job {
                 kind: "speech".into(),

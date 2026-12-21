@@ -47,7 +47,7 @@ export function Voices({
     lock(true)
     fail("")
     try {
-      await call("start_capture", { system: false })
+      await call("start_capture", { microphone: true, system: false })
       setSeconds(0)
       setLevel(0)
       setRecording(true)
@@ -83,11 +83,11 @@ export function Voices({
     const timer = setInterval(
       () =>
         void call("meter")
-          .then(([value, time]) => {
+          .then(({ peak, elapsed }) => {
             if (!active) return
-            setSeconds(time)
-            setLevel(value)
-            if (time >= 15) end(true)
+            setSeconds(elapsed)
+            setLevel(peak)
+            if (elapsed >= 15) end(true)
           })
           .catch(() => {
             if (active) end(false)

@@ -132,7 +132,7 @@ export function Preferences({
       "llm",
       t("Language models", "语言模型"),
       MessagesSquare,
-      "llm chat model context window 32k 64k 128k 256k max output tokens generation limit anthropic openai api key profile certificate tls url 对话 大语言模型 上下文窗口 最大输出令牌数 证书 密钥 接口 配置",
+      "llm chat model advanced thinking effort reasoning 高级设置 思考强度 推理 context window 32k 64k 128k 256k 32768 65536 131072 262144 max output tokens generation limit anthropic openai api key profile certificate tls url 对话 大语言模型 上下文窗口 最大输出令牌数 证书 密钥 接口 配置",
     ],
     [
       "speakers",
@@ -160,7 +160,10 @@ export function Preferences({
       "version update release license documentation help issues diagnostics 版本 更新 许可 文档 帮助 反馈 诊断",
     ],
   ] as const
-  const query = search.trim().toLowerCase()
+  const query = search
+    .trim()
+    .toLowerCase()
+    .replace(/(\d),(?=\d)/g, "$1")
   const matches = tabs.filter(([id, title, , terms]) =>
     query
       .split(/\s+/)
@@ -465,6 +468,11 @@ function Shortcuts() {
     [t("Settings", "设置"), mod + ","],
     [t("Next transcript match", "下一处转写匹配"), "Enter"],
     [t("Previous transcript match", "上一处转写匹配"), "Shift + Enter"],
+    [t("Toggle Chat sidebar", "切换对话侧栏"), mod + "J"],
+    [
+      t("Annotate current transcript segment", "为当前转写片段添加旁注"),
+      mod + "Shift+M",
+    ],
     [t("Toggle note Edit / View", "切换笔记编辑与阅读"), mod + "Shift+E"],
     [t("Save note", "保存笔记"), mod + "S"],
     [t("Play or pause", "播放或暂停"), t("Space", "空格")],

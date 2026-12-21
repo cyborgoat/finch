@@ -83,7 +83,7 @@ const chatBlocks: Components = {
   img: () => null,
   a: function ChatLink({ href, children }) {
     const citation = useContext(CitationContext)
-    const code = href?.match(/^#finch-([TN]\d+)$/)?.[1]
+    const code = href?.match(/^#finch-([TNS]\d+)$/)?.[1]
     return code && citation ? citation(code) : <>{children}</>
   },
 }
@@ -118,7 +118,7 @@ const MarkdownBody = memo(function MarkdownBody({
         (_, value) => "\n\n$$\n" + value.trim() + "\n$$\n\n",
       )
     return chat
-      ? normalized.replace(/\[\[([TN]\d+)\]\]/g, "[$1](#finch-$1)")
+      ? normalized.replace(/\[\[([TNS]\d+)\]\]/g, "[$1](#finch-$1)")
       : normalized
   })
   return (

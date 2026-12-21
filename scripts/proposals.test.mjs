@@ -1,0 +1,80 @@
+// node --experimental-strip-types --test scripts/proposals.test.mjs
+import test from "node:test"
+import assert from "node:assert/strict"
+import {
+  focusFor,
+  proposals,
+  replaceSelection,
+  sameNote,
+  validTargets,
+} from "../src/desktop/proposals.ts"
+
+const note = { id: "n", body: "Hello", title: "Demo" }
+const record = {
+  transcript: {
+    segments: [{ text: "Launch Thursday" }, { text: "Confirm QA" }],
+  },
+  notes: [note],
+  side_notes: [{ row: 0, body: "Verify" }],
+}
+
+test("only explicit draft or selection targets include unsaved writing", () => {
+  const draft = { ...note, body: "Unpublished text" }
+  assert.equal(focusFor({ record }), undefined)
+  assert.deepEqual(focusFor({ record, note }), { note: "N1" })
+  assert.deepEqual(focusFor({ record, note: draft }), { draft: draft.body })
+  assert.deepEqual(focusFor({ record, note: draft, selection: "text" }), {
+    selection: "text",
+  })
+  assert.deepEqual(focusFor({ record, row: 1 }), { row: "T2" })
+  assert.ok(!sameNote(note, draft))
+})
+
+test("reject partial, ambiguous and out-of-scope writes", () => {
+  const side = { target: "T1", body: "Verify with QA [[T2]]" }
+  const raw = JSON.stringify({ changes: [side] })
+  assert.deepEqual(proposals(raw), [side])
+  assert.equal(proposals(raw.slice(0, -1)), undefined)
+  assert.equal(proposals("Example " + raw), undefined)
+  for (const change of [
+    side,
+    { ...side, target: "delete" },
+    { ...side, target: "T2", body: " " },
+    { ...side, target: "T2", path: "elsewhere" },
+  ]) {
+    assert.equal(
+      proposals(JSON.stringify({ changes: [side, change] })),
+      undefined,
+    )
+  }
+  assert.ok(validTargets([side], { record, row: 0 }))
+  assert.ok(!validTargets([side], { record, scope: "notes" }))
+  assert.ok(!validTargets([side], { record, row: 0, scope: "focus" }))
+  assert.ok(
+    !validTargets([{ target: "new", body: "[[S1]]" }], {
+      record,
+      scope: "transcript",
+    }),
+  )
+  assert.ok(!validTargets([side], { record, row: 1 }))
+  assert.ok(!validTargets([{ ...side, target: "note" }], { record }))
+  assert.ok(!validTargets([{ ...side, body: "[[T3]]" }], { record }))
+  assert.ok(
+    !validTargets([{ target: "new", body: "Missing evidence" }], {
+      record,
+      recap: true,
+    }),
+  )
+  assert.ok(
+    validTargets([{ target: "new", body: "Review [[S1]]" }], {
+      record,
+      recap: true,
+    }),
+  )
+})
+
+test("only replace an unambiguous selection", () => {
+  assert.equal(replaceSelection("a b c", "b", "X"), "a X c")
+  assert.equal(replaceSelection("a b b", "b", "X"), undefined)
+  assert.equal(replaceSelection("a b c", "d", "X"), undefined)
+})

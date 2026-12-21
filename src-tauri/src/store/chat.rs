@@ -20,14 +20,20 @@ pub fn migrate(db: &Connection) -> Result<()> {
          UPDATE chat_messages SET status='interrupted' WHERE status='running';",
     )
     .map_err(err)?;
-    let has_thinking: bool = db
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_messages') WHERE name='thinking')",
+    if !db
+        .column_exists(None, "chat_messages", "mentions")
+        .map_err(err)?
+    {
+        db.execute(
+            "ALTER TABLE chat_messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'",
             [],
-            |row| row.get(0),
         )
         .map_err(err)?;
-    if !has_thinking {
+    }
+    if !db
+        .column_exists(None, "chat_messages", "thinking")
+        .map_err(err)?
+    {
         db.execute(
             "ALTER TABLE chat_messages ADD COLUMN thinking TEXT NOT NULL DEFAULT ''",
             [],
@@ -37,7 +43,14 @@ pub fn migrate(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Mention {
+    pub id: String,
+    pub title: String,
+}
+
 pub struct Active {
+    pub mentions: Vec<Mention>,
     pub thread: String,
     pub request: String,
     pub retry: Option<String>,
@@ -52,6 +65,7 @@ pub struct Thread {
 
 #[derive(Serialize)]
 pub struct Turn {
+    pub mentions: Vec<Mention>,
     pub id: String,
     pub question: String,
     pub answer: String,
@@ -66,7 +80,13 @@ pub struct Turn {
 pub fn revision(record: &Recording) -> Result<Vec<u8>> {
     let data = serde_json::to_vec(&(&record.audio.file, &record.transcript, &record.notes))
         .map_err(err)?;
-    Ok(Sha256::digest(data).to_vec())
+    let mut hash = Sha256::new();
+    hash.update(data);
+    // Keep existing chat links valid in libraries without side notes.
+    if !record.side_notes.is_empty() {
+        hash.update(serde_json::to_vec(&record.side_notes).map_err(err)?);
+    }
+    Ok(hash.finalize().to_vec())
 }
 
 impl Store {
@@ -74,7 +94,7 @@ impl Store {
         let db = self.db.lock().unwrap();
         let mut stmt = db
             .prepare(
-                "SELECT m.id,m.question,m.answer,m.model,m.status,m.error,m.created,m.revision<>?,m.thinking
+                "SELECT m.id,m.question,m.answer,m.model,m.status,m.error,m.created,m.revision<>?,m.thinking,m.mentions
              FROM chat_messages m JOIN chat_threads t ON m.thread=t.id
              WHERE t.recording=? AND t.id=? ORDER BY m.rowid",
             )
@@ -91,6 +111,7 @@ impl Store {
                     created: r.get(6)?,
                     stale: r.get(7)?,
                     thinking: r.get(8)?,
+                    mentions: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
                 })
             })
             .map_err(err)?;
@@ -150,15 +171,16 @@ impl Store {
             }
         }
         tx.execute(
-            "INSERT INTO chat_messages(id,thread,created,question,model,revision,status)
-            VALUES(?,?,?,?,?,?,'running')",
+            "INSERT INTO chat_messages(id,thread,created,question,model,revision,status,mentions)
+            VALUES(?,?,?,?,?,?,'running',?)",
             params![
                 active.request,
                 active.thread,
                 now() as i64,
                 question,
                 model,
-                stamp
+                stamp,
+                serde_json::to_string(&active.mentions).map_err(err)?
             ],
         )
         .map_err(err)?;
@@ -287,6 +309,7 @@ mod tests {
                     text: "evidence".into(),
                     ..Default::default()
                 },
+                side_notes: vec![],
                 notes: vec![],
                 job: None,
             })
@@ -294,6 +317,10 @@ mod tests {
         }
         let thread = "1".to_string();
         let active = |request: &str| Active {
+            mentions: vec![Mention {
+                id: "saved".into(),
+                title: "Roadmap".into(),
+            }],
             thread: thread.clone(),
             request: request.into(),
             retry: None,
@@ -363,6 +390,7 @@ mod tests {
         assert_eq!(turns.len(), 2);
         assert_eq!(turns[0].answer, "evidence [[T0]]");
         assert_eq!(turns[0].thinking, "Check sources");
+        assert_eq!(turns[0].mentions[0].id, "saved");
         assert_eq!(turns[1].status, "interrupted");
         db.change("a", |r| {
             r.transcript.text = "revised".into();

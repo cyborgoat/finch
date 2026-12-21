@@ -8,18 +8,29 @@ import {
   providerMessage,
   report,
   useText,
+  type Mention,
+  type Activity,
   type ChatTurn,
   type ChatDelta,
   type Config,
 } from "./api"
 
 import { restoreTabs, saveTabs, withoutTab, type TabState } from "./chatTabs"
+import { focusFor, proposals, validTargets, type Origin } from "./proposals"
+
+export type Review = {
+  origin: Origin
+  decisions: Record<string, "accepted" | "rejected">
+}
 
 type Live = ChatTurn & { thread: string; retry?: string }
 type Session = {
   tabs?: TabState
   drafts: Record<string, string>
+  mentions?: Record<string, Mention[]>
+  activity?: Record<string, Activity[]>
   live?: Live
+  reviews?: Record<string, Review>
 }
 
 // Query observers batch updates. Subscribe synchronously for controlled input
@@ -80,7 +91,10 @@ export function useChats(id: string, updated: number) {
     if (active === thread) return
     const ids = tabs.ids.includes(active)
       ? tabs.ids
-      : tabs.ids.length === 1 && !thread && !session.drafts[""]
+      : tabs.ids.length === 1 &&
+          !thread &&
+          !session.drafts[""] &&
+          !session.mentions?.[""]?.length
         ? [active]
         : [...tabs.ids, active]
     patch((s) => ({ ...s, tabs: { ids, active } }))
@@ -95,12 +109,19 @@ export function useChats(id: string, updated: number) {
     patch((s) => {
       const drafts = { ...s.drafts }
       delete drafts[target]
-      return { ...s, drafts, tabs: withoutTab(s.tabs ?? tabs, target) }
+      const mentions = { ...s.mentions }
+      delete mentions[target]
+      return {
+        ...s,
+        drafts,
+        mentions,
+        tabs: withoutTab(s.tabs ?? tabs, target),
+      }
     })
   }
   async function close(target: string) {
     if (
-      session.drafts[target]?.trim() &&
+      (session.drafts[target]?.trim() || session.mentions?.[target]?.length) &&
       !(await confirm(
         t("Discard this unsent message?", "丢弃这条未发送的消息？"),
         { kind: "warning" },
@@ -109,8 +130,12 @@ export function useChats(id: string, updated: number) {
       return
     forget(target)
   }
-  function draft(text: string) {
-    patch((s) => ({ ...s, drafts: { ...s.drafts, [thread]: text } }))
+  function draft(text: string, mentions?: Mention[]) {
+    patch((s) => ({
+      ...s,
+      drafts: { ...s.drafts, [thread]: text },
+      ...(mentions && { mentions: { ...s.mentions, [thread]: mentions } }),
+    }))
   }
   const refresh = () => client.invalidateQueries({ queryKey: listKey })
   async function rename(thread: string, title: string) {
@@ -139,10 +164,18 @@ export function useChats(id: string, updated: number) {
       question,
       profile,
       previous,
+      origin,
+      typed,
+      mentions,
+      onStart,
     }: {
       question: string
       profile: Config
       previous?: Pick<ChatTurn, "id" | "status">
+      origin: Origin
+      typed: string
+      mentions: Mention[]
+      onStart?: () => void
     }) => {
       const retry = previous?.status === "complete" ? undefined : previous?.id
       const request = crypto.randomUUID()
@@ -152,6 +185,7 @@ export function useChats(id: string, updated: number) {
         thread: target,
         id: request,
         question,
+        mentions,
         model: profile.model,
         status: "running",
         created: Date.now(),
@@ -166,11 +200,23 @@ export function useChats(id: string, updated: number) {
       function start() {
         if (started) return
         started = true
+        onStart?.()
         patch((s) => {
           const current = s.tabs ?? tabs
           const drafts = { ...s.drafts }
-          if (!previous && drafts[thread]?.trim() === question)
+          const refs = { ...s.mentions }
+          if (
+            !previous &&
+            drafts[thread] === typed &&
+            JSON.stringify(refs[thread] ?? []) === JSON.stringify(mentions)
+          ) {
             delete drafts[thread]
+            delete refs[thread]
+          }
+          if (!thread && refs[""]) {
+            refs[target] = refs[""]
+            delete refs[""]
+          }
           if (!thread && drafts[""]) {
             drafts[target] = drafts[""]
             delete drafts[""]
@@ -184,6 +230,7 @@ export function useChats(id: string, updated: number) {
                   active: current.active || target,
                 },
             live,
+            mentions: refs,
             drafts,
           }
         })
@@ -211,18 +258,60 @@ export function useChats(id: string, updated: number) {
             : s,
         )
       }
+      let canReplace = false
       const delta = new Channel<ChatDelta>((chunk) => {
         if (chunk.kind === "start") return start()
+        if (chunk.kind === "activity") {
+          if (chunk.text.action === "answer")
+            canReplace = !!chunk.text.can_replace_focus
+          patch((s) => {
+            if (s.live?.id !== request) return s
+            const steps = [...(s.activity?.[request] ?? [])]
+            if (
+              chunk.text.action === "review_recording" &&
+              steps.at(-1)?.action === chunk.text.action
+            )
+              steps.pop()
+            steps.push(chunk.text)
+            return { ...s, activity: { ...s.activity, [request]: steps } }
+          })
+          return
+        }
         if (!chunk.text) return
         pending[chunk.kind] += chunk.text
         frame ??= requestAnimationFrame(flush)
       })
       try {
         await call("ask_chat", {
-          ask: { id, thread, request, question, profile, retry },
+          ask: {
+            id,
+            thread,
+            request,
+            question,
+            profile,
+            retry,
+            mentions: mentions.map((m) => m.id),
+            recap: !!origin.recap,
+            explicit_focus: !!origin.explicitFocus,
+            scope: origin.scope,
+            focus: focusFor(origin),
+          },
           delta,
         })
         start()
+        flush()
+        const current = client.getQueryData<Session>(sessionKey)?.live
+        const changes = current?.id === request && proposals(current.answer)
+        if (
+          changes &&
+          (canReplace || changes.every((c) => c.target !== "note")) &&
+          validTargets(changes, origin)
+        ) {
+          patch((s) => ({
+            ...s,
+            reviews: { ...s.reviews, [request]: { origin, decisions: {} } },
+          }))
+        }
       } finally {
         if (frame !== undefined) cancelAnimationFrame(frame)
         flush()
@@ -247,13 +336,34 @@ export function useChats(id: string, updated: number) {
     live,
     move,
     close,
-    drafts: session.drafts,
+    hasDraft: (id: string) =>
+      !!session.drafts[id]?.trim() || !!session.mentions?.[id]?.length,
     initializing: !list.data,
     creating: ask.isPending && !live,
     select,
     rename,
     remove,
-    turns,
+    turns: turns.map((turn) => ({
+      ...turn,
+      activity: session.activity?.[turn.id],
+    })),
+    mentions: session.mentions?.[thread] ?? [],
+    reviews: session.reviews,
+    decide: (id: string, target: string, decision: "accepted" | "rejected") =>
+      patch((s) => {
+        const review = s.reviews?.[id]
+        if (!review) return s
+        return {
+          ...s,
+          reviews: {
+            ...s.reviews,
+            [id]: {
+              ...review,
+              decisions: { ...review.decisions, [target]: decision },
+            },
+          },
+        }
+      }),
     draft,
     text: session.drafts[thread] ?? "",
     loading: list.isLoading || (history.isLoading && live?.thread !== thread),

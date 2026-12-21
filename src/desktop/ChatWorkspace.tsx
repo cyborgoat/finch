@@ -74,7 +74,7 @@ export function ChatWorkspace({
     if (
       history &&
       strip.current &&
-      strip.current.closest("main")!.clientWidth < 820
+      strip.current.closest(".chatDock")!.clientWidth < 820
     )
       dismiss()
     if (composer) requestAnimationFrame(focusInput)
@@ -142,7 +142,7 @@ export function ChatWorkspace({
                   aria-description={
                     live?.thread === id
                       ? t("Answering", "正在回答")
-                      : chat.drafts[id]?.trim()
+                      : chat.hasDraft(id)
                         ? t("Draft", "草稿")
                         : undefined
                   }
@@ -229,11 +229,9 @@ export function ChatWorkspace({
                     />
                   )}
                   <span>{name}</span>
-                  {chat.drafts[id]?.trim() && (
-                    <i aria-label={t("Draft", "草稿")} />
-                  )}
+                  {chat.hasDraft(id) && <i aria-label={t("Draft", "草稿")} />}
                 </button>
-                {(id || tabs.length > 1 || chat.drafts[id]) && (
+                {(id || tabs.length > 1 || chat.hasDraft(id)) && (
                   <Icon
                     disabled={chat.creating && !id}
                     label={t(`Close ${name}`, `关闭${name}`)}

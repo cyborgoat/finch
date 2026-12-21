@@ -82,12 +82,12 @@ For an extra safeguard, you can disable Ollama cloud models and web search for *
 | Cannot connect | Start Ollama. Verify the model list on the same host and port as your Finch profile. |
 | HTTP 404 | Check the full model tag and the base URL ending in `/v1`. Remove any trailing `/audio/transcriptions`, `/chat/completions` or `/api/chat`. |
 | Chat works but transcription fails | Check support for multipart WAV at `/v1/audio/transcriptions` in your Ollama version and model. The speech example was tested with Ollama 0.40.22. Use **Model default** and **Fast**. |
-| Notes or Chat miss details in a long meeting | Finch sends the entire transcript in one request. Chat also includes saved notes and conversation history. Check the loaded model's context with `ollama ps`. Use a larger context if the model and available memory allow it. |
+| Notes or Chat miss details in a long meeting | Use `@` to reference a note, ask about a specific time range or request a full review. Finch uses local keyword search when tools are unavailable and processes long reviews in batches. Check the loaded model's context with `ollama ps`. Use a larger context if the model and available memory allow it. |
 | The first request is slow | Model loading takes time. Try a smaller local model if memory is limited. Keep the service running between requests. |
 
 ### Optional longer context for notes and chat
 
-Finch defaults to a 32K context window. Set the matching context size on your Ollama server if your model and memory support it. Save these lines in a plain-text file named `Modelfile`. Adjust the model ID to match the installed language model.
+Finch defaults to Auto. When the server does not publish its context window, you can match Finch’s manual limit to your loaded model. This example uses 32,768 tokens. Save these lines in a plain-text file named `Modelfile`. Adjust the model ID to match the installed language model.
 
 ```text
 FROM qwen2.5:7b

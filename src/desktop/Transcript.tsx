@@ -1,7 +1,9 @@
+import { SideField, type SideEditor } from "./SideNotes"
 import { QuickProfile } from "./Profiles"
 import { useEffect, useRef, useState, useMemo, type ReactNode } from "react"
 import {
   AudioLines,
+  StickyNote,
   ArrowDown,
   ChevronDown,
   ChevronUp,
@@ -15,6 +17,8 @@ import {
 import {
   type RecordingData,
   type Segment,
+  type SideNote,
+  mod,
   activeProfile,
   connectionWarning,
   clock,
@@ -30,6 +34,9 @@ function findText(
   speaker: string | undefined,
   query: string,
   cursor: number,
+  notes: Map<number, SideNote>,
+  annotated: boolean,
+  detached: SideNote[],
 ) {
   const lines = new Map<number, ReactNode[]>()
   let count = 0
@@ -51,14 +58,21 @@ function findText(
     }
     if (parts.length) lines.set(index, [...parts, value.slice(start)])
   }
-  if (!segments.length) highlight(text, 0)
+  detached.forEach((n, i) => highlight(n.body, segments.length + i + 1))
+  if (!segments.length && !annotated) highlight(text, 0)
   segments.forEach((s, i) => {
-    if (!speaker || s.speaker === speaker) highlight(s.text, i)
+    if (speaker && s.speaker !== speaker) return
+    const n = notes.get(i)
+    if (!annotated || n) highlight(s.text, i)
+    if (n) highlight(n.body, -1 - i)
   })
   return { lines, count }
 }
 
 export function Transcript({
+  side,
+  ask,
+  reveal,
   preview,
   r,
   prefs,
@@ -70,6 +84,9 @@ export function Transcript({
   analyze,
   speakers,
 }: {
+  side: SideEditor
+  ask: (row?: number) => void
+  reveal?: { row: number }
   preview?: Segment[]
   r: RecordingData
   prefs: Settings
@@ -86,6 +103,23 @@ export function Transcript({
   const segments = partial ? preview : r.transcript.segments
   const t = useText()
   const panel = useRef<HTMLDivElement>(null)
+  const [onlyNotes, showNotes] = useState(false)
+  const annotated = onlyNotes && !partial && !!r.side_notes.length
+  const notes = useMemo(
+    () =>
+      new Map(
+        partial
+          ? []
+          : r.side_notes.flatMap((n) =>
+              n.row === null ? [] : [[n.row, n] as const],
+            ),
+      ),
+    [partial, r.side_notes],
+  )
+  const detached = useMemo(
+    () => (partial ? [] : r.side_notes.filter((n) => n.row === null)),
+    [partial, r.side_notes],
+  )
   const [follow, setFollow] = useState(true)
   const [filter, setFilter] = useState<string>()
   const [search, setSearch] = useState<string | null>(null)
@@ -113,8 +147,18 @@ export function Transcript({
   }, [segments])
   const current = filter && groups.has(filter) ? filter : undefined
   const { lines, count } = useMemo(
-    () => findText(segments, text, current, query, cursor),
-    [segments, text, current, query, cursor],
+    () =>
+      findText(
+        segments,
+        text,
+        current,
+        query,
+        cursor,
+        notes,
+        annotated,
+        detached,
+      ),
+    [segments, text, current, query, cursor, notes, annotated, detached],
   )
   if (cursor && cursor >= count) setCursor(0)
   function move(step: number) {
@@ -128,12 +172,63 @@ export function Transcript({
   }, [query, cursor, current, count])
   const active = segments.findIndex((s) => s.start <= time && s.end > time)
   useEffect(() => {
-    if (!follow || active < 0 || current || query) return
+    if (!follow || active < 0 || current || query || annotated || side.draft)
+      return
     panel.current
       ?.querySelector<HTMLElement>("[data-active=true]")
       ?.scrollIntoView({ block: "nearest" })
-  }, [active, follow, current, query])
-  const canFind = partial || !!text
+  }, [active, follow, current, query, annotated, side.draft])
+  const canFind = partial || !!text || !!r.side_notes.length
+  function editRow(row: number) {
+    setFollow(false)
+    if (side.draft?.row !== row) void side.open(r, row, notes.get(row))
+  }
+  const [revealed, markRevealed] = useState<typeof reveal>()
+  if (reveal && revealed !== reveal) {
+    markRevealed(reveal)
+    setFollow(false)
+    setFilter(undefined)
+    showNotes(false)
+    setSearch(null)
+  }
+  useEffect(() => {
+    if (!reveal) return
+    const frame = requestAnimationFrame(() =>
+      panel.current
+        ?.querySelector<HTMLElement>('[data-row="' + reveal.row + '"]')
+        ?.scrollIntoView({ block: "center" }),
+    )
+    return () => cancelAnimationFrame(frame)
+  }, [reveal])
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (
+        e.key.toLowerCase() !== "m" ||
+        !e.shiftKey ||
+        !(e.metaKey || e.ctrlKey) ||
+        e.repeat ||
+        partial ||
+        document.querySelector("dialog[open]")
+      )
+        return
+      const row = (e.target as HTMLElement)
+        .closest("[data-row]")
+        ?.getAttribute("data-row")
+      const index = row == null ? active : Number(row)
+      if (index < 0 || !segments[index]) return
+      e.preventDefault()
+      only(undefined)
+      showNotes(false)
+      editRow(index)
+      requestAnimationFrame(() =>
+        panel.current
+          ?.querySelector("textarea")
+          ?.scrollIntoView({ block: "nearest" }),
+      )
+    }
+    window.addEventListener("keydown", key)
+    return () => window.removeEventListener("keydown", key)
+  })
   const findLabel = t("Find in transcript", "在转写中查找")
   const speech = activeProfile(prefs.speech)?.profile
   const warning = speech && connectionWarning(speech, t)
@@ -164,6 +259,31 @@ export function Transcript({
           {!partial && language && <small>{language}</small>}
         </h2>
         <div className="row">
+          {!partial && r.side_notes.length > 0 && (
+            <>
+              <button
+                className={"plain" + (annotated ? " active" : "")}
+                aria-pressed={annotated}
+                title={t("Show only side notes", "仅显示旁注")}
+                onClick={() => {
+                  showNotes(!annotated)
+                  only(undefined)
+                  setFollow(false)
+                }}
+              >
+                <StickyNote />
+                {t("Side notes", "旁注")} · {r.side_notes.length}
+              </button>
+              {annotated && (
+                <Icon
+                  label={t("Create cited recap", "生成带引用的回顾")}
+                  onClick={() => ask()}
+                >
+                  {t("Recap", "回顾")}
+                </Icon>
+              )}
+            </>
+          )}
           {canFind && (
             <button
               ref={toggle}
@@ -181,6 +301,7 @@ export function Transcript({
               label={t("Follow playback", "跟随播放")}
               onClick={() => {
                 setFollow(true)
+                showNotes(false)
                 only(undefined)
                 setSearch(null)
               }}
@@ -252,7 +373,7 @@ export function Transcript({
           </Icon>
         </div>
       )}
-      {!text && !segments.length ? (
+      {!text && !segments.length && !annotated ? (
         <div className="notext">
           <AudioLines />
           <h3>
@@ -330,70 +451,140 @@ export function Transcript({
               if (segments.length) setFollow(false)
             }}
           >
-            {segments.length ? (
-              segments.map((s, i) =>
-                current && s.speaker !== current ? null : (
-                  <article
-                    key={i}
-                    data-color={groups.get(s.speaker ?? "")?.color}
-                    data-active={i === active}
-                  >
-                    <button
-                      className="stamp"
-                      title={
-                        (s.approximate
-                          ? t("Estimated timing · ", "估算时间 · ")
-                          : "") +
-                        clock(s.start) +
-                        " – " +
-                        clock(s.end)
-                      }
-                      onClick={() => {
-                        seek(s.start)
-                        setFollow(true)
-                      }}
+            {detached.map((n, i) => (
+              <article key={n.id} className="detachedNote">
+                <button
+                  className="stamp"
+                  disabled={n.replaced}
+                  onClick={() => seek(n.start)}
+                >
+                  {clock(n.start)}
+                </button>
+                <div className="turnText">
+                  <small>
+                    {n.replaced
+                      ? t("Original audio replaced", "原音频已替换")
+                      : t(
+                          "Original segment changed · Review",
+                          "原片段已更改 · 请核对",
+                        )}
+                  </small>
+                  <p>{n.quote}</p>
+                  <SideField
+                    editor={side}
+                    note={n}
+                    editing={side.draft?.previous?.id === n.id}
+                    edit={() => void side.open(r, undefined, n)}
+                    highlight={lines.get(segments.length + i + 1)}
+                  />
+                </div>
+              </article>
+            ))}
+            {segments.length
+              ? segments.map((s, i) =>
+                  (current && s.speaker !== current) ||
+                  (annotated &&
+                    !notes.has(i) &&
+                    side.draft?.row !== i) ? null : (
+                    <article
+                      key={i}
+                      data-row={i}
+                      data-color={groups.get(s.speaker ?? "")?.color}
+                      data-active={i === active}
                     >
-                      {s.approximate && (
-                        <span aria-label={t("Approximate timing", "估算时间")}>
-                          ≈
-                        </span>
+                      <button
+                        className="stamp"
+                        title={
+                          (s.approximate
+                            ? t("Estimated timing · ", "估算时间 · ")
+                            : "") +
+                          clock(s.start) +
+                          " – " +
+                          clock(s.end)
+                        }
+                        onClick={() => {
+                          seek(s.start)
+                          setFollow(true)
+                        }}
+                      >
+                        {s.approximate && (
+                          <span
+                            aria-label={t("Approximate timing", "估算时间")}
+                          >
+                            ≈
+                          </span>
+                        )}
+                        {clock(s.start)}
+                      </button>
+                      <div className="turnText">
+                        {s.speaker && (
+                          <button
+                            className="speaker"
+                            disabled={busy}
+                            title={t("Rename speaker", "重命名说话人")}
+                            onClick={() => {
+                              only(undefined)
+                              rename(s.speaker!)
+                            }}
+                          >
+                            <i />
+                            {s.speaker}
+                          </button>
+                        )}
+                        {s.text ? (
+                          <p>{lines.get(i) ?? s.text}</p>
+                        ) : (
+                          <button
+                            className="plain audition"
+                            onClick={() => seek(s.start, s.end)}
+                          >
+                            <Play />
+                            {t("Play turn", "播放片段")} ·{" "}
+                            {clock(s.end - s.start)}
+                          </button>
+                        )}
+                        {!partial && (
+                          <SideField
+                            editor={side}
+                            note={notes.get(i)}
+                            editing={side.draft?.row === i}
+                            edit={() => editRow(i)}
+                            highlight={lines.get(-1 - i)}
+                          />
+                        )}
+                      </div>
+                      {!partial && (
+                        <div className="turnActions">
+                          {!notes.has(i) && (
+                            <Icon
+                              label={
+                                t("Add side note", "添加旁注") +
+                                " · " +
+                                mod +
+                                "Shift+M"
+                              }
+                              onClick={() => editRow(i)}
+                            >
+                              <StickyNote />
+                            </Icon>
+                          )}
+                          <Icon
+                            label={t(
+                              "Ask AI about this segment",
+                              "向 AI 询问此片段",
+                            )}
+                            onClick={() => ask(i)}
+                          >
+                            {t("Ask", "提问")}
+                          </Icon>
+                        </div>
                       )}
-                      {clock(s.start)}
-                    </button>
-                    <div>
-                      {s.speaker && (
-                        <button
-                          className="speaker"
-                          disabled={busy}
-                          title={t("Rename speaker", "重命名说话人")}
-                          onClick={() => {
-                            only(undefined)
-                            rename(s.speaker!)
-                          }}
-                        >
-                          <i />
-                          {s.speaker}
-                        </button>
-                      )}
-                      {s.text ? (
-                        <p>{lines.get(i) ?? s.text}</p>
-                      ) : (
-                        <button
-                          className="plain audition"
-                          onClick={() => seek(s.start, s.end)}
-                        >
-                          <Play />
-                          {t("Play turn", "播放片段")} ·{" "}
-                          {clock(s.end - s.start)}
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                ),
-              )
-            ) : (
-              <p className="plainText">{lines.get(0) ?? text}</p>
-            )}
+                    </article>
+                  ),
+                )
+              : !annotated && (
+                  <p className="plainText">{lines.get(0) ?? text}</p>
+                )}
           </div>
         </>
       )}

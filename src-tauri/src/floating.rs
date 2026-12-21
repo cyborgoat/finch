@@ -9,7 +9,7 @@ use tauri::{
 };
 use tokio::{sync::mpsc, time};
 
-const WIDTH: f64 = 260.;
+const WIDTH: f64 = 336.;
 const HEIGHT: f64 = 48.;
 type Point = PhysicalPosition<i32>;
 
@@ -102,11 +102,11 @@ async fn control(
                 } else if minimized {
                     return Ok(false);
                 }
-                let (_, elapsed, paused) = meter(rec.clone())?;
-                if elapsed >= 7200. {
+                let status = meter(rec.clone())?;
+                if status.elapsed >= 7200. {
                     return Ok(true);
                 }
-                panel.emit_to("recorder", "recorder-time", (elapsed, paused)).map_err(err)?;
+                panel.emit_to("recorder", "recorder-time", status).map_err(err)?;
             }
         }
     }
@@ -177,10 +177,10 @@ mod tests {
     fn fits_scaled_work_area_on_secondary_display() {
         let origin = Point::new(-2560, 48);
         let size = (2560, 1392);
-        assert_eq!(placement(origin, size, 2., None), Point::new(-552, 80));
+        assert_eq!(placement(origin, size, 2., None), Point::new(-704, 80));
         assert_eq!(
             placement(origin, size, 2., Some(Point::new(-10, 1400))),
-            Point::new(-520, 1344)
+            Point::new(-672, 1344)
         );
         let moved = Point::new(-1700, 320);
         assert_eq!(placement(origin, size, 2., Some(moved)), moved);

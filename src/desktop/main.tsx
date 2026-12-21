@@ -65,6 +65,8 @@ import { Preferences } from "./Settings"
 import { FolderSettings, useDataFolder } from "./FolderSettings"
 import { Notes, blankNotePage, useDraft, type NotesPage } from "./Notes"
 import { lazyPanel, RecordingPanel } from "./RecordingPanel"
+import { DockHeader, useAssistant, useDock } from "./Assistant"
+import { useSideEditor } from "./SideNotes"
 import { Transcript } from "./Transcript"
 import "./style.css"
 
@@ -74,7 +76,7 @@ const Chat = lazyPanel(
     <LoaderCircle className="spin" />
   </div>,
 )
-type Page = NotesPage | { mode: "transcript" } | { mode: "chat" }
+type Page = NotesPage | { mode: "transcript" }
 
 function App() {
   const folder = useDataFolder()
@@ -216,6 +218,12 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const [page, setPage] = useState<Page>({
     mode: "transcript",
   })
+  const dock = useDock()
+  // Load Chat on first use and keep its scroll position when the panel slides away.
+  const [chatRecord, setChatRecord] = useState<string>()
+  if (dock.open && chatRecord !== id) setChatRecord(id)
+  const side = useSideEditor(prefs.autosave)
+  const [reveal, setReveal] = useState<{ row: number }>()
   const [collapsed, collapse] = useState(false)
   const [sidebar, left] = useState(264)
   const [compactPlayers, setCompactPlayers] = useState({
@@ -238,7 +246,45 @@ function Workspace({ prefs }: { prefs: Settings }) {
       : "noteId" in page
         ? r?.notes.find((n) => n.id === page.noteId)
         : undefined
+  const currentNote =
+    editor.draft?.record === id && editor.draft?.note.id === selectedNote?.id
+      ? editor.draft?.note
+      : selectedNote
+  async function guard() {
+    if (side.draft && !(await side.close())) return false
+    if (!editor.draft) return true
+    if ((prefs.autosave && !editor.failed) || editor.saving)
+      return editor.persist()
+    const leave = await resolveUnsaved(
+      t,
+      t("Save changes to this note?", "保存对此笔记的更改吗？"),
+      editor.persist,
+    )
+    if (leave) editor.change()
+    return leave
+  }
+  const assistant = useAssistant(
+    r,
+    currentNote,
+    editor,
+    side,
+    dock,
+    async (next) => {
+      if (!(await guard())) return false
+      setPage(next)
+      return true
+    },
+    (row) => {
+      void (async () => {
+        if (page.mode !== "transcript" && !(await guard())) return
+        setPage({ mode: "transcript" })
+        setReveal({ row })
+        dock.reveal()
+      })()
+    },
+  )
   const saveCurrentNote = () => {
+    if (side.draft) return side.persist()
     // A chat answer remains a preview until the user edits it or explicitly saves.
     if (
       page.mode === "note" &&
@@ -270,20 +316,11 @@ function Workspace({ prefs }: { prefs: Settings }) {
       result ? { mode: "note", noteId: result.id } : { mode: "notes-grid" },
     )
   }
-  const guard = useCallback(async () => {
-    if (!editor.draft) return true
-    if ((prefs.autosave && !editor.failed) || editor.saving)
-      return editor.persist()
-    const leave = await resolveUnsaved(
-      t,
-      t("Save changes to this note?", "保存对此笔记的更改吗？"),
-      editor.persist,
-    )
-    if (leave) editor.change()
-    return leave
-  }, [editor, prefs.autosave, t])
   const change = (next: string) => {
     if (next !== id) {
+      side.change()
+      setReveal(undefined)
+      dock.set(undefined)
       select(next)
       jump(undefined)
       setTime(0)
@@ -292,6 +329,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
   }
   async function navigate(next: Page) {
     if (!(await guard())) return
+    dock.set(undefined)
     setPage((active) => {
       // The first save can assign an ID while navigation is waiting.
       const sameDraft =
@@ -351,7 +389,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     }
   }, [])
   const guardOnClose = useEffectEvent(guard)
-  const hasDraft = !!editor.draft
+  const hasDraft = !!editor.draft || side.dirty || side.saving
   useEffect(() => {
     const hasWork = recording || hasJobs
     if (!hasWork && !hasDraft && !settings) return
@@ -382,6 +420,10 @@ function Workspace({ prefs }: { prefs: Settings }) {
       if (!(e.metaKey || e.ctrlKey) || document.querySelector("dialog[open]"))
         return
       switch (e.key.toLowerCase()) {
+        case "j":
+          if (!r) return
+          if (!e.repeat) dock.toggle()
+          break
         case ",":
           setup("general")
           break
@@ -410,7 +452,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     row.title.toLowerCase().includes(query.trim().toLowerCase()),
   )
   async function run(kind: string) {
-    if (!r) return
+    if (!r || (side.draft && !(await side.close()))) return
     if (kind === "speakers") {
       await call("process", { id: r.id, kind })
       refresh(r.id)
@@ -479,11 +521,18 @@ function Workspace({ prefs }: { prefs: Settings }) {
   }
   async function download(ext: string) {
     if (!r) return
+    const annotations = ext === "side-notes"
+    if (annotations && !(await side.persist())) return
     const markdown = ext === "md"
-    const name = markdown ? selectedNote!.title : r.title
+    const name = markdown
+      ? selectedNote!.title
+      : annotations
+        ? r.title + " - " + t("Side notes", "旁注")
+        : r.title
+    const suffix = annotations ? "md" : ext
     const path = await save({
-      defaultPath: name.replace(/[<>:"/\\|?*]/g, "-") + "." + ext,
-      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+      defaultPath: name.replace(/[<>:"/\\|?*]/g, "-") + "." + suffix,
+      filters: [{ name: suffix.toUpperCase(), extensions: [suffix] }],
     })
     if (!path) return
     const pending = toast.loading(t("Exporting…", "正在导出…"))
@@ -503,7 +552,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const job = r?.job,
     running = job?.status === "running"
   const style = {
-    "--sidebar": collapsed ? "0px" : sidebar + "px",
+    "--sidebar": sidebar + "px",
   } as CSSProperties
   const primary = (
     <button className="primary" onClick={() => openCapture("record")}>
@@ -518,95 +567,93 @@ function Workspace({ prefs }: { prefs: Settings }) {
     </button>
   )
   return (
-    <div className="app" style={style}>
-      {!collapsed && (
-        <aside className="library">
-          <header>
-            <strong>
-              <img src="/finch.svg" alt="" />
-              Finch
-            </strong>
-            <Icon
-              label={t("Hide sidebar", "隐藏侧栏")}
-              onClick={() => collapse(true)}
-            >
-              <PanelLeft />
-            </Icon>
-          </header>
-          <div className="libTools">
-            <div className="row">
-              {primary}
-              {secondary}
-            </div>
-            <div className="search">
-              <Search />
-              <input
-                ref={field}
-                value={query}
-                onChange={(e) => search(e.target.value)}
-                placeholder={t("Search recordings", "搜索录音")}
-              />
-              {query ? (
-                <Icon label={t("Clear", "清除")} onClick={() => search("")}>
-                  <X />
-                </Icon>
-              ) : (
-                <kbd>{mod}F</kbd>
-              )}
-            </div>
+    <div className="app" style={style} data-collapsed={collapsed}>
+      <aside className="library" inert={collapsed}>
+        <header>
+          <strong>
+            <img src="/finch.svg" alt="" />
+            Finch
+          </strong>
+          <Icon
+            label={t("Hide sidebar", "隐藏侧栏")}
+            onClick={() => collapse(true)}
+          >
+            <PanelLeft />
+          </Icon>
+        </header>
+        <div className="libTools">
+          <div className="row">
+            {primary}
+            {secondary}
           </div>
-          <div className="entries">
-            {!visible.length && (
-              <small>
-                {query
-                  ? t("No matching recordings", "没有匹配的录音")
-                  : t("No recordings yet", "暂无录音")}
-              </small>
+          <div className="search">
+            <Search />
+            <input
+              ref={field}
+              value={query}
+              onChange={(e) => search(e.target.value)}
+              placeholder={t("Search recordings", "搜索录音")}
+            />
+            {query ? (
+              <Icon label={t("Clear", "清除")} onClick={() => search("")}>
+                <X />
+              </Icon>
+            ) : (
+              <kbd>{mod}F</kbd>
             )}
-            {visible.map((row, i) => (
-              <div key={row.id}>
-                {(!i || group(visible[i - 1]) !== group(row)) && (
-                  <h4>{group(row)}</h4>
-                )}
-                <div className={"entry " + (id === row.id ? "selected" : "")}>
-                  <button
-                    className="entryButton"
-                    aria-current={id === row.id}
-                    onClick={() => void switchTo(row.id)}
-                  >
-                    <span>{row.title}</span>
-                    {row.job?.status === "running" ? (
-                      <JobProgress job={row.job} compact />
-                    ) : (
-                      <small>
-                        {clock(row.audio.duration)} ·{" "}
-                        {new Date(row.created).toLocaleTimeString(
-                          prefs.language,
-                          { hour: "2-digit", minute: "2-digit" },
-                        )}
-                        {row.job?.status === "failed" ? (
-                          <em className="danger">{t("Failed", "失败")}</em>
-                        ) : row.ready ? (
-                          <Check />
-                        ) : null}
-                      </small>
-                    )}
-                  </button>
-                  {actions(row)}
-                </div>
-              </div>
-            ))}
           </div>
-          <button className="prefs" onClick={() => setup("general")}>
-            <Settings2 />
-            {t("Settings", "设置")}
-            <kbd>{mod},</kbd>
-          </button>
-          <Divider
-            resize={(n) => left((v) => Math.max(224, Math.min(345, v + n)))}
-          />
-        </aside>
-      )}
+        </div>
+        <div className="entries">
+          {!visible.length && (
+            <small>
+              {query
+                ? t("No matching recordings", "没有匹配的录音")
+                : t("No recordings yet", "暂无录音")}
+            </small>
+          )}
+          {visible.map((row, i) => (
+            <div key={row.id}>
+              {(!i || group(visible[i - 1]) !== group(row)) && (
+                <h4>{group(row)}</h4>
+              )}
+              <div className={"entry " + (id === row.id ? "selected" : "")}>
+                <button
+                  className="entryButton"
+                  aria-current={id === row.id}
+                  onClick={() => void switchTo(row.id)}
+                >
+                  <span>{row.title}</span>
+                  {row.job?.status === "running" ? (
+                    <JobProgress job={row.job} compact />
+                  ) : (
+                    <small>
+                      {clock(row.audio.duration)} ·{" "}
+                      {new Date(row.created).toLocaleTimeString(
+                        prefs.language,
+                        { hour: "2-digit", minute: "2-digit" },
+                      )}
+                      {row.job?.status === "failed" ? (
+                        <em className="danger">{t("Failed", "失败")}</em>
+                      ) : row.ready ? (
+                        <Check />
+                      ) : null}
+                    </small>
+                  )}
+                </button>
+                {actions(row)}
+              </div>
+            </div>
+          ))}
+        </div>
+        <button className="prefs" onClick={() => setup("general")}>
+          <Settings2 />
+          {t("Settings", "设置")}
+          <kbd>{mod},</kbd>
+        </button>
+        <Divider
+          resize={(n) => left((v) => Math.max(224, Math.min(345, v + n)))}
+        />
+      </aside>
       <main>
         <header className="toolbar">
           {collapsed && (
@@ -662,16 +709,19 @@ function Workspace({ prefs }: { prefs: Settings }) {
               >
                 <button
                   aria-pressed={page.mode === "transcript"}
-                  onClick={() => void navigate({ mode: "transcript" })}
+                  onClick={() => {
+                    dock.reveal()
+                    if (page.mode !== "transcript")
+                      void navigate({ mode: "transcript" })
+                  }}
                 >
                   <TextAlignStart />
                   {t("Transcript", "转写")}
                 </button>
                 <button
-                  aria-pressed={
-                    page.mode !== "transcript" && page.mode !== "chat"
-                  }
+                  aria-pressed={page.mode !== "transcript"}
                   onClick={() => {
+                    dock.reveal()
                     if (page.mode !== "notes-grid")
                       void navigate({ mode: "notes-grid" })
                   }}
@@ -680,21 +730,25 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   {t("Notes", "笔记")}
                 </button>
                 <button
-                  aria-pressed={page.mode === "chat"}
-                  onClick={() => void navigate({ mode: "chat" })}
+                  aria-pressed={dock.open}
+                  title={t("Toggle chat", "切换对话") + " · " + mod + "J"}
+                  onClick={dock.toggle}
                 >
                   <MessageCircle />
                   {t("Chat", "对话")}
                 </button>
               </div>
               <Menu label={t("Export", "导出")} icon={<Download />}>
-                {["wav", "txt", "md"].map((ext) => (
+                {["wav", "txt", "md", "side-notes"].map((ext) => (
                   <button
                     key={ext}
                     disabled={
-                      ext === "txt"
-                        ? !r.transcript.text
-                        : ext === "md" && (!selectedNote?.id || !!editor.draft)
+                      ext === "side-notes"
+                        ? !r.side_notes.length
+                        : ext === "txt"
+                          ? !r.transcript.text
+                          : ext === "md" &&
+                            (!selectedNote?.id || !!editor.draft)
                     }
                     onClick={() => void download(ext).catch(report)}
                   >
@@ -703,8 +757,10 @@ function Workspace({ prefs }: { prefs: Settings }) {
                       ? t("Audio", "音频")
                       : ext === "txt"
                         ? t("Transcript", "转写")
-                        : t("Note", "笔记")}{" "}
-                    .{ext}
+                        : ext === "side-notes"
+                          ? t("Side notes", "旁注")
+                          : t("Note", "笔记")}{" "}
+                    .{ext === "side-notes" ? "md" : ext}
                   </button>
                 ))}
               </Menu>
@@ -763,104 +819,150 @@ function Workspace({ prefs }: { prefs: Settings }) {
             )}
           </section>
         ) : (
-          <>
-            {(running ||
-              job?.status === "failed" ||
-              job?.status === "cancelled") && (
-              <div className="job">
-                {running ? (
-                  <>
-                    <JobProgress job={job} />
-                    <button
-                      onClick={() =>
-                        void call("cancel", { id: r.id }).catch(report)
-                      }
-                    >
-                      {t("Cancel", "取消")}
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      {job.status === "cancelled"
-                        ? t("Cancelled", "已取消")
-                        : job.error && providerMessage(job.error, t)}
-                    </span>
-                    <button onClick={() => void run(job.kind).catch(report)}>
-                      {t("Retry", "重试")}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-            <Player
-              key={r.audio.file}
-              audio={r.audio}
-              update={setTime}
-              seek={seek}
-              edit={() => edit(true)}
-              disabled={running}
-              compact={compactPlayers[playerMode]}
-              toggleCompact={() =>
-                setCompactPlayers((values) => ({
-                  ...values,
-                  [playerMode]: !values[playerMode],
-                }))
-              }
-            />
-            <RecordingPanel key={r.id + page.mode}>
-              {page.mode === "transcript" ? (
-                <Transcript
-                  preview={current?.segments}
-                  r={r}
-                  prefs={prefs}
-                  time={time}
-                  seek={(at, end) => jump({ at, end })}
-                  rename={(title) => rename({ id: r.id, title, speaker: true })}
-                  run={() => void run("speech").catch(report)}
-                  setup={() => setup("speech")}
-                  analyze={() => void run("speakers").catch(report)}
-                  speakers={() => setup("speakers")}
-                />
-              ) : page.mode === "chat" ? (
-                <Chat
-                  r={r}
-                  updated={detail.dataUpdatedAt}
-                  prefs={prefs}
-                  seek={(at) => jump({ at })}
-                  createNote={(initial) =>
-                    void navigate({
-                      mode: "note",
-                      noteId: "",
-                      initial,
-                      fromChat: true,
-                    })
-                  }
-                  openNote={(noteId) => void navigate({ mode: "note", noteId })}
-                  write={() =>
-                    navigate(blankNotePage(r, t("Untitled note", "无标题笔记")))
-                  }
-                  setup={() => setup("llm")}
-                  transcribe={() => void run("speech").catch(report)}
-                />
-              ) : (
-                <Notes
-                  page={page}
-                  r={r}
-                  prefs={prefs}
-                  note={selectedNote}
-                  navigate={navigate}
-                  settings={() => setup("llm")}
-                  generate={(kind) => run(kind).catch(report)}
-                  transcribe={() => void run("speech").catch(report)}
-                  exportNote={() => void download("md").catch(report)}
-                  editor={editor}
-                  saveCurrent={saveCurrentNote}
-                  backToChat={() => void navigate({ mode: "chat" })}
-                />
+          <div
+            className="workArea"
+            data-chat-open={dock.open}
+            style={{ "--chat-size": dock.width + "px" } as CSSProperties}
+          >
+            <div className="workContent" inert={dock.full && dock.open}>
+              {(running ||
+                job?.status === "failed" ||
+                job?.status === "cancelled") && (
+                <div className="job">
+                  {running ? (
+                    <>
+                      <JobProgress job={job} />
+                      <button
+                        onClick={() =>
+                          void call("cancel", { id: r.id }).catch(report)
+                        }
+                      >
+                        {t("Cancel", "取消")}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span>
+                        {job.status === "cancelled"
+                          ? t("Cancelled", "已取消")
+                          : job.error && providerMessage(job.error, t)}
+                      </span>
+                      <button onClick={() => void run(job.kind).catch(report)}>
+                        {t("Retry", "重试")}
+                      </button>
+                    </>
+                  )}
+                </div>
               )}
-            </RecordingPanel>
-          </>
+              <Player
+                key={r.audio.file}
+                audio={r.audio}
+                update={setTime}
+                seek={seek}
+                edit={() =>
+                  void guard().then((ok) => {
+                    if (ok) edit(true)
+                  })
+                }
+                disabled={running}
+                compact={compactPlayers[playerMode]}
+                toggleCompact={() =>
+                  setCompactPlayers((values) => ({
+                    ...values,
+                    [playerMode]: !values[playerMode],
+                  }))
+                }
+              />
+              <RecordingPanel
+                key={
+                  r.id +
+                  page.mode +
+                  (page.mode === "note" ? (page.draftKey ?? page.noteId) : "")
+                }
+              >
+                {page.mode === "transcript" ? (
+                  <Transcript
+                    side={side}
+                    reveal={reveal}
+                    ask={(row) =>
+                      row === undefined
+                        ? assistant.recap()
+                        : assistant.ask({ row })
+                    }
+                    preview={current?.segments}
+                    r={r}
+                    prefs={prefs}
+                    time={time}
+                    seek={(at, end) => jump({ at, end })}
+                    rename={(title) =>
+                      rename({ id: r.id, title, speaker: true })
+                    }
+                    run={() => void run("speech").catch(report)}
+                    setup={() => setup("speech")}
+                    analyze={() => void run("speakers").catch(report)}
+                    speakers={() => setup("speakers")}
+                  />
+                ) : (
+                  <Notes
+                    assistant={assistant}
+                    page={page}
+                    r={r}
+                    prefs={prefs}
+                    note={selectedNote}
+                    navigate={navigate}
+                    settings={() => setup("llm")}
+                    generate={(kind) => run(kind).catch(report)}
+                    transcribe={() => void run("speech").catch(report)}
+                    exportNote={() => void download("md").catch(report)}
+                    editor={editor}
+                    saveCurrent={saveCurrentNote}
+                    backToChat={() => {
+                      dock.ask()
+                      void navigate({ mode: "notes-grid" })
+                    }}
+                  />
+                )}
+              </RecordingPanel>
+            </div>
+            <aside
+              className={"chatDock" + (dock.full ? " fullChat" : "")}
+              inert={!dock.open}
+            >
+              <DockHeader dock={dock} />
+              {chatRecord === r.id && (
+                <RecordingPanel key={r.id}>
+                  <Chat
+                    key={r.id}
+                    assistant={assistant}
+                    r={r}
+                    updated={detail.dataUpdatedAt}
+                    prefs={prefs}
+                    seek={(at) => jump({ at })}
+                    createNote={(initial) =>
+                      void navigate({
+                        mode: "note",
+                        noteId: "",
+                        initial,
+                        draftKey: crypto.randomUUID(),
+                        fromChat: true,
+                      }).then(dock.reveal)
+                    }
+                    openNote={(noteId) => {
+                      dock.reveal()
+                      void navigate({ mode: "note", noteId })
+                    }}
+                    write={() =>
+                      navigate(
+                        blankNotePage(r, t("Untitled note", "无标题笔记")),
+                      ).then(dock.reveal)
+                    }
+                    setup={() => setup("llm")}
+                    transcribe={() => void run("speech").catch(report)}
+                  />
+                </RecordingPanel>
+              )}
+            </aside>
+          </div>
         )}
       </main>
       {settings && (

@@ -89,6 +89,11 @@ textarea::placeholder {
   --normal-border: var(--line);
   --normal-border-hover: var(--muted);
 }
+[data-sonner-toast] button[data-close-button] {
+  min-height: 0;
+  padding: 0;
+  flex-shrink: 0;
+}
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
@@ -390,9 +395,14 @@ button.active,
   }
 }
 .app {
+  --panel-motion: 210ms cubic-bezier(0.22, 1, 0.36, 1);
   display: grid;
-  grid-template-columns: var(--sidebar) 1fr;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr);
   height: 100dvh;
+  overflow: clip;
+}
+.app[data-collapsed="true"] {
+  grid-template-columns: 0px minmax(0, 1fr);
 }
 .library,
 main,
@@ -414,6 +424,8 @@ main {
 }
 .library {
   position: relative;
+  width: var(--sidebar);
+  justify-self: end;
   background: var(--side);
   border-right: 1px solid var(--line);
 }
@@ -1531,6 +1543,39 @@ dialog:has(> .preferences) {
   font-size: 36px;
   font-variant-numeric: tabular-nums;
 }
+.captureSources {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.captureSources .check {
+  padding: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.captureSources .check:has(:checked) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.captureSources input[type="checkbox"] {
+  margin-left: auto;
+}
+.minimizeRecorder {
+  margin-right: auto;
+}
+.allMuted {
+  color: #945700;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dark .allMuted {
+  color: #eec16c;
+}
 .drop {
   inset: 18px;
   transform: none;
@@ -1698,10 +1743,6 @@ dialog:has(> .preferences) {
   height: 8px;
   border-radius: 50%;
   background: var(--person);
-}
-.turns article > div {
-  min-width: 0;
-  flex: 1;
 }
 .turns .audition {
   display: inline-flex;
@@ -2011,6 +2052,24 @@ dialog:has(> .preferences) {
 }
 .profileManager > .danger {
   margin-top: 12px;
+}
+.modelAdvanced {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.modelAdvanced summary {
+  padding-block: 4px;
+  font-weight: 500;
+}
+.modelAdvanced summary:hover,
+.modelAdvanced[open] summary {
+  color: var(--ink);
+}
+.modelAdvanced summary small {
+  margin-left: 10px;
+}
+.modelAdvanced > .stack {
+  gap: 10px;
 }
 .connection summary {
   color: var(--sub);
@@ -2361,12 +2420,16 @@ dialog:has(> .preferences) {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
   height: 100%;
   cursor: grab;
   font-size: 16px;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
+}
+.recorderTime {
+  display: grid;
+  line-height: 1.25;
 }
 .recorderHandle > svg:first-child {
   color: var(--muted);
@@ -2588,4 +2651,173 @@ dialog > .folderDecision {
 }
 .dark .editor .cm-editor .cm-line span {
   color: inherit;
+}
+
+.workArea,
+.workContent,
+.chatDock {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  position: relative;
+}
+.workContent,
+.chatDock {
+  flex-direction: column;
+  container-type: inline-size;
+}
+.workArea {
+  --dock-width: min(var(--chat-size), calc(100% - 480px));
+  overflow: clip;
+}
+@container (width >= 820px) {
+  .workArea[data-chat-open="true"] .workContent {
+    margin-right: var(--dock-width);
+  }
+}
+.chatDock {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--dock-width);
+  z-index: 6;
+  border-left: 1px solid var(--line);
+  background: var(--paper);
+}
+.chatDock[inert] {
+  transform: translateX(100%);
+  visibility: hidden;
+}
+.chatDock .divider {
+  left: -4px;
+  right: auto;
+}
+.dockHeader {
+  flex: none;
+  height: 42px;
+  padding: 0 10px 0 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--accent);
+  gap: 4px;
+}
+.dockHeader strong {
+  margin-right: auto;
+  color: var(--ink);
+}
+.chatDock.fullChat {
+  width: 100%;
+}
+@container (width < 820px) {
+  .chatDock:not(.fullChat) {
+    width: min(94%, var(--chat-size));
+    box-shadow: var(--popup-shadow);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app:not(:has(.divider:active)) {
+    transition: grid-template-columns var(--panel-motion);
+  }
+  .workArea:not(:has(.divider:active)) .workContent {
+    transition: margin-right var(--panel-motion);
+  }
+  .workArea:not(:has(.divider:active)) .chatDock {
+    transition:
+      transform var(--panel-motion),
+      width var(--panel-motion),
+      visibility 0s;
+  }
+  .workArea:not(:has(.divider:active)) .chatDock[inert] {
+    transition-delay: 0s, 0s, 210ms;
+  }
+}
+.turnText {
+  flex: 1;
+  min-width: 0;
+}
+.turnActions {
+  display: flex;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.turns article:is(:hover, :focus-within, [data-active="true"]) .turnActions {
+  opacity: 1;
+}
+.turnActions .icon {
+  padding-inline: 5px;
+  color: var(--accent);
+}
+.sideField {
+  margin-top: 7px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  padding: 7px 10px;
+  background: color-mix(in srgb, var(--tint) 55%, var(--panel));
+  overflow-wrap: anywhere;
+}
+.sideField textarea {
+  resize: vertical;
+  line-height: 1.55;
+  font-size: var(--reading);
+}
+.sideField footer {
+  margin-top: 2px;
+  gap: 4px;
+}
+.sideField small {
+  margin-right: auto;
+}
+.sideRead {
+  display: flex;
+  align-items: flex-start;
+}
+.sideRead .prose {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+}
+.sideRead .prose p {
+  white-space: normal;
+  margin: 2px 0;
+}
+.sideRead .icon {
+  padding: 3px;
+  min-height: 24px;
+}
+.detachedNote small {
+  color: var(--red);
+}
+.transcript > header {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 52px;
+  padding-block: 6px;
+  gap: 4px;
+}
+.transcript > header .row {
+  gap: 3px;
+  flex-wrap: wrap;
+}
+@container (width < 620px) {
+  .transcript > header {
+    padding-inline: 12px;
+  }
+  .transcript > header h2 {
+    font-size: 15px;
+  }
+  .transcript > header .row button {
+    padding-inline: 6px;
+  }
+  .turns article {
+    gap: 6px;
+    padding-inline: 4px;
+  }
+  .turnActions {
+    flex-direction: column;
+  }
+  .notes > .documentBar {
+    padding-inline: 9px;
+  }
+  .documentBar small:not(.danger) {
+    display: none;
+  }
 }

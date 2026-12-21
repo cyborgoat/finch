@@ -3,14 +3,7 @@ import { QuickProfile } from "./Profiles"
 import { useEffect, useState, useRef, useEffectEvent } from "react"
 import { getCurrentWebview } from "@tauri-apps/api/webview"
 import { open, confirm } from "@tauri-apps/plugin-dialog"
-import {
-  Pause,
-  Play,
-  Square,
-  Mic,
-  FileUp,
-  PictureInPicture2,
-} from "lucide-react"
+import { Volume2, Square, Mic, FileUp, PictureInPicture2 } from "lucide-react"
 import {
   activeProfile,
   call,
@@ -23,6 +16,7 @@ import {
   type Settings,
 } from "./api"
 import { Modal, Icon } from "./controls"
+import { AllMuted, RecorderControls, useRecorder } from "./RecorderControls"
 import { pausePlayback, Player } from "./Player"
 export type Action = "record" | "import" | null
 export function Capture({
@@ -41,18 +35,22 @@ export function Capture({
   const t = useText()
   const speech = activeProfile(prefs.speech)?.profile
   const warning = speech && connectionWarning(speech, t)
-  const [system, setSystem] = useState(false),
-    [mode, setMode] = useState<"idle" | "recording" | "paused">("idle"),
+  const [microphone, setMicrophone] = useState(true),
+    [system, setSystem] = useState(false),
     [audio, preview] = useState<AudioData>(),
     [title, name] = useState("")
   const [busy, setBusy] = useState(false),
     [error, fail] = useState(""),
     [drag, over] = useState(false)
-  const [seconds, timer] = useState(0),
-    [levels, level] = useState<number[]>([])
+  const [levels, level] = useState<number[]>([])
+  const { reading, update, changing, toggle } = useRecorder((message) => {
+    if (!action && message) report(message)
+    else fail(message)
+  })
   const [floating, setFloating] = useState(false)
   const stopping = useRef(false)
-  const active = mode !== "idle"
+  const active = !!reading
+  const disabled = busy || floating || changing
   function defaultTitle() {
     return (
       t("Recording", "录音") +
@@ -113,23 +111,23 @@ export function Capture({
         preview(await call("stop_capture"))
         name(defaultTitle())
       } finally {
-        setMode("idle")
+        update(undefined)
         stopping.current = false
       }
     })
   }
   useEffect(() => {
-    if (!active || busy || floating) return
+    if (!active || disabled) return
     let live = true
     const tick = setInterval(
       () =>
         call("meter")
-          .then(([n, s]) => {
+          .then((status) => {
             if (!live) return
-            timer(s)
-            if (mode === "recording")
-              level((history) => [...history.slice(-63), n])
-            if (s >= 7200) autoStop()
+            update(status)
+            if (!status.paused)
+              level((history) => [...history.slice(-63), status.peak])
+            if (status.elapsed >= 7200) autoStop()
           })
           .catch((e) => {
             if (live) {
@@ -143,9 +141,9 @@ export function Capture({
       live = false
       clearInterval(tick)
     }
-  }, [active, busy, mode, floating])
+  }, [active, disabled, update])
   async function minimize() {
-    if (!active || busy || floating || stopping.current) return
+    if (!active || disabled || stopping.current) return
     setAction("record")
     setFloating(true)
     fail("")
@@ -153,9 +151,7 @@ export function Capture({
       if (await call("float_recorder")) {
         stop()
       } else {
-        const [, elapsed, paused] = await call("meter")
-        timer(elapsed)
-        setMode(paused ? "paused" : "recording")
+        update(await call("meter"))
       }
     } catch (e) {
       fail(String(e))
@@ -206,21 +202,10 @@ export function Capture({
       }
     })
   }
-  const controls = (
+  const controls = reading && (
     <>
-      <Icon
-        disabled={busy || floating}
-        label={mode === "paused" ? t("Resume", "继续") : t("Pause", "暂停")}
-        onClick={() =>
-          void work(async () => {
-            await call("pause_capture", { paused: mode !== "paused" })
-            setMode(mode === "paused" ? "recording" : "paused")
-          })
-        }
-      >
-        {mode === "paused" ? <Play /> : <Pause />}
-      </Icon>
-      <button className="stop" disabled={busy || floating} onClick={stop}>
+      <RecorderControls reading={reading} disabled={disabled} toggle={toggle} />
+      <button className="stop" disabled={disabled} onClick={stop}>
         <Square fill="currentColor" />
         {t("Stop", "停止")}
       </button>
@@ -238,12 +223,13 @@ export function Capture({
         <div className="mini">
           <button className="plain" onClick={() => setAction("record")}>
             <b className="red" />
-            {clock(seconds)}
+            {clock(reading.elapsed)}
+            <AllMuted reading={reading} />
           </button>
           {controls}
           <Icon
             label={t("Minimize to floating timer", "最小化为悬浮计时器")}
-            disabled={busy}
+            disabled={disabled}
             onClick={() => void minimize()}
           >
             <PictureInPicture2 />
@@ -356,7 +342,7 @@ export function Capture({
               </>
             ) : active ? (
               <>
-                <h1 className="center timer">{clock(seconds)}</h1>
+                <h1 className="center timer">{clock(reading.elapsed)}</h1>
                 <div className="wave live">
                   {Array.from({ length: 64 }, (_, i) => (
                     <i
@@ -373,7 +359,8 @@ export function Capture({
                   ))}
                 </div>
                 <p className="center">
-                  {mode === "paused"
+                  <AllMuted reading={reading} />
+                  {reading.paused
                     ? t("Paused", "已暂停")
                     : t(
                         "Minimize to keep the timer above other apps.",
@@ -381,7 +368,11 @@ export function Capture({
                       )}
                 </p>
                 <footer>
-                  <button disabled={floating} onClick={() => void minimize()}>
+                  <button
+                    className="minimizeRecorder"
+                    disabled={disabled}
+                    onClick={() => void minimize()}
+                  >
                     <PictureInPicture2 />
                     {t("Minimize", "最小化")}
                   </button>
@@ -392,32 +383,45 @@ export function Capture({
               <>
                 <p>
                   {t(
-                    "Your microphone records directly to this computer.",
-                    "麦克风音频将录制到本机。",
+                    "Choose at least one source. You can mute either while recording.",
+                    "请至少选择一个音源。录音时可单独静音。",
                   )}
                 </p>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={system}
-                    onChange={(e) => setSystem(e.target.checked)}
-                  />
-                  {t("Include system audio", "同时录制系统声音")}
-                </label>
+                <div className="captureSources">
+                  <label className="check">
+                    <Mic />
+                    {t("Microphone", "麦克风")}
+                    <input
+                      type="checkbox"
+                      checked={microphone}
+                      onChange={(e) => setMicrophone(e.target.checked)}
+                    />
+                  </label>
+                  <label className="check">
+                    <Volume2 />
+                    {t("System audio", "系统声音")}
+                    <input
+                      type="checkbox"
+                      checked={system}
+                      onChange={(e) => setSystem(e.target.checked)}
+                    />
+                  </label>
+                </div>
                 <footer>
                   <button
                     className="stop"
+                    disabled={!microphone && !system}
                     onClick={() =>
                       void work(async () => {
                         pausePlayback()
-                        await call("start_capture", { system })
-                        timer(0)
+                        update(
+                          await call("start_capture", { microphone, system }),
+                        )
                         level([])
-                        setMode("recording")
                       })
                     }
                   >
-                    <Mic />
+                    {microphone ? <Mic /> : <Volume2 />}
                     {t("Start recording", "开始录音")}
                   </button>
                 </footer>

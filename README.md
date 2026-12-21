@@ -6,11 +6,11 @@
 Record, transcribe, and write notes on macOS and Windows.
 </div>
 
-Finch is a Tauri 2 desktop app. Your library lives on your computer. Record from the microphone, include system audio for a meeting, or import an audio file. Listen, trim, and write Markdown notes offline.
+Finch is a Tauri 2 desktop app. Your library lives on your computer. Record your microphone, system audio, or both, and mute either source while recording. You can also import an audio file. Listen, trim, and write Markdown notes offline.
 
 [Website](https://finch.x21labs.com) · **[Download for Mac](https://github.com/x21labs/finch/releases/latest/download/Finch.dmg)** · **[Download for Windows](https://github.com/x21labs/finch/releases/latest)** · [Install guide](docs/quickstart.md#install-a-release)
 
-**Transcription sends audio to the speech API you choose.** Generating a note sends transcript text and relevant writing preferences to your language model API. Chat sends the selected recording’s saved transcript and notes, your question and relevant conversation history to the active language model. Each connection is optional. Finch bundles CPU models for local speaker separation and an optional personal voiceprint. Speech recognition and text generation use only the APIs you configure.
+**Transcription sends audio to the speech API you choose.** AI notes send the transcript, template and relevant writing preferences to your language model. Chat sends the question, source metadata and recent history, then reads relevant excerpts from the allowed sources. Type `@` to reference saved notes. Full reviews can send all allowed material in batches. One action can make several API requests. Explicitly targeting a draft or selection also sends that text. Each connection is optional. Finch bundles CPU models for local speaker separation and an optional personal voiceprint. Speech recognition and text generation use only the APIs you configure.
 
 **Working offline?** [Configure local transcription, notes and chat with Ollama](docs/local-ollama.md). You choose the address and model for each profile. After setup, both can run on this computer without an internet connection.
 
@@ -39,7 +39,7 @@ Choose **Settings → Storage** to [start fresh, migrate your library or open an
 2. Open **Settings → Speech models** and select **Setup guide**. Choose a local or hosted service. Enter the base URL, model ID and any required API key, then choose **Save & use**.
 3. Choose **Transcribe** on a recording, or **Save & transcribe** for new audio. Fast mode previews text while Finch identifies speakers locally. An ≈ marks estimated timing. Check these boundaries against the audio before quoting a speaker.
 4. Open **Notes → New note** to write a blank note, generate an AI summary or choose a template. Set up **Settings → Language models** for AI notes. Use one of eight built-in templates or [create your own](docs/features.md#make-a-template).
-5. Open **Chat** to [ask about the recording](docs/features.md#ask-about-a-recording). Check the model destination before sending. Select a timestamp to hear the original audio or open a cited note. Use [tabs and History](docs/features.md#manage-chat-tabs) to return to a conversation.
+5. [Annotate moments](docs/features.md#annotate-a-recording) in the transcript. Open **Chat** alongside Transcript or Notes to [review AI edits](docs/features.md#review-ai-edits) or [ask about the recording](docs/features.md#ask-about-a-recording). Check the model destination before sending. Select a timestamp to hear the original audio or open a cited note. Use [tabs and History](docs/features.md#manage-chat-tabs) to return to a conversation.
 
 Transcription has its own profile. AI notes and Chat share the active language model. See [OpenRouter and local Ollama setup](docs/quickstart.md#connect-a-speech-api) for the exact base URLs and model IDs.
 

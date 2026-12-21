@@ -1,6 +1,14 @@
 import { MarkdownContent } from "@/components/documents/MarkdownContent"
 import { Templates } from "./Templates"
-import { useState, useEffect, useCallback, useRef } from "react"
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+  useImperativeHandle,
+} from "react"
+import type { MDXEditorMethods } from "@mdxeditor/editor"
+import type { Assistant } from "./Assistant"
 import {
   Plus,
   NotebookPen,
@@ -71,6 +79,7 @@ export function blankNotePage(r: RecordingData, untitled: string): NotesPage {
   return {
     mode: "note",
     noteId: "",
+    draftKey: crypto.randomUUID(),
     initial: { id: "", title, model: "", body: "" },
   }
 }
@@ -136,7 +145,13 @@ export type NotesPage =
         previousIds: Set<string>
       }
     }
-  | { mode: "note"; noteId: string; initial?: Note; fromChat?: boolean }
+  | {
+      mode: "note"
+      noteId: string
+      initial?: Note
+      draftKey?: string
+      fromChat?: boolean
+    }
 
 function preview(markdown: string) {
   return markdown
@@ -154,6 +169,7 @@ function preview(markdown: string) {
 }
 
 export function Notes({
+  assistant,
   r,
   prefs,
   page,
@@ -167,6 +183,7 @@ export function Notes({
   saveCurrent,
   backToChat,
 }: {
+  assistant: Assistant
   r: RecordingData
   prefs: Settings
   page: NotesPage
@@ -191,6 +208,32 @@ export function Notes({
   const editing = mode === "edit"
   const scroll = useRef<HTMLDivElement>(null)
   const selection = useRef<Range | null>(null)
+  const mdx = useRef<MDXEditorMethods>(null)
+  useImperativeHandle(
+    assistant.bridge,
+    () => ({
+      insert(body: string) {
+        const range = selection.current
+        if (
+          !editing ||
+          !mdx.current ||
+          !range?.collapsed ||
+          !range.commonAncestorContainer.isConnected ||
+          !scroll.current?.contains(range.commonAncestorContainer)
+        )
+          return false
+        const editor = mdx.current
+        editor.focus(() => {
+          const selected = window.getSelection()
+          selected?.removeAllRanges()
+          selected?.addRange(range)
+          editor.insertMarkdown(body)
+        })
+        return true
+      },
+    }),
+    [editing],
+  )
   const isDocument = page.mode === "note"
   const current =
     draft?.record === r.id && draft.note.id === note?.id ? draft.note : note
@@ -267,6 +310,16 @@ export function Notes({
   if (current && page.mode !== "notes-grid") {
     const update = (patch: Partial<Note>) => {
       change({ record: r.id, note: { ...current, ...patch } })
+    }
+    function request(prompt?: string) {
+      const range = selection.current
+      const selected =
+        editing &&
+        range?.commonAncestorContainer.isConnected &&
+        !range.collapsed
+          ? mdx.current?.getSelectionMarkdown() || range.toString()
+          : undefined
+      assistant.ask({ note: current, selection: selected, prompt })
     }
     const imported = page.fromChat && !current.id
     const canSave =
@@ -348,6 +401,47 @@ export function Notes({
               {t("View", "阅读")}
             </button>
           </div>
+          <Menu
+            label={t(
+              "Ask AI about this note or selection",
+              "向 AI 询问此笔记或选区",
+            )}
+            icon={t("Ask AI", "问 AI")}
+          >
+            <button onClick={() => request()}>
+              {t("Ask about note or selection", "询问笔记或选区")}
+            </button>
+            {[
+              t("Rewrite for clarity", "改写得更清晰"),
+              t("Expand", "扩写"),
+              t("Shorten", "缩写"),
+              t("Reorganize with headings", "按标题整理"),
+              t("Proofread", "校对"),
+              t("Translate", "翻译"),
+              t("Convert to a table", "转换为表格"),
+            ].map((action) => (
+              <button
+                key={action}
+                onClick={() =>
+                  request(
+                    t(
+                      "Edit the focused note or selection. ",
+                      "编辑当前笔记或选区。",
+                    ) + action,
+                  )
+                }
+              >
+                {action}
+              </button>
+            ))}
+            <button
+              onClick={() =>
+                request(t("Explain the focused passage.", "解释当前选区内容。"))
+              }
+            >
+              {t("Explain", "解释")}
+            </button>
+          </Menu>
           <Menu label={t("Note actions", "笔记操作")} icon={<Ellipsis />}>
             <button
               disabled={!current.id || !!draft || saving}
@@ -371,6 +465,8 @@ export function Notes({
             {mode !== "read" && (
               <div className="noteInput" hidden={!editing}>
                 <Editor
+                  ref={mdx}
+                  key={assistant.version}
                   markdown={current.body}
                   placeholder={t("Write a note…", "记录想法…")}
                   onChange={(body, initial) => {

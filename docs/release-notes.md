@@ -1,29 +1,28 @@
-Finch 0.0.1 starts a new development release series. If you installed an earlier build numbered 0.0.1 through 0.0.5, download the new installer below. Your existing Finch library stays in place.
+Finch 0.0.2 lets you mute individual audio sources, annotate a moment in a recording and work with Chat alongside your transcript or notes.
 
-## Record and review
+## Recording and notes
 
-- Record or import audio, search the transcript by speaker and replay a single turn.
-- Choose a data folder in **Settings → Storage**. Switch between separate libraries without copying recordings.
-- Switch between model profiles in Settings and set a custom output limit for each language model.
+- Choose microphone, system audio or both before recording. Mute and unmute each selected source from the main or floating recorder. **All muted** keeps the timer running and records silence.
+- Add Markdown side notes to transcript segments, search annotations and export them with timestamps and original quotes.
+- When changing data folders, start fresh, open another library or migrate a copy. The original library stays in place. Re-enter API keys in a migrated copy.
 
-## Notes and Chat
+## Chat and AI
 
-- Use the compact player to make more room for writing. Switch between rich text and Markdown source, then preview unsaved edits in **View**.
-- Read Mermaid diagrams, math formulas and highlighted code in both notes and chat. Copy a code block or turn a completed answer into an editable note draft.
-- Watch provider-supplied thinking as it streams. Expand it again later without including it in copied answers or notes.
-- Hover over a citation to preview the source. Select it to jump to the recording or open the note.
+- Resize or expand the Chat sidebar. Type `@` to reference one or more saved notes from the recording.
+- Ask for edits to a note or selected passage, create a cited recap or draft a side note. Review changes before applying them.
+- Chat reads relevant excerpts from your chosen sources. A full review can send all permitted content in batches. Expand **Source activity** to see reads. Providers without tool support use local search.
+- Long reviews and AI notes can make multiple requests. Check the destination and provider costs before sending.
 
-## Fixes
+## Model settings
 
-- Finch reuses authorized API keys in memory so each question can use the same saved key without another Keychain request.
-- Chat recognizes more stream endings and keeps partial replies when retries fail.
-- Citation previews stay open during playback and thinking text scrolls smoothly.
+- **Advanced settings** groups context window, maximum output, thinking effort and API compatibility. New profiles use **Auto** for token limits and thinking effort. Existing token choices are preserved.
+- Fixed an issue where reserving the entire context window for a reply could block even a short question.
 
-[Switch libraries](https://github.com/x21labs/finch/blob/v0.0.1/docs/quickstart.md#choose-a-data-folder) · [Review a meeting](https://github.com/x21labs/finch/blob/v0.0.1/docs/features.md#review-a-meeting) · [Connection help](https://github.com/x21labs/finch/blob/v0.0.1/docs/quickstart.md#troubleshoot-a-connection)
+[Storage options](https://github.com/x21labs/finch/blob/v0.0.2/docs/quickstart.md#choose-a-data-folder) · [Side notes](https://github.com/x21labs/finch/blob/v0.0.2/docs/features.md#annotate-a-recording) · [Review AI edits](https://github.com/x21labs/finch/blob/v0.0.2/docs/features.md#review-ai-edits)
 
 ## Downloads
 
-- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.1/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.1/Finch-0.0.1-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.2/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
+- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.2/Finch-0.0.2-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.

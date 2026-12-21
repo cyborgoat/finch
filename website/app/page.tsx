@@ -19,7 +19,7 @@ const highlights = [
   [
     Mic,
     "Record or import",
-    "Capture your microphone and system sound, or drop in a WAV, MP3, M4A, WebM, OGG or FLAC file.",
+    "Record your microphone, system audio or both. Mute either source while recording, or import an audio file.",
   ],
   [
     Scissors,
@@ -34,7 +34,7 @@ const highlights = [
   [
     MessageCircle,
     "Pick up a chat",
-    "Keep decisions and follow-ups in separate tabs. Finch remembers which chats were open for each recording. Reopen a closed tab from History.",
+    "Keep Chat beside the transcript or notes. Type @ to reference a note, then review suggested edits before applying them.",
   ],
   [
     Feather,
@@ -186,11 +186,11 @@ export default function Home() {
               to your chosen language model.
             </p>
             <p>
-              Check the destination beside Send in Chat. Sending immediately
-              shares your question, the saved transcript, nonempty notes and
-              relevant messages from that chat with your language model.
-              Audio stays on your computer during chat. Review What Finch
-              sends at the bottom of Settings → Models → Language model (LLM).
+              Chat sends your question, source information and recent messages
+              to the selected language model. Finch then shares relevant excerpts
+              from the sources you allow. Full reviews can send all allowed text
+              in batches. Audio stays on your computer during Chat. Check the
+              destination beside Send and review Settings → Language models.
             </p>
             <a href={docs + "local-ollama.md"}>
               Keep both models on your computer <ArrowUpRight size={16} />

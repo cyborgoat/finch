@@ -1,4 +1,5 @@
 use super::*;
+use std::num::NonZeroU32;
 
 // A common local estimate for gateways with different, often undisclosed tokenizers.
 // Count provider text literally, including strings that resemble special tokens.
@@ -7,49 +8,156 @@ pub(super) fn tokens(text: &str) -> usize {
 }
 
 const TOO_LARGE: &str = "The input and reply budget exceed the selected context window.";
+const DEFAULT_REPLY: usize = 4096;
 
-pub(super) fn remaining(config: &Config, text: &str) -> Result<usize> {
-    let window = (config.context_window as usize).min(
-        config
-            .model_context_limit
-            .map_or(usize::MAX, |n| n.get() as usize),
-    );
-    // Auto on Chat Completions stays unset on the wire. Reserve space locally.
-    let output = match config.max_output_tokens {
-        Some(n) => n.get() as usize,
-        None if config.protocol == "anthropic" => 4096,
-        None => 4096.min(window / 4),
-    };
-    window
-        .saturating_sub(output)
-        .checked_sub(tokens(text) + 32) // framing for instructions and current message
-        .ok_or_else(|| TOO_LARGE.into())
+fn output_limit(config: &Config) -> Option<usize> {
+    match (config.max_output_tokens, config.model_output_limit) {
+        (Some(requested), Some(model)) => Some(requested.min(model)),
+        (requested, model) => requested.or(model),
+    }
+    .map(|n| n.get() as usize)
 }
 
-fn reported_limit(info: &Value) -> Option<u32> {
-    [
-        "context_length",
-        "max_context_length",
-        "max_model_len",
-        "max_input_tokens",
-        "context_window",
-    ]
-    .iter()
-    .filter_map(|key| u32::try_from(info[*key].as_u64()?).ok())
-    .filter(|&n| n > 0)
-    .min()
+pub(super) fn budget(config: &Config) -> (usize, usize) {
+    let reported = config.model_context_limit.map(|n| n.get() as usize);
+    let window = match config.context_window {
+        ContextWindow::Auto => reported.unwrap_or(ContextWindow::K256 as usize),
+        size => (size as usize).min(reported.unwrap_or(usize::MAX)),
+    };
+    // Keep the same room for a reply as Auto while fitting sources and history.
+    // A larger configured ceiling can use any space left after that.
+    let reserve = output_limit(config)
+        .unwrap_or(DEFAULT_REPLY)
+        .min(DEFAULT_REPLY)
+        .min(window / 4)
+        .max(1);
+    (window, reserve)
+}
+
+#[derive(Debug)]
+pub(super) struct Budget {
+    available: usize,
+    reserve: usize,
+}
+
+impl Budget {
+    pub(super) fn new(config: &Config, text: &str) -> Result<Self> {
+        let (window, reserve) = budget(config);
+        let available = window.saturating_sub(tokens(text) + 32); // message framing
+        if available < reserve {
+            return Err(TOO_LARGE.into());
+        }
+        Ok(Self { available, reserve })
+    }
+
+    pub(super) fn include_turn(&mut self, cost: usize) -> bool {
+        if cost > self.available - self.reserve {
+            return false;
+        }
+        self.available -= cost;
+        true
+    }
+
+    pub(super) fn apply(self, config: &Config, payload: &mut Value) {
+        self.apply_limit(config, payload, None)
+    }
+
+    pub(super) fn apply_limit(self, config: &Config, payload: &mut Value, ceiling: Option<usize>) {
+        let anthropic = config.protocol == "anthropic";
+        let Some(limit) = output_limit(config)
+            .or(anthropic.then_some(DEFAULT_REPLY))
+            .or(ceiling)
+        else {
+            // Let the OpenAI-compatible server choose the final reply limit.
+            return;
+        };
+        let field = if anthropic || config.legacy_max_tokens {
+            "max_tokens"
+        } else {
+            "max_completion_tokens"
+        };
+        payload[field] = limit
+            .min(self.available)
+            .min(ceiling.unwrap_or(usize::MAX))
+            .into();
+    }
+}
+
+fn smallest(values: &[&Value]) -> Option<NonZeroU32> {
+    values
+        .iter()
+        .filter_map(|value| NonZeroU32::new(u32::try_from(value.as_u64()?).ok()?))
+        .min()
+}
+
+fn reported_limits(info: &Value, anthropic: bool) -> ModelLimits {
+    let top = &info["top_provider"];
+    ModelLimits {
+        context_limit: smallest(&[
+            &info["context_length"],
+            &info["max_context_length"],
+            &info["max_model_len"],
+            &info["max_input_tokens"],
+            &info["context_window"],
+            &top["context_length"],
+        ]),
+        output_limit: smallest(&[
+            &info["max_output_tokens"],
+            &info["max_completion_tokens"],
+            &top["max_completion_tokens"],
+            if anthropic {
+                &info["max_tokens"]
+            } else {
+                &Value::Null
+            },
+        ]),
+    }
 }
 
 impl Api {
-    // Only probe during an explicit connection test. Some gateways expose
-    // completions but no model metadata, which is still a valid connection.
-    pub(super) async fn model_context_limit(&self) -> Option<u32> {
+    // Apply discovery to this request's copy only. Never send recording content
+    // in the metadata request or require discovery for a working gateway.
+    pub(super) async fn resolve_limits(&mut self, db: &Store) {
+        let c = &self.config;
+        let need_context =
+            c.context_window == ContextWindow::Auto && c.model_context_limit.is_none();
+        let need_output = c.max_output_tokens.is_none() && c.model_output_limit.is_none();
+        if !need_context && !need_output {
+            return;
+        }
+        let cached = db
+            .model_limits
+            .lock()
+            .await
+            .get(&c.id)
+            .filter(|(saved, _)| saved == c)
+            .map(|(_, limits)| *limits);
+        let limits = match cached {
+            Some(limits) => limits,
+            None => {
+                let limits = self.model_limits().await.unwrap_or_default();
+                db.model_limits
+                    .lock()
+                    .await
+                    .insert(c.id.clone(), (c.clone(), limits));
+                limits
+            }
+        };
+        self.config.model_context_limit = self.config.model_context_limit.or(limits.context_limit);
+        self.config.model_output_limit = self.config.model_output_limit.or(limits.output_limit);
+    }
+
+    pub(super) async fn model_limits(&self) -> Option<ModelLimits> {
         let config = &self.config;
         let mut url = reqwest::Url::parse(&config.url).ok()?;
         let anthropic = config.protocol == "anthropic";
         if !anthropic && url.host_str() == Some("api.openai.com") {
-            return tiktoken_rs::model::get_context_size(&config.model)
-                .and_then(|n| u32::try_from(n).ok());
+            return Some(ModelLimits {
+                context_limit: tiktoken_rs::model::get_context_size(&config.model)
+                    .and_then(|n| u32::try_from(n).ok())
+                    .and_then(NonZeroU32::new),
+                output_limit: None,
+            });
         }
         {
             let mut path = url.path_segments_mut().ok()?;
@@ -64,14 +172,15 @@ impl Api {
             .send(self.client.get(url).timeout(Duration::from_secs(3)))
             .await
             .ok()?;
-        if anthropic {
-            return reported_limit(&result);
-        }
-        let model = result["data"]
-            .as_array()?
-            .iter()
-            .find(|m| m["id"] == config.model)?;
-        reported_limit(model)
+        let model = if anthropic {
+            &result
+        } else {
+            result["data"]
+                .as_array()?
+                .iter()
+                .find(|m| m["id"] == config.model)?
+        };
+        Some(reported_limits(model, anthropic))
     }
 }
 
@@ -81,24 +190,63 @@ mod tests {
 
     #[test]
     fn input_budget_respects_preset_reported_limit_and_output_reserve() {
-        let mut config = Config::default();
+        let mut config = Config {
+            context_window: ContextWindow::K32,
+            ..Default::default()
+        };
         let text = " meeting".repeat(35_000);
-        assert_eq!(remaining(&config, &text).unwrap_err(), TOO_LARGE);
+        assert_eq!(Budget::new(&config, &text).unwrap_err(), TOO_LARGE);
         for (preset, size) in [
             (ContextWindow::K64, 65536),
             (ContextWindow::K128, 131072),
             (ContextWindow::K256, 262144),
         ] {
             config.context_window = preset;
-            assert_eq!(remaining(&config, &text).unwrap(), size - 4096 - 35000 - 32);
+            let budget = Budget::new(&config, &text).unwrap();
+            assert_eq!(budget.available, size - 35000 - 32);
+            assert_eq!(budget.reserve, 4096);
         }
         config.model_context_limit = std::num::NonZeroU32::new(40_000);
         config.max_output_tokens = std::num::NonZeroU32::new(8192);
-        assert!(remaining(&config, &text).is_err());
-        assert_eq!(
-            reported_limit(&json!({"context_length":128000, "max_tokens":4096})),
-            Some(128000)
+        let mut budget = Budget::new(&config, &text).unwrap();
+        assert!(!budget.include_turn(1000));
+        let mut body = json!({});
+        budget.apply(&config, &mut body);
+        assert_eq!(body["max_completion_tokens"], 40000 - 35000 - 32);
+    }
+
+    #[test]
+    fn automatic_limits_use_independent_provider_ceilings() {
+        let mut config = Config::default();
+        assert_eq!(budget(&config).0, 262_144);
+        let limits = reported_limits(
+            &json!({"context_length":1_000_000, "top_provider":{"max_completion_tokens":64_000}}),
+            false,
         );
-        assert_eq!(reported_limit(&json!({"max_tokens":4096})), None);
+        config.model_context_limit = limits.context_limit;
+        config.model_output_limit = limits.output_limit;
+        assert_eq!(budget(&config), (1_000_000, 4096));
+        let mut body = json!({});
+        Budget::new(&config, "Hello")
+            .unwrap()
+            .apply(&config, &mut body);
+        assert_eq!(body["max_completion_tokens"], 64_000);
+        config.protocol = "anthropic".into();
+        let limits = reported_limits(&json!({"max_input_tokens":128_000,"max_tokens":8192}), true);
+        config.model_context_limit = limits.context_limit;
+        config.model_output_limit = limits.output_limit;
+        assert_eq!(budget(&config).0, 128_000);
+        Budget::new(&config, "Hello")
+            .unwrap()
+            .apply(&config, &mut body);
+        assert_eq!(body["max_tokens"], 8192);
+        config.max_output_tokens = NonZeroU32::new(1024);
+        assert_eq!(budget(&config).1, 1024);
+        assert!(reported_limits(&json!({"max_tokens":4096}), false)
+            .output_limit
+            .is_none());
+        assert!(reported_limits(&json!({"max_tokens":4096}), true)
+            .context_limit
+            .is_none());
     }
 }
