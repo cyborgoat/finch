@@ -28,6 +28,18 @@ After setup, run `npm run tauri dev` from the root. The desktop shell starts Vit
 
 For a fully local setup, follow [Run Finch offline with Ollama](local-ollama.md) to start the service and configure speech and language models.
 
+## Choose a data folder
+
+Finch starts with your existing library in the system’s application data folder. **Settings → Storage** shows its full path.
+
+1. Finish any recording, transcription or chat request. Save or discard pending edits. Unsent chat drafts are held in memory and will disappear on restart.
+2. Select **Choose folder…**. Choose an empty, writable folder for a new library or an existing Finch folder containing `library.sqlite` and `audio/`. Use a private folder you trust.
+3. Review the destination and select **Switch and restart**. Finch remembers the last folder you selected. Choose **Use default folder** to return to the original library.
+
+Switching leaves every library in place. Each folder has its own recordings, transcripts, notes, chats, settings, templates and model profiles. A new library starts empty. API keys and your device’s voiceprint remain in the system credential store.
+
+Keep external drives connected while Finch is open. If the folder is unavailable at startup, reconnect it and select **Retry**, choose a different folder, or return to the default. Close any other Finch instance using the same library before opening it.
+
 ## Manage API profiles
 
 The speech model handles automatic speech recognition (ASR), turning audio into text. The large language model (LLM) generates notes and answers questions in Chat.

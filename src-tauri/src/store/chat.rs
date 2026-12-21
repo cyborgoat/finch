@@ -53,19 +53,6 @@ pub fn revision(record: &Recording) -> Result<Vec<u8>> {
 }
 
 impl Store {
-    pub fn new_chat(&self, id: &str) -> Result<String> {
-        let thread = uid();
-        self.db
-            .lock()
-            .unwrap()
-            .execute(
-                "INSERT INTO chat_threads VALUES(?,?,'',?)",
-                params![thread, id, now() as i64],
-            )
-            .map_err(err)?;
-        Ok(thread)
-    }
-
     pub fn turns(&self, id: &str, thread: &str, stamp: &[u8]) -> Result<Vec<Turn>> {
         let db = self.db.lock().unwrap();
         let mut stmt = db
@@ -95,7 +82,7 @@ impl Store {
     pub fn start_turn(
         &self,
         id: &str,
-        active: Active,
+        mut active: Active,
         question: &str,
         model: &str,
         stamp: &[u8],
@@ -118,14 +105,23 @@ impl Store {
             .graphemes(true)
             .take(48)
             .collect();
-        let changed = tx
+        // A blank tab becomes a thread only when its first message commits.
+        if active.thread.is_empty() {
+            active.thread.clone_from(&active.request);
+            tx.execute(
+                "INSERT INTO chat_threads(id, recording, title, updated) VALUES(?,?,?,?)",
+                params![active.thread, id, title, now() as i64],
+            )
+            .map_err(err)?;
+        } else if tx
             .execute(
                 "UPDATE chat_threads SET title=CASE WHEN title='' THEN ? ELSE title END, updated=?
              WHERE id=? AND recording=?",
                 params![title, now() as i64, active.thread, id],
             )
-            .map_err(err)?;
-        if changed != 1 {
+            .map_err(err)?
+            != 1
+        {
             return Err("Chat not found.".into());
         }
         if let Some(previous) = retry {
@@ -208,11 +204,6 @@ pub fn chat_messages(db: State<Store>, id: String, thread: String) -> Result<Vec
 }
 
 #[tauri::command]
-pub fn create_chat(db: State<Store>, id: String) -> Result<String> {
-    db.new_chat(&id)
-}
-
-#[tauri::command]
 pub fn rename_chat(db: State<Store>, id: String, thread: String, title: String) -> Result<()> {
     if title.trim().is_empty() {
         return Err("Enter a chat title.".into());
@@ -272,8 +263,7 @@ mod tests {
             })
             .unwrap();
         }
-        let thread = db.new_chat("a").unwrap();
-        let other = db.new_chat("a").unwrap();
+        let thread = "1".to_string();
         let active = |request: &str| Active {
             thread: thread.clone(),
             request: request.into(),
@@ -284,7 +274,24 @@ mod tests {
         assert!(db
             .start_turn("b", active("x"), "test", "model", &wrong, None)
             .is_err());
-        db.start_turn("a", active("1"), "Plans?", "model", &stamp, None)
+        let first = || Active {
+            thread: String::new(),
+            ..active("1")
+        };
+        // Failure after the thread insert must roll back the entire transaction.
+        assert!(db
+            .start_turn("a", first(), "Plans?", "model", &stamp, Some("missing"))
+            .is_err());
+        assert_eq!(
+            db.db
+                .lock()
+                .unwrap()
+                .query_row("SELECT count(*) FROM chat_threads", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        db.start_turn("a", first(), "Plans?", "model", &stamp, None)
             .unwrap();
         assert!(db
             .start_turn("a", active("2"), "Plans?", "model", &stamp, None)
@@ -296,7 +303,7 @@ mod tests {
         db.start_turn("a", active("2"), "Plans?", "model", &stamp, Some("1"))
             .unwrap();
         db.finish_turn("a", "2", "evidence [[T0]]", Ok(())).unwrap();
-        assert!(db.turns("a", &other, &stamp).unwrap().is_empty());
+        assert!(db.turns("a", "other", &stamp).unwrap().is_empty());
         assert!(db.turns("b", &thread, &stamp).unwrap().is_empty());
         db.start_turn("a", active("3"), "why?", "model", &stamp, None)
             .unwrap();

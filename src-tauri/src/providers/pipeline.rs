@@ -170,7 +170,7 @@ fn plan(path: &Path, fast: bool) -> Result<Vec<Segment>> {
                 .enumerate()
             {
                 energy += v.map_err(err)?.unsigned_abs() as u64;
-                if (i as u32 + 1) % width == 0 {
+                if (i as u32 + 1).is_multiple_of(width) {
                     if energy <= best {
                         best = energy;
                         end = scan + i as u32 + 1 - width / 2;

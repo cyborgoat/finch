@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { Mic, Square, Trash2, Fingerprint, ShieldCheck } from "lucide-react"
+import { pausePlayback } from "./Player"
 import { type Settings, call, client, useText, clock } from "./api"
 
 export function Voices({
@@ -43,7 +44,7 @@ export function Voices({
     await client.invalidateQueries({ queryKey: ["settings"] })
   }
   async function begin() {
-    document.querySelectorAll("audio").forEach((a) => a.pause())
+    pausePlayback()
     setBusy(true)
     lock(true)
     fail("")

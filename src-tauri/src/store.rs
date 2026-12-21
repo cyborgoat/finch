@@ -217,15 +217,32 @@ impl Default for Settings {
 }
 pub struct Store {
     pub root: PathBuf,
+    pub staging: PathBuf,
     db: Mutex<Connection>,
+    _library_lock: std::fs::File,
     pub chats: Mutex<HashMap<String, chat::Active>>,
     pub tasks: Mutex<HashMap<String, CancellationToken>>,
 }
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
+        // Startup recovers interrupted jobs. Never run recovery against a live library.
+        let library_lock = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(".finch-library.lock"))
+            .map_err(err)?;
+        library_lock.try_lock().map_err(|e| match e {
+            std::fs::TryLockError::WouldBlock => {
+                "This library is open in another Finch window.".to_string()
+            }
+            std::fs::TryLockError::Error(e) => err(e),
+        })?;
         for sub in ["audio", "staging"] {
             std::fs::create_dir_all(root.join(sub)).map_err(err)?;
         }
+        let staging = root.join("staging");
+        crate::media::clean_previews(&staging).map_err(err)?;
         let conn = Connection::open(root.join("library.sqlite")).map_err(err)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS prefs(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
@@ -236,9 +253,11 @@ impl Store {
  UPDATE library SET data=json_set(data,'$.job.status','failed','$.job.error','Interrupted') WHERE json_extract(data,'$.job.status')='running';").map_err(err)?;
         chat::migrate(&conn)?;
         Ok(Self {
+            staging,
             chats: Mutex::default(),
             root,
             db: Mutex::new(conn),
+            _library_lock: library_lock,
             tasks: Mutex::default(),
         })
     }
@@ -288,7 +307,14 @@ impl Store {
         let raw: String = db
             .query_row("SELECT data FROM library WHERE id=?", [id], |r| r.get(0))
             .map_err(err)?;
-        serde_json::from_str(&raw).map_err(err)
+        let recording: Recording = serde_json::from_str(&raw).map_err(err)?;
+        let file = std::path::Path::new(&recording.audio.file);
+        if file.file_name() != Some(file.as_os_str())
+            || file.extension().is_none_or(|ext| ext != "wav")
+        {
+            return Err("Invalid recording filename.".into());
+        }
+        Ok(recording)
     }
     pub fn get(&self, id: &str) -> Result<Recording> {
         Self::read(&self.db.lock().unwrap(), id)

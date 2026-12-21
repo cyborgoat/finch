@@ -7,7 +7,27 @@ use std::{
 use tauri::State;
 use tokio::process::Command;
 
-pub async fn ffmpeg(inputs: &[&Path], args: &[&str], output: &Path) -> Result<()> {
+// Called with the library lock held. Leave legacy previews untouched because
+// older Finch versions can still be using them without holding that lock.
+pub(crate) fn clean_previews(dir: &Path) -> std::io::Result<()> {
+    for file in fs::read_dir(dir)?.flatten() {
+        if file.file_type().is_ok_and(|ty| ty.is_file()) && preview_name(&file.path()) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+    Ok(())
+}
+
+fn preview_name(path: &Path) -> bool {
+    path.extension().is_some_and(|x| x == "wav")
+        && path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|name| name.strip_prefix("finch-preview-"))
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+}
+
+async fn ffmpeg(inputs: &[&Path], args: &[&str], output: &Path) -> Result<()> {
     let exe = std::env::current_exe()
         .map_err(err)?
         .with_file_name(if cfg!(windows) {
@@ -26,7 +46,6 @@ pub async fn ffmpeg(inputs: &[&Path], args: &[&str], output: &Path) -> Result<()
     }
     let result = cmd.args(args).arg(output).output().await.map_err(err)?;
     if !result.status.success() {
-        let _ = fs::remove_file(output);
         return Err(String::from_utf8_lossy(&result.stderr)
             .chars()
             .take(360)
@@ -53,7 +72,7 @@ pub(crate) fn inspect(file: PathBuf) -> Result<Audio> {
     })
 }
 pub async fn prepare(db: &Store, inputs: &[&Path], filter: Option<&str>) -> Result<Audio> {
-    let file = db.root.join("staging").join(format!("{}.wav", uid()));
+    let file = db.staging.join(format!("finch-preview-{}.wav", uid()));
     let mut args = vec![
         "-vn",
         "-ac",
@@ -73,11 +92,14 @@ pub async fn prepare(db: &Store, inputs: &[&Path], filter: Option<&str>) -> Resu
     } else if let Some(f) = filter {
         args.extend(["-af", f])
     }
-    ffmpeg(inputs, &args, &file).await?;
     let src = file.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || inspect(src))
-        .await
-        .map_err(err)?;
+    let result = async {
+        ffmpeg(inputs, &args, &file).await?;
+        tauri::async_runtime::spawn_blocking(move || inspect(src))
+            .await
+            .map_err(err)?
+    }
+    .await;
     if result.is_err() {
         let _ = fs::remove_file(file);
     }
@@ -100,12 +122,7 @@ pub async fn import_audio(db: State<'_, Store>, path: PathBuf) -> Result<Audio> 
 }
 pub(crate) fn stage(db: &Store, file: &str) -> Result<PathBuf> {
     let path = PathBuf::from(file);
-    if path.parent() != Some(db.root.join("staging").as_path())
-        || path.extension().is_none_or(|x| x != "wav")
-        || path
-            .file_stem()
-            .is_none_or(|s| uuid::Uuid::parse_str(&s.to_string_lossy()).is_err())
-    {
+    if path.parent() != Some(db.staging.as_path()) || !preview_name(&path) {
         return Err("Invalid audio preview.".into());
     }
     Ok(path)
@@ -187,12 +204,18 @@ pub async fn edit_audio(db: State<'_, Store>, id: String, edit: Edit) -> Result<
         filter.push_str(",silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.15:stop_periods=-1:stop_duration=0.8:stop_threshold=-45dB:stop_silence=0.2")
     }
     let audio = prepare(&db, &[&db.path(&r.audio)], Some(&filter)).await?;
-    commit(
+    let preview = audio.file.clone();
+    let result = commit(
         &db,
         audio,
         format!("{} (edited)", r.title),
         edit.replace.then_some(r),
-    )
+    );
+    if result.is_err() {
+        // Edits can be regenerated. Keep failed save_audio previews for retry.
+        let _ = fs::remove_file(preview);
+    }
+    result
 }
 #[tauri::command]
 pub async fn export_file(
@@ -221,4 +244,28 @@ pub async fn export_file(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reclaim_only_abandoned_previews() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path().into()).unwrap();
+        let wav = store.staging.join(format!("finch-preview-{}.wav", uid()));
+        let legacy = store.staging.join(format!("{}.wav", uid()));
+        let unrelated = store.staging.join("other.wav");
+        for path in [&wav, &legacy, &unrelated] {
+            fs::write(path, b"fixture").unwrap();
+        }
+        assert!(stage(&store, wav.to_str().unwrap()).is_ok());
+        assert!(Store::open(root.path().into()).is_err());
+        assert!(wav.exists());
+        drop(store);
+        let _next = Store::open(root.path().into()).unwrap();
+        assert!(!wav.exists());
+        assert!(legacy.exists() && unrelated.exists());
+    }
 }

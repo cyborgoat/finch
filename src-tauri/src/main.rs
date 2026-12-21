@@ -2,6 +2,7 @@
 mod alignment;
 mod capture;
 mod floating;
+mod folders;
 mod media;
 mod speakers;
 mod store;
@@ -105,11 +106,13 @@ fn main() {
             }
         })
         .setup(|app| {
-            let root = app.path().app_data_dir()?;
-            app.manage(Store::open(root).map_err(std::io::Error::other)?);
+            folders::setup(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            folders::data_folder,
+            folders::pick_data_folder,
+            folders::switch_data_folder,
             settings,
             preferences,
             templates::built_in_templates,
@@ -144,7 +147,6 @@ fn main() {
             providers::chat::stop_chat,
             store::chat::chat_threads,
             store::chat::chat_messages,
-            store::chat::create_chat,
             store::chat::rename_chat,
             store::chat::delete_chat,
             providers::cancel

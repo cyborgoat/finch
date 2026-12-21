@@ -16,14 +16,15 @@ In **Settings → General → Transcript language**, choose **Auto-detect** (def
 
 1. Search titles in the left sidebar and select a recording. Drag the waveform to seek. Use the scissors to trim or remove silence. **Save as new** keeps both versions. **Replace** clears the transcript and processing caches but retains notes, which may refer to the old audio.
 2. Choose **Identify speakers** for an offline review of who spoke when, or transcribe to get text. Fast mode can show text before speaker labels arrive. Select a running recording for progress and cancellation. See [processing modes and retries](long-audio.md).
-3. Click a timestamp to listen. Check transitions marked **≈** against the audio before quoting anyone. Scroll to pause automatic following and select **Follow playback** to resume.
+3. Click a timestamp to listen continuously. In a speaker-only preview, **Play turn** stops at the end of the turn. Check transitions marked **≈** against the audio before quoting anyone. Scroll to pause automatic following and select **Follow playback** to resume.
 4. Filter by speaker or click a name to rename that speaker within the recording. [Enroll your own voice](voiceprint-profiles.md) to recognize your turns across recordings.
+5. Select the magnifying glass in **Transcript** to find text within the visible turns. Use **Enter** and **Shift+Enter** to move between matches and **Escape** to close. Finding a match leaves playback alone. Click its timestamp to listen.
 
 ## Write and export
 
 Use **Transcript**, **Notes** and **Chat** in the recording header to switch views without interrupting playback. Choose **Collapse player** to replace the waveform with a slim seek bar and playback controls. **Expand player** restores the waveform. Finch remembers your choice until you close the app.
 
-**Notes** shows a grid of this recording’s notes, newest first. Open a card to read the note, then choose **Edit** to change the title or Markdown. **Done** saves your changes and returns to reading. **All notes** takes you back to the grid. With autosave off, choose **Save** or **Done** before leaving to keep your edits. Use the note’s **⋯** menu to export or delete it.
+**Notes** shows a grid of this recording’s notes, newest first. Open a card to read the note, then choose **Edit** to change the title or Markdown. **Done** saves your changes and returns to reading. **All notes** takes you back to the grid. With autosave off, leaving an edited note offers **Save**, **Discard** or **Keep editing**. If saving fails, choose **Retry save**. Use the note’s **⋯** menu to export or delete it.
 
 Choose **New note** to get started.
 
@@ -83,7 +84,7 @@ Open **Settings → Shortcuts** to search the list. With a chat tab focused, pre
 | --- | --- | --- |
 | Record | ⌘ N | Ctrl N |
 | Import | ⌘ O | Ctrl O |
-| Search | ⌘ F | Ctrl F |
+| Search recording titles | ⌘ F | Ctrl F |
 | Settings | ⌘ , | Ctrl , |
 | Save a note | ⌘ S | Ctrl S |
 

@@ -6,7 +6,7 @@ Finch is a Tauri 2 application. Vite bundles a React client. The webview calls R
 
 1. CPAL captures the microphone on a dedicated thread. Optional system audio uses a Core Audio process tap on macOS or WASAPI loopback on Windows.
 2. **Minimize** opens a separate always-on-top Tauri window. Rust updates the timer from the same capture session and monitors the two-hour limit while the main webview is minimized. The main window owns the unsaved preview. The timer position is stored locally in `recorder-position.json` in the application data directory.
-3. A bundled FFmpeg executable handles mixing, imports and edits. The managed audio format is 16 kHz mono PCM16 WAV. The desktop stores previews in `staging/` and saved files in `audio/` inside Tauri's application data directory for `com.cyborgoat.finch`.
+3. A bundled FFmpeg executable handles mixing, imports and edits. The managed audio format is 16 kHz mono PCM16 WAV. The desktop stores previews in `staging/` and saved files in `audio/` inside the active library.
 4. The webview plays audio through Tauri's asset protocol, scoped to those two directories. TanStack Query loads the library list, selected recording and preferences separately.
 
 ## From request to transcript
@@ -19,6 +19,8 @@ Rust checks that the profile supplied by the UI still matches the active saved p
 - **Completion** commits the final transcript, job state, history entry and checkpoint cleanup in one SQLite transaction. A `job-update` event refreshes the relevant queries. On cancellation, late callbacks are suppressed even if native inference is still finishing. Startup marks interrupted jobs failed so the user can explicitly retry.
 
 ## Storage and recovery
+
+The default library lives in Tauri’s application data directory for `com.cyborgoat.finch`. A small `data-folder.json` file there records the [selected library](quickstart.md#choose-a-data-folder). Switching validates the destination and restarts Finch. Each library holds an exclusive file lock during use. On open, Finch removes abandoned `finch-preview-<uuid>.wav` files in its staging folder. Older previews without this prefix are left alone.
 
 The local `library.sqlite` database contains seven tables.
 
@@ -42,7 +44,7 @@ API keys and the optional model-tagged personal embedding use macOS Keychain or 
 
 ## Recording chat
 
-The webview stores the ordered list of open chat IDs and active ID in local storage per recording. On restore, Finch checks those IDs against the recording’s SQLite threads. Closing a tab keeps its chat in SQLite. Deleting a recording clears its tab state. Drafts and streaming state live in the in-memory query cache.
+The webview stores the ordered list of open chat IDs and active ID in local storage per recording. On restore, Finch checks those IDs against the recording’s SQLite threads. A new chat and its first question commit in one transaction, using the first request ID as the thread ID. Closing a tab keeps its chat in SQLite. Deleting a recording clears its tab state. Drafts and streaming state live in the in-memory query cache.
 
 Model settings describe the data sent to each service. The composer shows the active destination. Rust checks the active profile and loads the saved transcript, nonempty notes and current conversation from SQLite. Only completed turns from the current source revision accompany the question. The model receives no audio. A SHA-256 digest of the audio identity, transcript and notes prevents old references from resolving against changed material.
 

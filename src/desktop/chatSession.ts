@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "@tanstack/react-query"
 import {
   call,
   client,
+  providerMessage,
   report,
   useText,
   type ChatTurn,
@@ -143,8 +144,9 @@ export function useChats(id: string, updated: number) {
       previous?: Pick<ChatTurn, "id" | "status">
     }) => {
       const retry = previous?.status === "complete" ? undefined : previous?.id
-      const target = thread || (await call("create_chat", { id }))
       const request = crypto.randomUUID()
+      // The backend uses the first request ID as the new thread ID.
+      const target = thread || request
       const live: Live = {
         thread: target,
         id: request,
@@ -157,20 +159,37 @@ export function useChats(id: string, updated: number) {
         error: null,
         retry,
       }
-      patch((s) => ({
-        ...s,
-        tabs: thread
-          ? (s.tabs ?? tabs)
-          : {
-              ids: (s.tabs ?? tabs).ids.map((item) => item || target),
-              active: (s.tabs ?? tabs).active || target,
-            },
-        live,
-        drafts: previous ? s.drafts : { ...s.drafts, [thread]: "" },
-      }))
+      // Keep the draft and blank tab intact until SQLite accepts the turn.
+      let started = false
+      function start() {
+        if (started) return
+        started = true
+        patch((s) => {
+          const current = s.tabs ?? tabs
+          const drafts = { ...s.drafts }
+          if (!previous && drafts[thread]?.trim() === question)
+            delete drafts[thread]
+          if (!thread && drafts[""]) {
+            drafts[target] = drafts[""]
+            delete drafts[""]
+          }
+          return {
+            ...s,
+            tabs: thread
+              ? current
+              : {
+                  ids: current.ids.map((item) => item || target),
+                  active: current.active || target,
+                },
+            live,
+            drafts,
+          }
+        })
+        void refresh()
+      }
       const delta = new Channel<string>((text) => {
         if (!text) {
-          void refresh()
+          start()
           return
         }
         patch((s) =>
@@ -181,25 +200,19 @@ export function useChats(id: string, updated: number) {
       })
       try {
         await call("ask_chat", {
-          ask: { id, thread: target, request, question, profile, retry },
+          ask: { id, thread, request, question, profile, retry },
           delta,
         })
-      } catch (e) {
-        if (!previous)
-          patch((s) => ({
-            ...s,
-            drafts: { ...s.drafts, [target]: s.drafts[target] || question },
-          }))
-        throw e
+        start()
       } finally {
         await Promise.all([
           refresh(),
           client.invalidateQueries({ queryKey: [...key, "turns", target] }),
         ])
-        patch((s) => ({ ...s, live: undefined }))
+        if (started) patch((s) => ({ ...s, live: undefined }))
       }
     },
-    onError: report,
+    onError: (error) => report(providerMessage(String(error), t)),
   })
   const live = session.live
   const turns = (history.data ?? []).filter(

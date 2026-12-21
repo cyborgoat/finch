@@ -74,10 +74,10 @@ export type Category = "speech" | "llm"
 // Only the first profile is active. Never fall back to another destination.
 export function activeProfile(profiles: Config[]) {
   const profile = profiles?.[0]
-  if (!profile?.model?.trim() || !profile.url) return
+  if (!profile?.model?.trim() || !/^https?:\/\//i.test(profile.url)) return
   try {
     const url = new URL(profile.url)
-    if (url.protocol === "http:" || url.protocol === "https:")
+    if (url.host && !url.username && !url.password && !/[?#]/.test(profile.url))
       return { profile, host: url.host }
   } catch {
     // An incomplete saved endpoint should offer setup instead of breaking the view.
@@ -85,7 +85,18 @@ export function activeProfile(profiles: Config[]) {
 }
 
 export type Tab =
-  Category | "general" | "notes" | "speakers" | "appearance" | "shortcuts"
+  | Category
+  | "general"
+  | "notes"
+  | "speakers"
+  | "appearance"
+  | "shortcuts"
+  | "storage"
+export type DataFolder = {
+  path: string
+  default_path: string
+  error: string | null
+}
 type Id = { id: string }
 type Connection = { kind: Category; config: Config; key: string | null }
 export type ChatTurn = {
@@ -100,9 +111,11 @@ export type ChatTurn = {
 }
 type Chat = Id & { thread: string }
 type Commands = {
+  data_folder: [void, DataFolder]
+  pick_data_folder: [void, string | null]
+  switch_data_folder: [{ path: string }, void]
   chat_threads: [Id, { id: string; title: string }[]]
   chat_messages: [Chat, ChatTurn[]]
-  create_chat: [Id, string]
   rename_chat: [Chat & { title: string }, void]
   delete_chat: [Chat, void]
   ask_chat: [
@@ -214,6 +227,44 @@ export function httpWarning(base: string, t: ReturnType<typeof useText>) {
     `HTTP sends your data and any API key to ${url.host} without encryption. Use HTTP only on a trusted network.`,
     `HTTP 会将数据和 API 密钥以明文发送至 ${url.host}。请仅在可信网络上继续。`,
   )
+}
+export function connectionWarning(
+  profile: Config,
+  t: ReturnType<typeof useText>,
+) {
+  if (profile.unverified_tls_url && profile.unverified_tls_url === profile.url)
+    return t("Certificate verification off", "证书验证已关闭")
+  return httpWarning(profile.url, t)
+    ? t("Unencrypted HTTP", "未加密的 HTTP 连接")
+    : ""
+}
+
+export function providerMessage(
+  message: string,
+  t: ReturnType<typeof useText>,
+) {
+  const translations: Record<string, string> = {
+    "TLS certificate issuer is not trusted.": "不信任此 TLS 证书的签发机构。",
+    "TLS certificate validation failed. Check the hostname, certificate validity and system clock.":
+      "TLS 证书验证失败。请检查主机名、证书有效期及系统时间。",
+    "TLS handshake failed. Check the HTTPS address and port.":
+      "TLS 握手失败。请检查 HTTPS 地址和端口。",
+    "No text returned by the model.": "模型未返回文本。",
+    "Active profile changed. Review the destination and try again.":
+      "当前模型配置已更改。请确认发送目标后重试。",
+    "Request timed out. Check the server and network connection.":
+      "请求超时。请检查服务器和网络连接。",
+    "DNS lookup failed. Check the server name and DNS settings.":
+      "DNS 查询失败。请检查服务器名称和 DNS 设置。",
+    "Enter a profile name.": "请输入配置名称。",
+    "Enter a model ID.": "请输入模型 ID。",
+    "Choose a different profile name.": "该配置名称已存在，请换一个名称。",
+    "Enter a base URL starting with https:// or http://.":
+      "请输入以 https:// 或 http:// 开头的接口地址。",
+    "Enter a base URL without credentials or query parameters.":
+      "接口地址不能包含登录信息、查询参数或片段。",
+  }
+  return t(message, translations[message] ?? message)
 }
 export function clock(seconds: number) {
   const s = Math.max(0, Math.floor(seconds || 0))

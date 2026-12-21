@@ -129,19 +129,17 @@ export function Icon({
   label,
   children,
   onClick,
-  active = false,
   disabled = false,
 }: {
   label: string
   children: ReactNode
   onClick: () => void
-  active?: boolean
   disabled?: boolean
 }) {
   return (
     <button
       type="button"
-      className={"icon " + (active ? "active" : "")}
+      className="icon"
       onClick={onClick}
       aria-label={label}
       title={label}
@@ -213,6 +211,23 @@ export function Menu({
 }) {
   const [open, set] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  function dismiss() {
+    set(false)
+    trigger.current?.focus()
+  }
+  function focusOption(step: number) {
+    const items = Array.from(
+      ref.current?.querySelectorAll<HTMLButtonElement>(
+        ".popover button:enabled",
+      ) ?? [],
+    )
+    const index = items.findIndex((item) => item === document.activeElement)
+    const start = step > 0 ? 0 : items.length - 1
+    items[
+      index < 0 ? start : (index + step + items.length) % items.length
+    ]?.focus()
+  }
   useEffect(() => {
     if (!open) return
     const hide = (e: PointerEvent) => {
@@ -226,7 +241,20 @@ export function Menu({
       className="menu"
       ref={ref}
       onKeyDown={(e) => {
-        if (e.key === "Escape") set(false)
+        if (open && e.key === "Escape") {
+          e.preventDefault()
+          e.stopPropagation()
+          dismiss()
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault()
+          const step = e.key === "ArrowDown" ? 1 : -1
+          if (open) focusOption(step)
+          else {
+            set(true)
+            requestAnimationFrame(() => focusOption(step))
+          }
+        }
       }}
       onBlur={(e) => {
         if (e.relatedTarget && !ref.current?.contains(e.relatedTarget))
@@ -234,6 +262,7 @@ export function Menu({
       }}
     >
       <button
+        ref={trigger}
         className="plain"
         title={label}
         aria-label={label}
@@ -243,7 +272,7 @@ export function Menu({
         {icon}
       </button>
       {open && (
-        <div className="popover" onClick={() => set(false)}>
+        <div className="popover" onClick={dismiss}>
           {children}
         </div>
       )}

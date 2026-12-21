@@ -11,6 +11,7 @@ import {
   MessageCircle,
   RotateCcw,
   Square,
+  ShieldAlert,
 } from "lucide-react"
 import Markdown from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -34,6 +35,8 @@ import { useChats } from "./chatSession"
 import {
   activeProfile,
   clock,
+  connectionWarning,
+  providerMessage,
   report,
   useText,
   type RecordingData,
@@ -190,7 +193,7 @@ function Answer({
                       turn.error,
                       "内容可能超出模型上下文限制，请选择更大上下文的模型或开始新对话。",
                     )
-                  : turn.error ||
+                  : (turn.error && providerMessage(turn.error, t)) ||
                     t("Could not finish this reply.", "无法完成回答。")}
           </small>
         )}
@@ -248,6 +251,8 @@ export default function Chat({
   const input = useRef<HTMLTextAreaElement>(null)
   const destination = activeProfile(prefs.llm)
   const profile = destination?.profile
+  const warning = profile && connectionWarning(profile, t)
+  const speech = activeProfile(prefs.speech)
   const noteCount = r.notes.filter((note) => note.body.trim()).length
   const transcript = !!r.transcript.text.trim()
   const ready = transcript || noteCount > 0
@@ -266,7 +271,9 @@ export default function Chat({
     <div className="chatSourceActions">
       <button disabled={r.job?.status === "running"} onClick={transcribe}>
         <AudioLines />
-        {t("Transcribe recording", "转写录音")}
+        {speech
+          ? t("Transcribe recording", "转写录音")
+          : t("Set up speech model", "配置语音识别模型")}
       </button>
       <button onClick={() => void write().catch(report)}>
         <FileText />
@@ -318,9 +325,14 @@ export default function Chat({
           <div className="chatEmpty">
             <MessageCircle />
             <h2>
-              {ready
-                ? t("Ask about this recording", "关于这段录音，你想问什么？")
-                : t("Start with a transcript or note", "先转写或添加笔记")}
+              {!ready
+                ? t("Start with a transcript or note", "先转写或添加笔记")
+                : profile
+                  ? t("Ask about this recording", "关于这段录音，你想问什么？")
+                  : t(
+                      "Connect a language model to start chatting",
+                      "配置语言模型后即可开始对话",
+                    )}
             </h2>
             {ready ? (
               <div className="chatSuggestions">
@@ -428,8 +440,13 @@ export default function Chat({
                       type="button"
                       className="plain destination"
                       onClick={setup}
-                      title={profile.url + " · " + profile.model}
+                      title={[warning, profile.url, profile.model]
+                        .filter(Boolean)
+                        .join(" · ")}
                     >
+                      {warning && (
+                        <ShieldAlert className="danger" aria-label={warning} />
+                      )}
                       <span>
                         {profile.model} · {destination.host}
                       </span>

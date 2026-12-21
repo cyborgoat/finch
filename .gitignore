@@ -34,3 +34,7 @@ __pycache__/
 *.tsbuildinfo
 npm-debug.log*
 .pnpm-debug.log*
+
+# The desktop build and CI use npm and package-lock.json.
+/pnpm-lock.yaml
+/pnpm-workspace.yaml

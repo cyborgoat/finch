@@ -1,10 +1,12 @@
 import { Connection, type ProfileEditor } from "./Profiles"
 import { Templates } from "./Templates"
 import { Voices } from "./Voices"
+import { FolderSettings } from "./FolderSettings"
 import { resolveUnsaved, type ExitGuard } from "./unsaved"
 import { useState, useRef, useImperativeHandle, type Ref } from "react"
 import {
   UsersRound,
+  FolderOpen,
   Cpu,
   Palette,
   Keyboard,
@@ -30,6 +32,7 @@ export function Preferences({
   ref,
   prefs,
   initial,
+  libraryBusy,
   preview,
   close,
 }: {
@@ -37,6 +40,7 @@ export function Preferences({
   prefs: Settings
   preview: (value: Appearance) => void
   initial: Tab
+  libraryBusy: boolean
   close: () => void
 }) {
   const [templates, showTemplates] = useState(false)
@@ -122,6 +126,7 @@ export function Preferences({
     ["speech", t("Models", "模型"), Cpu],
     ["speakers", t("Speakers", "说话人"), UsersRound],
     ["notes", t("Notes", "笔记"), NotebookPen],
+    ["storage", t("Storage", "存储"), FolderOpen],
     ["shortcuts", t("Shortcuts", "快捷键"), Keyboard],
   ] as const
   const section = tab === "llm" ? "speech" : tab
@@ -173,6 +178,8 @@ export function Preferences({
           )}
           {tab === "shortcuts" ? (
             <Shortcuts />
+          ) : tab === "storage" ? (
+            <FolderSettings blocked={libraryBusy || changed} lock={lock} />
           ) : tab === "speakers" ? (
             <Voices prefs={prefs} lock={lock} />
           ) : tab === "speech" || tab === "llm" ? (

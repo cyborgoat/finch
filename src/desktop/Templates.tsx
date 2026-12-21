@@ -5,6 +5,7 @@ import { confirm } from "@tauri-apps/plugin-dialog"
 import { Copy, Feather, Pencil, Plus, Trash2 } from "lucide-react"
 import {
   activeProfile,
+  connectionWarning,
   call,
   client,
   type Settings,
@@ -263,6 +264,9 @@ export function Templates({
                     <>
                       <small title={llm.url}>
                         {t("Generate with", "生成模型")} {llm.model}
+                        <span className="danger">
+                          {connectionWarning(llm, t)}
+                        </span>
                       </small>
                       <footer>
                         <QuickProfile kind="llm" profiles={prefs.llm} />

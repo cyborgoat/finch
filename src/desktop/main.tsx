@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import {
   useState,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useCallback,
@@ -43,6 +44,7 @@ import {
   call,
   clock,
   refresh,
+  providerMessage,
   report,
   useText,
   Locale,
@@ -58,9 +60,10 @@ import {
 import { Icon, Divider, Menu, Rename } from "./controls"
 import { Capture, type Action } from "./Capture"
 import { FloatingRecorder } from "./FloatingRecorder"
-import { Player, EditAudio } from "./Player"
-import type { ExitGuard } from "./unsaved"
+import { Player, EditAudio, type PlaybackRequest } from "./Player"
+import { resolveUnsaved, type ExitGuard } from "./unsaved"
 import { Preferences } from "./Settings"
+import { FolderSettings, useDataFolder } from "./FolderSettings"
 import { Notes, blankNotePage, useDraft, type NotesPage } from "./Notes"
 import { lazyPanel, RecordingPanel } from "./RecordingPanel"
 import { Transcript } from "./Transcript"
@@ -76,9 +79,11 @@ type Page = NotesPage | { mode: "transcript" } | { mode: "chat" }
 
 function App() {
   const [preview, setPreview] = useState<Appearance>()
+  const folder = useDataFolder()
   const query = useQuery({
     queryKey: ["settings"],
     queryFn: () => call("settings"),
+    enabled: !!folder.data && !folder.data.error,
   })
   const appearance = preview ?? query.data?.appearance
   useLayoutEffect(() => {
@@ -102,11 +107,23 @@ function App() {
   useLayoutEffect(() => {
     if (language) document.documentElement.lang = language
   }, [language])
-  if (query.error)
+  if (folder.data?.error)
+    return (
+      <Locale.Provider
+        value={navigator.language.startsWith("zh") ? "zh" : "en"}
+      >
+        <main className="folderRecovery">
+          <FolderSettings />
+        </main>
+      </Locale.Provider>
+    )
+  if (folder.error || query.error)
     return (
       <div className="center">
-        {String(query.error)}{" "}
-        <button onClick={() => void query.refetch()}>Retry</button>
+        {String(folder.error || query.error)}{" "}
+        <button onClick={() => void (folder.error ? folder : query).refetch()}>
+          Retry
+        </button>
       </div>
     )
   if (!query.data || !appearance)
@@ -211,7 +228,7 @@ function Workspace({
   const [sidebar, left] = useState(264)
   const [compactPlayer, setCompactPlayer] = useState(false)
   const [time, setTime] = useState(0),
-    [seek, jump] = useState<{ at: number }>()
+    [seek, jump] = useState<PlaybackRequest>()
   const onCreated = useCallback((noteId: string) => {
     setPage((active) =>
       active.mode === "note-edit" && !active.noteId
@@ -250,16 +267,15 @@ function Workspace({
   }
   const guard = useCallback(async () => {
     if (!editor.draft) return true
-    if (prefs.autosave || editor.saving) return editor.persist()
-    if (
-      !(await confirm(
-        t("Discard unsaved note changes?", "丢弃未保存的更改？"),
-        { kind: "warning" },
-      ))
+    if ((prefs.autosave && !editor.failed) || editor.saving)
+      return editor.persist()
+    const leave = await resolveUnsaved(
+      t,
+      t("Save changes to this note?", "保存对此笔记的更改吗？"),
+      editor.persist,
     )
-      return false
-    editor.change()
-    return true
+    if (leave) editor.change()
+    return leave
   }, [editor, prefs.autosave, t])
   const change = (next: string) => {
     if (next !== id) {
@@ -294,16 +310,19 @@ function Workspace({
   }
   const saved = (next: string) => {
     search("")
+    // A new row becomes the first library item before the draft prompt resolves.
+    if (id) select(id)
+    if (next === id) {
+      jump(undefined)
+      setTime(0)
+    }
     refresh(next)
     void switchTo(next)
     setCapture(null)
     edit(false)
   }
   function openCapture(action: Action) {
-    if (recording) {
-      setCapture("record")
-      return
-    }
+    if (recording && action === "import") return
     setCapture(action)
   }
   useEffect(() => {
@@ -334,17 +353,19 @@ function Workspace({
       void fail.then((fn) => fn())
     }
   }, [])
+  const guardOnClose = useEffectEvent(guard)
+  const hasDraft = !!editor.draft
   useEffect(() => {
-    const hasWork = recording || !!editor.draft || hasJobs
-    if (!hasWork && !settings) return
+    const hasWork = recording || hasJobs
+    if (!hasWork && !hasDraft && !settings) return
     const off = getCurrentWindow().onCloseRequested(async (event) => {
       event.preventDefault()
       if (
         hasWork &&
         !(await confirm(
           t(
-            "Quit Finch? Unsaved audio or notes will be lost and active requests will stop.",
-            "退出 Finch？未保存的录音或笔记将丢失，正在处理的请求将停止。",
+            "Quit Finch? Unsaved audio will be lost and active requests will stop.",
+            "退出 Finch？未保存的录音将丢失，正在处理的请求将停止。",
           ),
           { kind: "warning" },
         ))
@@ -352,12 +373,13 @@ function Workspace({
         return
       if (settingsGuard.current && !(await settingsGuard.current.canLeave()))
         return
+      if (!(await guardOnClose())) return
       await getCurrentWindow().destroy()
     })
     return () => {
       void off.then((fn) => fn())
     }
-  }, [recording, editor.draft, hasJobs, settings, t])
+  }, [recording, hasDraft, hasJobs, settings, t])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (!(e.metaKey || e.ctrlKey) || document.querySelector("dialog[open]"))
@@ -612,6 +634,7 @@ function Workspace({
               </Icon>
               <Icon
                 label={t("Import", "导入")}
+                disabled={recording}
                 onClick={() => openCapture("import")}
               >
                 <FileUp />
@@ -764,7 +787,7 @@ function Workspace({
                     <span>
                       {job.status === "cancelled"
                         ? t("Cancelled", "已取消")
-                        : job.error}
+                        : job.error && providerMessage(job.error, t)}
                     </span>
                     <button onClick={() => void run(job.kind).catch(report)}>
                       {t("Retry", "重试")}
@@ -790,7 +813,7 @@ function Workspace({
                   r={r}
                   prefs={prefs}
                   time={time}
-                  seek={(at) => jump({ at })}
+                  seek={(at, end) => jump({ at, end })}
                   rename={(title) => rename({ id: r.id, title, speaker: true })}
                   run={() => void run("speech").catch(report)}
                   setup={() => setup("speech")}
@@ -833,6 +856,7 @@ function Workspace({
       {settings && (
         <Preferences
           ref={settingsGuard}
+          libraryBusy={recording || hasJobs || hasDraft}
           prefs={prefs}
           initial={settings}
           preview={setPreview}

@@ -25,8 +25,10 @@ import {
 import {
   call,
   client,
+  connectionWarning,
   httpWarning,
   mac,
+  providerMessage,
   report,
   type Category,
   type Config,
@@ -254,7 +256,6 @@ export function Connection({
     : t("Language model profiles", "语言模型配置")
   const baseUrl = draft.url.trim().replace(/\/+$/, "")
   const changedUrl = original?.url !== baseUrl
-  const tlsWarning = t("Certificate verification off", "证书验证已关闭")
   const warning = httpWarning(draft.url, t)
   const clear = () => show({ error: false, text: "" })
   const navigate = (profile?: Config) => {
@@ -407,12 +408,9 @@ export function Connection({
                         : t(" · Precise", " · 精准"))}
                   </span>
                   <span title={profile.url}>{profile.url}</span>
-                  {profile.unverified_tls_url && (
-                    <small className="danger">{tlsWarning}</small>
-                  )}
-                  {httpWarning(profile.url, t) && (
+                  {connectionWarning(profile, t) && (
                     <small className="danger">
-                      {t("Unencrypted HTTP", "未加密的 HTTP 连接")}
+                      {connectionWarning(profile, t)}
                     </small>
                   )}
                 </div>
@@ -445,7 +443,7 @@ export function Connection({
         )}
         {message.error && (
           <p role="alert" className="danger">
-            {message.text}
+            {providerMessage(message.text, t)}
           </p>
         )}
         <PrivacyNotice kind={kind} />
@@ -494,7 +492,9 @@ export function Connection({
       {warning && <small className="danger">{warning}</small>}
       {draft.unverified_tls_url && (
         <div className="row">
-          <small className="danger">{tlsWarning}</small>
+          <small className="danger">
+            {t("Certificate verification off", "证书验证已关闭")}
+          </small>
           <button
             className="link"
             onClick={() => update({ unverified_tls_url: null })}
@@ -623,7 +623,7 @@ export function Connection({
       )}
       {message.test ? (
         <TestNotice
-          error={message.text}
+          error={providerMessage(message.text, t)}
           kind={kind}
           config={draft}
           onContinue={
@@ -635,7 +635,7 @@ export function Connection({
       ) : (
         message.text && (
           <span role="status" className={message.error ? "danger" : "success"}>
-            {message.text}
+            {providerMessage(message.text, t)}
           </span>
         )
       )}

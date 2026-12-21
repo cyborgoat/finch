@@ -33,6 +33,8 @@ The React client lives in [src/](src/), the Rust core in [src-tauri/](src-tauri/
 
 ## Use Finch
 
+Choose **Settings → Storage** to [switch between separate libraries](docs/quickstart.md#choose-a-data-folder). Each library has its own recordings, transcripts, notes, chats and model profiles.
+
 1. Choose **Record** or **Import**. While recording, choose **Minimize** to [keep a floating timer above other apps](docs/features.md#record-or-import). Stop to review the audio, then select **Save** to keep it local.
 2. Open **Settings → Models → Speech model (ASR)** and select **Setup guide**. Choose a local or hosted service. Enter the base URL, model ID and any required API key, then choose **Save & use**.
 3. Choose **Transcribe** on a recording, or **Save & transcribe** for new audio. Fast mode previews text while Finch identifies speakers locally. An ≈ marks estimated timing. Check these boundaries against the audio before quoting a speaker.

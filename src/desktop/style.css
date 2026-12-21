@@ -850,6 +850,7 @@ main {
 }
 .turns article {
   display: flex;
+  border-left: 3px solid transparent;
   align-items: flex-start;
   gap: 14px;
   margin-bottom: 4px;
@@ -858,8 +859,10 @@ main {
 }
 .turns article[data-active="true"] {
   background: color-mix(in srgb, var(--tint) 60%, transparent);
+  border-left-color: var(--person, var(--accent));
 }
 .turns p {
+  overflow-wrap: anywhere;
   color: var(--ink);
   font-size: var(--reading);
   line-height: 1.65;
@@ -872,6 +875,10 @@ main {
   color: var(--sub);
 }
 .speaker {
+  color: var(--ink);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
   font-weight: 600;
   padding: 0;
   margin-bottom: 2px;
@@ -1423,6 +1430,34 @@ dialog:has(> .preferences) {
 .transcript header .row > * {
   flex: none;
 }
+.transcriptFind {
+  margin: 0 24px 10px;
+  gap: 6px;
+  flex: none;
+}
+.transcriptFind input {
+  min-width: 0;
+}
+.transcriptFind [role="status"] {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+.transcriptFind .icon {
+  min-width: 26px;
+}
+.turns mark {
+  background: color-mix(in srgb, #e6ad37 36%, transparent);
+  color: inherit;
+  border-radius: 3px;
+}
+.turns mark[aria-current="true"] {
+  background: var(--accent);
+  color: var(--on-solid);
+}
+.transportWarning {
+  padding: 0 24px 8px;
+}
 [data-color="0"] {
   --person: var(--speaker-0);
 }
@@ -1472,24 +1507,9 @@ dialog:has(> .preferences) {
   border-radius: 50%;
   background: var(--person);
 }
-.turns article {
-  border-left: 3px solid transparent;
-}
-.turns article[data-active="true"] {
-  border-left-color: var(--person, var(--accent));
-}
-.turns .speaker {
-  color: var(--ink);
-  font-weight: 600;
-}
 .turns article > div {
   min-width: 0;
   flex: 1;
-}
-.turns .speaker {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
 }
 .turns .audition {
   display: inline-flex;
@@ -1506,6 +1526,13 @@ dialog:has(> .preferences) {
 @container (max-width: 590px) {
   .transcript header {
     padding-inline: 15px;
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 50px;
+    padding-block: 6px;
+  }
+  .transcriptFind {
+    margin-inline: 15px;
   }
   .turns article {
     padding: 8px 4px;
@@ -1724,9 +1751,6 @@ dialog:has(> .preferences) {
 }
 .notext .quickProfile {
   width: min(240px, 100%);
-}
-.popover .quickProfile {
-  margin: 4px 6px 0;
 }
 .jobTracks {
   flex: 1;
@@ -2077,4 +2101,41 @@ dialog:has(> .preferences) {
   width: 1px;
   margin-inline: 3px;
   background: var(--line);
+}
+
+.folderRecovery {
+  height: 100dvh;
+  justify-content: safe center;
+  align-items: center;
+  padding: 24px;
+  overflow: auto;
+}
+.folderSettings {
+  max-width: 510px;
+}
+.folderPath {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: var(--side);
+  border-radius: 8px;
+}
+.folderPath > svg.lucide {
+  color: var(--accent);
+  width: 20px;
+  height: 20px;
+}
+.folderPath p {
+  margin-top: 5px;
+  user-select: text;
+  -webkit-user-select: text;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.folderActions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
 }

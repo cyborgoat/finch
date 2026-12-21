@@ -94,15 +94,7 @@ impl Api {
     async fn stream_chat(&self, body: Value, mut emit: impl FnMut(&str)) -> Result<()> {
         let _permit = self.slots.acquire().await.map_err(err)?;
         let anthropic = self.config.protocol == "anthropic";
-        let path = if anthropic {
-            "v1/messages"
-        } else {
-            "chat/completions"
-        };
-        let request = self
-            .client
-            .post(format!("{}/{path}", self.config.url.trim_end_matches('/')))
-            .json(&body);
+        let request = self.llm_request(&body);
         let mut response = self.request(request).await.map_err(network_error)?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
@@ -133,15 +125,7 @@ impl Api {
             .is_some_and(|t| t.starts_with("application/json"))
         {
             let v = self.decode(response).await?;
-            let text = if anthropic {
-                v.pointer("/content/0/text")
-            } else {
-                v.pointer("/choices/0/message/content")
-            };
-            emit(
-                text.and_then(Value::as_str)
-                    .ok_or("No text returned by the model.")?,
-            );
+            emit(reply_text(&v, anthropic)?);
             return Ok(());
         }
         // Buffer bytes through event boundaries. UTF-8 and CRLF can span HTTP chunks.
@@ -209,7 +193,11 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<String>) ->
     let api = Api::new("llm", active.clone(), None)?;
     let record = db.get(&id)?;
     let stamp = revision(&record)?;
-    let history = db.turns(&id, &thread, &stamp)?;
+    let history = if thread.is_empty() {
+        Vec::new()
+    } else {
+        db.turns(&id, &thread, &stamp)?
+    };
     let body = payload(active, sources(&record)?, &history, question);
     let token = CancellationToken::new();
     db.start_turn(
@@ -304,7 +292,7 @@ mod tests {
         assert_eq!(evidence[0]["approximate"], true);
         assert_eq!(evidence[1]["title"], "Next steps");
         db.insert(&r).unwrap();
-        let thread = db.new_chat(&r.id).unwrap();
+        let thread = "0".to_string();
         for (i, answer) in ["old answer", "failed answer", "current answer"]
             .iter()
             .enumerate()
@@ -319,7 +307,11 @@ mod tests {
             }
             let active = Active {
                 request: i.to_string(),
-                thread: thread.clone(),
+                thread: if i == 0 {
+                    String::new()
+                } else {
+                    thread.clone()
+                },
                 token: CancellationToken::new(),
             };
             db.start_turn(&r.id, active, "When?", "demo", &revision(&r).unwrap(), None)

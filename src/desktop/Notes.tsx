@@ -20,6 +20,7 @@ import {
   type Settings,
   type Note,
   activeProfile,
+  connectionWarning,
   call,
   client,
   useText,
@@ -117,7 +118,7 @@ export function useDraft(autosave: boolean, onCreated: (id: string) => void) {
     const timer = setTimeout(() => void persist(), 550)
     return () => clearTimeout(timer)
   }, [persist, draft, autosave, failed, saving])
-  return { draft, saving, persist, change }
+  return { draft, saving, failed, persist, change }
 }
 
 export type NotesPage =
@@ -174,12 +175,13 @@ export function Notes({
   const t = useText()
   const [dialog, setDialog] = useState<"new" | "templates">()
   const titleInput = useRef<HTMLInputElement>(null)
-  const { draft, change, saving } = editor
+  const { draft, change, saving, failed } = editor
   const editing = page.mode === "note-edit"
   const current =
     draft?.record === r.id && draft.note.id === note?.id ? draft.note : note
   const untitled = t("Untitled note", "无标题笔记")
   const busy = r.job?.status === "running"
+  const llm = activeProfile(prefs.llm)?.profile
 
   useEffect(() => {
     if (editing) titleInput.current?.select()
@@ -221,15 +223,17 @@ export function Notes({
               <small role="status">
                 {saving
                   ? t("Saving…", "正在保存…")
-                  : draft
-                    ? t("Unsaved changes", "未保存")
-                    : current.id
-                      ? t("Saved", "已保存")
-                      : t("New note", "新建笔记")}
+                  : failed
+                    ? t("Save failed", "保存失败")
+                    : draft
+                      ? t("Unsaved changes", "未保存")
+                      : current.id
+                        ? t("Saved", "已保存")
+                        : t("New note", "新建笔记")}
               </small>
-              {draft && !prefs.autosave && (
+              {draft && (!prefs.autosave || failed) && (
                 <button disabled={saving} onClick={() => void editor.persist()}>
-                  {t("Save", "保存")}
+                  {failed ? t("Retry save", "重试保存") : t("Save", "保存")}
                 </button>
               )}
               <button
@@ -357,7 +361,7 @@ export function Notes({
               >
                 <Feather />
                 <span>
-                  {activeProfile(prefs.llm)
+                  {llm
                     ? t("Generate AI summary", "生成 AI 摘要")
                     : t("Set up language model", "配置语言模型")}
                   <small>
@@ -371,6 +375,11 @@ export function Notes({
                           "按你的笔记设置生成转写摘要。",
                         )}
                   </small>
+                  {llm && connectionWarning(llm, t) && (
+                    <small className="danger">
+                      {connectionWarning(llm, t)}
+                    </small>
+                  )}
                 </span>
               </button>
             ) : (

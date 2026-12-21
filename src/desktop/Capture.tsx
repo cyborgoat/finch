@@ -12,8 +12,10 @@ import {
   PictureInPicture2,
 } from "lucide-react"
 import {
+  activeProfile,
   call,
   clock,
+  connectionWarning,
   report,
   refresh,
   useText,
@@ -21,7 +23,7 @@ import {
   type Settings,
 } from "./api"
 import { Modal, Icon } from "./controls"
-import { Player } from "./Player"
+import { pausePlayback, Player } from "./Player"
 export type Action = "record" | "import" | null
 export function Capture({
   prefs,
@@ -37,6 +39,8 @@ export function Capture({
   busyChanged: (v: boolean) => void
 }) {
   const t = useText()
+  const speech = activeProfile(prefs.speech)?.profile
+  const warning = speech && connectionWarning(speech, t)
   const [system, setSystem] = useState(false),
     [mode, setMode] = useState<"idle" | "recording" | "paused">("idle"),
     [audio, preview] = useState<AudioData>(),
@@ -187,12 +191,12 @@ export function Capture({
       preview(undefined)
       setAction(null)
       done(id)
-      if (transcribe) {
+      if (transcribe && speech) {
         try {
           await call("process", {
             id,
             kind: "speech",
-            profile: prefs.speech[0],
+            profile: speech,
           })
         } catch (e) {
           report(e)
@@ -279,19 +283,20 @@ export function Capture({
                 </label>
                 <QuickProfile kind="speech" profiles={prefs.speech} />
                 <p>
-                  {prefs.speech[0]?.model
+                  {speech
                     ? t("Transcribe sends audio to ", "转写将发送音频至 ") +
-                      prefs.speech[0].url +
+                      speech.url +
                       " · " +
-                      prefs.speech[0]?.model
+                      speech.model
                     : t(
                         "Save locally. Set up a speech model later in Settings.",
                         "先保存到本机，稍后可在设置中配置语音识别模型。",
                       )}
                 </p>
-                {prefs.speech[0]?.model && prefs.diarization && (
+                {warning && <small className="danger">{warning}</small>}
+                {speech && prefs.diarization && (
                   <small>
-                    {prefs.speech[0].mode === "fast"
+                    {speech.mode === "fast"
                       ? t(
                           "Fast mode sends audio in chunks. Speaker timing may be approximate.",
                           "快速模式将分段发送音频，说话人时间可能为估算值。",
@@ -307,7 +312,7 @@ export function Capture({
                   <button className="primary" onClick={() => save(false)}>
                     {t("Save", "保存")}
                   </button>
-                  {prefs.speech[0]?.model && (
+                  {speech && (
                     <button onClick={() => save(true)}>
                       {t("Save & transcribe", "保存并转写")}
                     </button>
@@ -404,9 +409,7 @@ export function Capture({
                     className="stop"
                     onClick={() =>
                       void work(async () => {
-                        document
-                          .querySelectorAll("audio")
-                          .forEach((a) => a.pause())
+                        pausePlayback()
                         await call("start_capture", { system })
                         timer(0)
                         level([])

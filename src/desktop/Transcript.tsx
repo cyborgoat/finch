@@ -1,8 +1,12 @@
 import { QuickProfile } from "./Profiles"
-import { useEffect, useRef, useState, useMemo } from "react"
+import { useEffect, useRef, useState, useMemo, type ReactNode } from "react"
 import {
   AudioLines,
   ArrowDown,
+  ChevronDown,
+  ChevronUp,
+  Search,
+  X,
   RefreshCw,
   Settings2,
   UsersRound,
@@ -12,11 +16,47 @@ import {
   type RecordingData,
   type Segment,
   activeProfile,
+  connectionWarning,
   clock,
   useText,
   type Settings,
 } from "./api"
 import { Icon } from "./controls"
+
+// Match only visible lines. Keep the source text intact for copying and export.
+function findText(
+  segments: Segment[],
+  text: string,
+  speaker: string | undefined,
+  query: string,
+  cursor: number,
+) {
+  const lines = new Map<number, ReactNode[]>()
+  let count = 0
+  if (!query) return { lines, count }
+  const literal = query.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&")
+  const pattern = new RegExp(literal, "giu")
+  function highlight(value: string, index: number) {
+    const parts: ReactNode[] = []
+    let start = 0
+    for (const match of value.matchAll(pattern)) {
+      parts.push(value.slice(start, match.index))
+      parts.push(
+        <mark key={count} aria-current={cursor === count}>
+          {match[0]}
+        </mark>,
+      )
+      count++
+      start = match.index + match[0].length
+    }
+    if (parts.length) lines.set(index, [...parts, value.slice(start)])
+  }
+  if (!segments.length) highlight(text, 0)
+  segments.forEach((s, i) => {
+    if (!speaker || s.speaker === speaker) highlight(s.text, i)
+  })
+  return { lines, count }
+}
 
 export function Transcript({
   preview,
@@ -34,7 +74,7 @@ export function Transcript({
   r: RecordingData
   prefs: Settings
   time: number
-  seek: (n: number) => void
+  seek: (at: number, end?: number) => void
   rename: (v: string) => void
   run: () => void
   setup: () => void
@@ -47,7 +87,20 @@ export function Transcript({
   const t = useText()
   const panel = useRef<HTMLDivElement>(null)
   const [follow, setFollow] = useState(true)
-  const [filter, only] = useState<string>()
+  const [filter, setFilter] = useState<string>()
+  const [search, setSearch] = useState<string | null>(null)
+  const [cursor, setCursor] = useState(0)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const query = search?.trim() ?? ""
+  function only(speaker?: string) {
+    setFilter(speaker)
+    setCursor(0)
+  }
+  function closeSearch() {
+    setSearch(null)
+    setCursor(0)
+    toggle.current?.focus()
+  }
   const groups = useMemo(() => {
     const map = new Map<string, { color: number; seconds: number }>()
     for (const s of segments) {
@@ -59,14 +112,31 @@ export function Transcript({
     return map
   }, [segments])
   const current = filter && groups.has(filter) ? filter : undefined
+  const { lines, count } = useMemo(
+    () => findText(segments, text, current, query, cursor),
+    [segments, text, current, query, cursor],
+  )
+  if (cursor && cursor >= count) setCursor(0)
+  function move(step: number) {
+    if (count) setCursor((cursor + step + count) % count)
+  }
+  useEffect(() => {
+    if (query)
+      panel.current
+        ?.querySelector('mark[aria-current="true"]')
+        ?.scrollIntoView({ block: "nearest" })
+  }, [query, cursor, current, count])
   const active = segments.findIndex((s) => s.start <= time && s.end > time)
   useEffect(() => {
-    if (!follow || active < 0 || current) return
+    if (!follow || active < 0 || current || query) return
     panel.current
       ?.querySelector<HTMLElement>("[data-active=true]")
       ?.scrollIntoView({ block: "nearest" })
-  }, [active, follow, current])
+  }, [active, follow, current, query])
+  const canFind = partial || !!text
+  const findLabel = t("Find in transcript", "在转写中查找")
   const speech = activeProfile(prefs.speech)?.profile
+  const warning = speech && connectionWarning(speech, t)
   const busy = r.job?.status === "running"
   const local = r.job?.stage === "speakers"
   const command = (
@@ -94,12 +164,25 @@ export function Transcript({
           {!partial && language && <small>{language}</small>}
         </h2>
         <div className="row">
+          {canFind && (
+            <button
+              ref={toggle}
+              className="icon"
+              aria-label={findLabel}
+              title={findLabel}
+              aria-expanded={search !== null}
+              onClick={() => (search === null ? setSearch("") : closeSearch())}
+            >
+              <Search />
+            </button>
+          )}
           {(!follow || current) && (
             <Icon
               label={t("Follow playback", "跟随播放")}
               onClick={() => {
                 setFollow(true)
                 only(undefined)
+                setSearch(null)
               }}
             >
               <ArrowDown />
@@ -116,6 +199,59 @@ export function Transcript({
           </Icon>
         </div>
       </header>
+      {!busy && warning && (
+        <small className="danger transportWarning">{warning}</small>
+      )}
+      {canFind && search !== null && (
+        <div
+          role="search"
+          aria-label={findLabel}
+          className="search transcriptFind"
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === "Escape") closeSearch()
+            if (e.key === "Enter" && e.target instanceof HTMLInputElement) {
+              e.preventDefault()
+              move(e.shiftKey ? -1 : 1)
+            }
+          }}
+        >
+          <Search />
+          <input
+            autoFocus
+            aria-label={findLabel}
+            placeholder={findLabel}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              setCursor(0)
+            }}
+          />
+          <span role="status">
+            {query &&
+              (count
+                ? cursor + 1 + " / " + count
+                : t("No matches", "无匹配项"))}
+          </span>
+          <Icon
+            label={t("Previous match", "上一个匹配项")}
+            disabled={!count}
+            onClick={() => move(-1)}
+          >
+            <ChevronUp />
+          </Icon>
+          <Icon
+            label={t("Next match", "下一个匹配项")}
+            disabled={!count}
+            onClick={() => move(1)}
+          >
+            <ChevronDown />
+          </Icon>
+          <Icon label={t("Close search", "关闭查找")} onClick={closeSearch}>
+            <X />
+          </Icon>
+        </div>
+      )}
       {!text && !segments.length ? (
         <div className="notext">
           <AudioLines />
@@ -240,11 +376,11 @@ export function Transcript({
                         </button>
                       )}
                       {s.text ? (
-                        <p>{s.text}</p>
+                        <p>{lines.get(i) ?? s.text}</p>
                       ) : (
                         <button
                           className="plain audition"
-                          onClick={() => seek(s.start)}
+                          onClick={() => seek(s.start, s.end)}
                         >
                           <Play />
                           {t("Play turn", "播放片段")} ·{" "}
@@ -256,7 +392,7 @@ export function Transcript({
                 ),
               )
             ) : (
-              <p className="plainText">{text}</p>
+              <p className="plainText">{lines.get(0) ?? text}</p>
             )}
           </div>
         </>

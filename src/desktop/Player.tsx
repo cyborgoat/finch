@@ -1,5 +1,5 @@
 import { Progress } from "./Progress"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import {
   Pause,
@@ -16,6 +16,12 @@ import { call, clock, type AudioData, type RecordingData, useText } from "./api"
 import { shouldIgnoreKeyboardShortcut } from "@/lib/keyboardShortcuts"
 import { Icon, Modal, Picker } from "./controls"
 
+export type PlaybackRequest = { at: number; end?: number }
+
+export function pausePlayback() {
+  document.querySelectorAll("audio").forEach((audio) => audio.pause())
+}
+
 export function Player({
   audio,
   seek,
@@ -26,7 +32,7 @@ export function Player({
   disabled = false,
 }: {
   audio: AudioData
-  seek?: { at: number }
+  seek?: PlaybackRequest
   update?: (n: number) => void
   edit?: () => void
   compact?: boolean
@@ -34,6 +40,7 @@ export function Player({
   disabled?: boolean
 }) {
   const player = useRef<HTMLAudioElement>(null)
+  const stopAt = useRef<number | undefined>(undefined)
   const t = useText()
   const [time, setTime] = useState(0),
     [playing, setPlaying] = useState(false),
@@ -43,13 +50,46 @@ export function Player({
   const toggleLabel = compact
     ? t("Expand player", "展开播放器")
     : t("Collapse player", "收起播放器")
+  function play(el: HTMLAudioElement) {
+    void el.play().catch((e) => {
+      if (e.name !== "AbortError") fail(true)
+    })
+  }
+  function skip(delta: number) {
+    const el = player.current!
+    stopAt.current = undefined
+    el.currentTime = Math.max(
+      0,
+      Math.min(el.duration || Infinity, el.currentTime + delta),
+    )
+  }
   useEffect(() => {
     const el = player.current!
+    stopAt.current = seek?.end
     if (seek) {
       el.currentTime = seek.at
-      void el.play().catch(() => fail(true))
+      play(el)
     }
   }, [seek])
+  useEffect(() => {
+    if (!playing || seek?.end === undefined) return
+    const el = player.current!
+    let timer: number
+    function checkEnd() {
+      const end = stopAt.current
+      if (end === undefined || el.paused) return
+      const remaining = (end - el.currentTime) / el.playbackRate
+      if (remaining > 0) {
+        timer = window.setTimeout(checkEnd, Math.max(10, remaining * 1000))
+      } else {
+        stopAt.current = undefined
+        el.pause()
+        el.currentTime = end
+      }
+    }
+    checkEnd()
+    return () => clearTimeout(timer)
+  }, [playing, seek, rate])
   useEffect(() => {
     if (!update) return
     function key(e: KeyboardEvent) {
@@ -64,24 +104,28 @@ export function Player({
       const el = player.current!
       if (e.code === "Space") {
         e.preventDefault()
-        if (el.paused) void el.play().catch(() => fail(true))
+        if (el.paused) play(el)
         else el.pause()
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault()
-        el.currentTime += e.key === "ArrowLeft" ? -15 : 15
+        skip(e.key === "ArrowLeft" ? -15 : 15)
       }
     }
     document.addEventListener("keydown", key)
     return () => document.removeEventListener("keydown", key)
   }, [update])
-  const bars = Array.from({ length: compact ? 0 : 190 }, (_, i) =>
-    Math.max(
-      ...audio.peaks.slice(
-        Math.floor((i * 1024) / 190),
-        Math.floor(((i + 1) * 1024) / 190),
+  const bars = useMemo(
+    () =>
+      Array.from({ length: compact ? 0 : 190 }, (_, i) =>
+        Math.max(
+          ...audio.peaks.slice(
+            Math.floor((i * audio.peaks.length) / 190),
+            Math.floor(((i + 1) * audio.peaks.length) / 190),
+          ),
+        ),
       ),
-    ),
+    [audio.peaks, compact],
   )
   const maximum = Math.max(...bars, 0.01)
   return (
@@ -94,6 +138,7 @@ export function Player({
           update?.(e.currentTarget.currentTime)
         }}
         onPlay={() => setPlaying(true)}
+        onPlaying={() => fail(false)}
         onPause={() => setPlaying(false)}
         onError={() => fail(true)}
       />
@@ -116,6 +161,7 @@ export function Player({
           step=".01"
           value={time}
           onChange={(e) => {
+            stopAt.current = undefined
             player.current!.currentTime = Number(e.target.value)
             setTime(Number(e.target.value))
           }}
@@ -128,7 +174,7 @@ export function Player({
         <div className="playControls">
           <Icon
             label={t("Back 15 seconds", "后退 15 秒")}
-            onClick={() => (player.current!.currentTime -= 15)}
+            onClick={() => skip(-15)}
           >
             <RotateCcw />
           </Icon>
@@ -136,9 +182,7 @@ export function Player({
             className="play"
             aria-label={playing ? t("Pause", "暂停") : t("Play", "播放")}
             onClick={() =>
-              playing
-                ? player.current!.pause()
-                : void player.current!.play().catch(() => fail(true))
+              playing ? player.current!.pause() : play(player.current!)
             }
           >
             {playing ? (
@@ -149,7 +193,7 @@ export function Player({
           </button>
           <Icon
             label={t("Forward 15 seconds", "前进 15 秒")}
-            onClick={() => (player.current!.currentTime += 15)}
+            onClick={() => skip(15)}
           >
             <RotateCw />
           </Icon>

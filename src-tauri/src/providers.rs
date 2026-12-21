@@ -229,33 +229,38 @@ impl Api {
         if anthropic {
             payload["max_tokens"] = 4096.into();
         }
-        let path = if anthropic {
+        let v = self.send(self.llm_request(&payload)).await?;
+        reply_text(&v, anthropic).map(str::to_owned)
+    }
+    fn llm_request(&self, payload: &Value) -> reqwest::RequestBuilder {
+        let path = if self.config.protocol == "anthropic" {
             "v1/messages"
         } else {
             "chat/completions"
         };
-        let v = self
-            .send(
-                self.client
-                    .post(format!("{}/{path}", self.config.url.trim_end_matches('/')))
-                    .json(&payload),
-            )
-            .await?;
-        let reply = if anthropic {
-            v["content"]
-                .as_array()
-                .and_then(|items| items.iter().find_map(|i| i["text"].as_str()))
-        } else {
-            v.pointer("/choices/0/message/content")
-                .and_then(Value::as_str)
-        };
-        reply
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .ok_or("No text returned by the model.".into())
+        self.client
+            .post(format!("{}/{path}", self.config.url.trim_end_matches('/')))
+            .json(payload)
     }
 }
+
+fn reply_text(v: &Value, anthropic: bool) -> Result<&str> {
+    let text = if anthropic {
+        v["content"].as_array().and_then(|items| {
+            items
+                .iter()
+                .filter_map(|item| item["text"].as_str())
+                .find(|text| !text.trim().is_empty())
+        })
+    } else {
+        v.pointer("/choices/0/message/content")
+            .and_then(Value::as_str)
+    };
+    text.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "No text returned by the model.".into())
+}
+
 #[tauri::command]
 pub async fn test_config(
     db: State<'_, Store>,
@@ -501,6 +506,14 @@ pub fn cancel(db: State<Store>, id: String) {
 mod tests {
     use super::*;
     #[test]
+    fn json_replies_skip_empty_and_non_text_blocks() {
+        let blocks = json!({"content":[{"type":"thinking"}, {"text":"  "}, {"text":" OK "}]});
+        assert_eq!(reply_text(&blocks, true).unwrap(), "OK");
+        assert!(reply_text(&blocks, false).is_err());
+        assert!(reply_text(&json!({"content":[]}), true).is_err());
+    }
+
+    #[test]
     fn generated_titles_are_short_and_keep_the_body() {
         let note = parse_note(
             "TITLE:  Launch plan for the mobile app and website\n# Details",
@@ -634,7 +647,8 @@ mod workflow {
         let llm = Api::new("llm", config, None).unwrap();
         let file = db.root.join("audio/test.wav");
         std::fs::write(&file, include_bytes!("../check.wav")).unwrap();
-        let audio = crate::media::inspect(file.clone()).unwrap();
+        let mut audio = crate::media::inspect(file.clone()).unwrap();
+        audio.file = "test.wav".into();
         let response = stt
             .transcribe(std::fs::read(file).unwrap(), None)
             .await

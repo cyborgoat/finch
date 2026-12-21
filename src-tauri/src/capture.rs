@@ -186,6 +186,11 @@ struct Session {
 }
 #[derive(Default)]
 pub struct Recorder(Mutex<Option<Session>>);
+impl Recorder {
+    pub fn active(&self) -> bool {
+        self.0.lock().unwrap().is_some()
+    }
+}
 #[tauri::command]
 pub async fn start_capture(rec: State<'_, Recorder>, system: bool) -> Result<()> {
     let (ready, rx) = tokio::sync::oneshot::channel();

@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Finch",
   "identifier": "com.cyborgoat.finch",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "build": {
     "beforeDevCommand": "node scripts/sidecar.mjs && npm run dev",
     "beforeBuildCommand": "node scripts/sidecar.mjs && npm run build",
@@ -45,7 +45,7 @@
       ],
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPDATA/audio/*", "$APPDATA/staging/*"]
+        "scope": []
       },
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' asset: http://asset.localhost https://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:"
     }
