@@ -52,7 +52,6 @@ import {
   type Job,
   type Segment,
   type Tab,
-  type Appearance,
   type Settings,
   type Summary,
   type RecordingData,
@@ -78,14 +77,13 @@ const Chat = lazyPanel(
 type Page = NotesPage | { mode: "transcript" } | { mode: "chat" }
 
 function App() {
-  const [preview, setPreview] = useState<Appearance>()
   const folder = useDataFolder()
   const query = useQuery({
     queryKey: ["settings"],
     queryFn: () => call("settings"),
     enabled: !!folder.data && !folder.data.error,
   })
-  const appearance = preview ?? query.data?.appearance
+  const appearance = query.data?.appearance
   useLayoutEffect(() => {
     if (!appearance) return
     const { theme, density, reading_size } = appearance
@@ -138,7 +136,7 @@ function App() {
         <FloatingRecorder />
       ) : (
         <>
-          <Workspace prefs={query.data} setPreview={setPreview} />
+          <Workspace prefs={query.data} />
           <Toaster
             theme={appearance.theme}
             position="bottom-center"
@@ -170,13 +168,7 @@ type LiveUpdate = {
   replace: boolean
 }
 
-function Workspace({
-  prefs,
-  setPreview,
-}: {
-  prefs: Settings
-  setPreview: (preview?: Appearance) => void
-}) {
+function Workspace({ prefs }: { prefs: Settings }) {
   const t = useText()
   const list = useQuery({
     queryKey: ["library"],
@@ -226,24 +218,39 @@ function Workspace({
   })
   const [collapsed, collapse] = useState(false)
   const [sidebar, left] = useState(264)
-  const [compactPlayer, setCompactPlayer] = useState(false)
+  const [compactPlayers, setCompactPlayers] = useState({
+    transcript: false,
+    writing: true,
+  })
+  const playerMode = page.mode === "transcript" ? "transcript" : "writing"
   const [time, setTime] = useState(0),
     [seek, jump] = useState<PlaybackRequest>()
   const onCreated = useCallback((noteId: string) => {
     setPage((active) =>
-      active.mode === "note-edit" && !active.noteId
-        ? { ...active, noteId }
-        : active,
+      active.mode === "note" && !active.noteId ? { ...active, noteId } : active,
     )
   }, [])
   const editor = useDraft(prefs.autosave, onCreated)
   const field = useRef<HTMLInputElement>(null)
   const selectedNote =
-    page.mode === "note-edit" && !page.noteId
-      ? page.blank
+    page.mode === "note" && !page.noteId
+      ? page.initial
       : "noteId" in page
         ? r?.notes.find((n) => n.id === page.noteId)
         : undefined
+  const saveCurrentNote = () => {
+    // A chat answer remains a preview until the user edits it or explicitly saves.
+    if (
+      page.mode === "note" &&
+      page.fromChat &&
+      !page.noteId &&
+      r &&
+      selectedNote &&
+      !editor.draft
+    )
+      editor.change({ record: r.id, note: selectedNote })
+    return editor.persist()
+  }
   // Only the grid that started this job may open the result. Any navigation
   // replaces that page, so a background result cannot displace an editor.
   if (
@@ -260,9 +267,7 @@ function Workspace({
         ? r.notes.find((n) => n.model && !previousIds.has(n.id))
         : undefined
     setPage(
-      result
-        ? { mode: "note-view", noteId: result.id }
-        : { mode: "notes-grid" },
+      result ? { mode: "note", noteId: result.id } : { mode: "notes-grid" },
     )
   }
   const guard = useCallback(async () => {
@@ -286,24 +291,16 @@ function Workspace({
     }
   }
   async function navigate(next: Page) {
-    const done = page.mode === "note-edit" && next.mode === "note-view"
-    if (await (done ? editor.persist() : guard())) {
-      setPage((active) => {
-        // The first save can assign an ID while navigation is waiting.
-        if (
-          page.mode === "note-edit" &&
-          page.blank &&
-          active.mode === "note-edit" &&
-          active.blank === page.blank
-        ) {
-          if (!done) return next
-          return active.noteId
-            ? { mode: "note-view", noteId: active.noteId }
-            : { mode: "notes-grid" }
-        }
-        return active === page ? next : active
-      })
-    }
+    if (!(await guard())) return
+    setPage((active) => {
+      // The first save can assign an ID while navigation is waiting.
+      const sameDraft =
+        page.mode === "note" &&
+        page.initial &&
+        active.mode === "note" &&
+        active.initial === page.initial
+      return active === page || sameDraft ? next : active
+    })
   }
   async function switchTo(next: string) {
     if (next !== id && (await guard())) change(next)
@@ -399,7 +396,7 @@ function Workspace({
           openCapture("import")
           break
         case "s":
-          void editor.persist()
+          void saveCurrentNote()
           break
         default:
           return
@@ -803,8 +800,13 @@ function Workspace({
               seek={seek}
               edit={() => edit(true)}
               disabled={running}
-              compact={compactPlayer}
-              toggleCompact={() => setCompactPlayer((value) => !value)}
+              compact={compactPlayers[playerMode]}
+              toggleCompact={() =>
+                setCompactPlayers((values) => ({
+                  ...values,
+                  [playerMode]: !values[playerMode],
+                }))
+              }
             />
             <RecordingPanel key={r.id + page.mode}>
               {page.mode === "transcript" ? (
@@ -826,9 +828,15 @@ function Workspace({
                   updated={detail.dataUpdatedAt}
                   prefs={prefs}
                   seek={(at) => jump({ at })}
-                  openNote={(noteId) =>
-                    void navigate({ mode: "note-view", noteId })
+                  createNote={(initial) =>
+                    void navigate({
+                      mode: "note",
+                      noteId: "",
+                      initial,
+                      fromChat: true,
+                    })
                   }
+                  openNote={(noteId) => void navigate({ mode: "note", noteId })}
                   write={() =>
                     navigate(blankNotePage(r, t("Untitled note", "无标题笔记")))
                   }
@@ -847,6 +855,8 @@ function Workspace({
                   transcribe={() => void run("speech").catch(report)}
                   exportNote={() => void download("md").catch(report)}
                   editor={editor}
+                  saveCurrent={saveCurrentNote}
+                  backToChat={() => void navigate({ mode: "chat" })}
                 />
               )}
             </RecordingPanel>
@@ -859,9 +869,7 @@ function Workspace({
           libraryBusy={recording || hasJobs || hasDraft}
           prefs={prefs}
           initial={settings}
-          preview={setPreview}
           close={() => {
-            setPreview(undefined)
             setup(undefined)
           }}
         />

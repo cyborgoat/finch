@@ -4,13 +4,15 @@ import { useQuery } from "@tanstack/react-query"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { Mic, Square, Trash2, Fingerprint, ShieldCheck } from "lucide-react"
 import { pausePlayback } from "./Player"
-import { type Settings, call, client, useText, clock } from "./api"
+import { type Settings, call, useText, clock } from "./api"
 
 export function Voices({
   prefs,
   lock,
+  save,
 }: {
   prefs: Settings
+  save: (patch: Partial<Settings>) => Promise<void>
   lock: (value: boolean) => void
 }) {
   const t = useText()
@@ -38,10 +40,6 @@ export function Voices({
       setBusy(false)
       lock(false)
     }
-  }
-  async function save(patch: Partial<Settings>) {
-    await call("preferences", { prefs: { ...prefs, ...patch } })
-    await client.invalidateQueries({ queryKey: ["settings"] })
   }
   async function begin() {
     pausePlayback()

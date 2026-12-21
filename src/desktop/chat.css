@@ -244,12 +244,12 @@
 .composer {
   width: min(100%, calc(var(--chat-width) + 2 * var(--gutter)));
   margin: 0 auto;
-  padding: 14px var(--gutter) 20px;
+  padding: 10px var(--gutter) 12px;
 }
 .chat [data-slot="message-scroller-content"] {
   -webkit-user-select: text;
   user-select: text;
-  gap: 24px;
+  gap: 16px;
 }
 .chat [data-slot="message-scroller-button"] {
   position: absolute;
@@ -272,7 +272,7 @@
   overflow-wrap: anywhere;
   font-size: var(--reading);
   line-height: 1.55;
-  margin-bottom: 14px;
+  margin-bottom: 9px;
 }
 .chatMarkdown,
 .chatMarkdown p {
@@ -327,6 +327,7 @@
   font-size: 12px;
 }
 .chatMeta button {
+  flex-shrink: 0;
   font-size: 12px;
   min-height: 26px;
   padding: 3px 6px;
@@ -360,6 +361,9 @@
   min-height: 0;
 }
 .citationPreview {
+  max-height: min(50vh, var(--available-height, 50vh));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   width: min(300px, 80vw);
   border-radius: 8px;
   background: var(--panel);
@@ -378,7 +382,7 @@
 .chatPrompt {
   border: 1px solid var(--line);
   border-radius: 8px;
-  padding: 10px 11px 9px 15px;
+  padding: 9px 10px 7px 13px;
   background: var(--panel);
 }
 .chatPrompt:focus-within {
@@ -392,7 +396,7 @@
   box-shadow: none;
   resize: none;
   outline: none;
-  min-height: 44px;
+  min-height: 28px;
   max-height: 18vh;
   field-sizing: content;
   background: none;
@@ -436,7 +440,7 @@
     flex-wrap: wrap;
   }
   .chatTools small {
-    width: 100%;
+    font-size: 11px;
   }
   .chatTools .destination {
     flex: 1;
@@ -486,12 +490,41 @@
     padding-block: 5px;
     min-height: 30px;
   }
-  .chatPrompt textarea {
-    min-height: 28px;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat .spin {
     animation: none;
   }
+}
+
+.chat [data-slot="trace-collapsible-trigger"] {
+  color: var(--sub);
+  min-height: 24px;
+  padding: 0;
+}
+.chat [data-slot="trace-line"] {
+  font-size: 13px;
+  color: inherit;
+}
+.chat [data-slot="trace-line"][data-status="running"] {
+  color: var(--accent);
+}
+.chat [data-slot="trace-collapsible-content-inner"] {
+  border-color: var(--line);
+}
+/* The live item is resized while streaming. Keep its contents painted. */
+.chat [data-slot="message-scroller-item"][data-streaming] {
+  content-visibility: visible;
+}
+.reasoningText {
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+  max-height: min(22vh, 12rem);
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+  user-select: text;
 }

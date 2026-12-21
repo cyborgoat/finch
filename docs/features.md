@@ -24,7 +24,13 @@ In **Settings → General → Transcript language**, choose **Auto-detect** (def
 
 Use **Transcript**, **Notes** and **Chat** in the recording header to switch views without interrupting playback. Choose **Collapse player** to replace the waveform with a slim seek bar and playback controls. **Expand player** restores the waveform. Finch remembers your choice until you close the app.
 
-**Notes** shows a grid of this recording’s notes, newest first. Open a card to read the note, then choose **Edit** to change the title or Markdown. **Done** saves your changes and returns to reading. **All notes** takes you back to the grid. With autosave off, leaving an edited note offers **Save**, **Discard** or **Keep editing**. If saving fails, choose **Retry save**. Use the note’s **⋯** menu to export or delete it.
+**Notes** shows this recording’s notes, newest first. Open a card to read it or start a new note in Edit mode. Use **Edit / View** to preview your current draft without forcing a save. The formatting toolbar stays visible as you write. On smaller screens, open **More formatting** for images, tables, code blocks and dividers. The back arrow returns to the grid or the chat you came from.
+
+In **Edit**, the last two toolbar buttons switch between **Rich text** and **Source mode**. Use Source mode to type or paste Markdown directly. **View** and Chat both render tables, inline math (`$x^2$`), display math (`$$x^2$$`) and fenced code blocks. Add a language such as `python` after the opening fence for highlighting. Use `mermaid` to draw a diagram. **Source** reveals its definition, and the copy button copies the original code. If a diagram cannot render, Finch shows the source.
+
+Notes and Chat start with the compact player. Use **Expand player** to see the waveform. Finch remembers this choice separately from Transcript for the current session.
+
+Use **Save** or the save shortcut to keep changes manually. With autosave off, leaving an edited note offers **Save**, **Discard** or **Keep editing**. If saving fails, choose **Retry save**. Use the note’s **⋯** menu to export or delete it.
 
 Choose **New note** to get started.
 
@@ -46,17 +52,23 @@ Use **Settings → Notes** for output language, summary style, format and autosa
 
 ## Customize the workspace
 
-Open **Settings → Appearance** to preview System, Light or Dark mode. System follows your computer. Choose Compact or Comfortable spacing, then select a reading size for transcript text, notes and chat. Light uses warm paper and green accents. Dark uses charcoal and mint green. The defaults are System, Compact and Default text size.
+Open **Settings → Appearance** to choose System, Light or Dark mode. System follows your computer. Choose Compact or Comfortable spacing, then select a reading size for transcript text, notes and chat. Light uses warm paper and green accents. Dark uses charcoal and mint green. The defaults are System, Compact and Default text size.
 
-If you close Settings with unsaved changes, choose **Save**, **Discard** or **Keep editing**. Discard restores the saved appearance. Changes in General, Appearance and Notes stay in the form while you switch sections. Finch also checks for unsaved edits before leaving a model profile or note template. If saving fails, the editor stays open so you can correct the problem.
+Search Settings for a term like “tokens”, “certificate” or “folder” to find the matching sections. Changes to General, Appearance, Speakers and Notes save automatically. Your name saves when you leave the field. When you leave a model profile or note template with pending changes, choose **Save**, **Discard** or **Keep editing**.
+
+**Settings → About** shows your version, documentation and license links. **Check for updates** contacts GitHub when you click it. Open the release page to download an update. **Copy diagnostics** copies only the displayed version, platform, language, theme and window size.
 
 ## Ask about a recording
 
-Open **Chat** and type a question or pick a suggestion to edit. Press Enter to send or Shift+Enter to add a line. Finch needs a saved transcript or at least one note with text. Choose a language model profile under **Settings → Models → Language model (LLM)**. Check the model and destination by the send button.
+Open **Chat** and type a question or pick a suggestion to edit. Press Enter to send or Shift+Enter to add a line. Finch needs a saved transcript or at least one note with text. Choose a language model profile under **Settings → Language models**. Check the model and destination by the send button.
 
-Review **What Finch sends** in **Settings → Models → Language model (LLM)**. Sending a question starts the request immediately. Each request sends the full saved transcript, all saved notes with text, your question and completed turns from the current conversation since the sources last changed. Chat excludes audio, unsaved drafts and other conversations. If you switch providers, the new provider receives the relevant history when you send your next question. If the model rejects the input length, start a new chat or choose a model with a larger context window.
+Review **What Finch sends** in **Settings → Language models**. Sending a question starts the request immediately. Each request sends the full saved transcript, all saved notes with text, your question and completed turns from the current conversation since the sources last changed. Chat excludes audio, unsaved drafts and other conversations. If you switch providers, the new provider receives the relevant history when you send your next question. If the model rejects the input length, start a new chat or choose a model with a larger context window.
 
-Use **Copy answer** to copy the reply with readable source labels. **Stop** keeps the partial reply visible. **Retry** sends the question again. Incomplete answers stay out of future prompts.
+When the model sends visible reasoning, **Thinking** opens as it streams and folds when the answer starts. Select it to review the text later. Finch saves it locally with the chat and excludes it from follow-up requests, copied answers and note drafts. Models that only return an answer skip this section.
+
+Use **Copy answer** to copy the reply with readable source labels. **Stop** keeps the partial reply visible. **Retry** sends the question again. If a retry also fails, you can still copy the previous partial answer. Incomplete answers stay out of future prompts.
+
+Select **Create note** under a completed reply to open a draft with the question as its title and the reply as Markdown. This makes no new model request. You can preview the draft and go back to Chat without changing the recording. **Save** keeps it immediately. Once you edit it, your usual autosave setting applies. Saving a new note changes the sources for future questions, which can disable links in earlier replies.
 
 ### Check a citation
 
@@ -87,5 +99,6 @@ Open **Settings → Shortcuts** to search the list. With a chat tab focused, pre
 | Search recording titles | ⌘ F | Ctrl F |
 | Settings | ⌘ , | Ctrl , |
 | Save a note | ⌘ S | Ctrl S |
+| Switch between Edit and View | ⌘ Shift E | Ctrl Shift E |
 
 Outside interactive controls, press Space to play or pause and the left or right arrow to skip 15 seconds.

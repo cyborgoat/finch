@@ -16,6 +16,8 @@ import {
   Check,
   ChevronLeft,
   Copy,
+  Eye,
+  EyeOff,
   Feather,
   Pencil,
   Plus,
@@ -130,6 +132,23 @@ function TestNotice({
   )
 }
 
+type TestResult = { ok: boolean; ms: number; at: number }
+function LastTest({ result }: { result?: TestResult }) {
+  const t = useText()
+  if (!result) return null
+  return (
+    <small className={result.ok ? "success" : "danger"}>
+      {result.ok ? t("Test passed", "测试通过") : t("Test failed", "测试失败")}{" "}
+      · {result.ms} ms ·{" "}
+      {new Date(result.at).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      })}
+    </small>
+  )
+}
+
+const tokenPresets = [4096, 8192, 16384, 32768]
 const blank: Config = {
   id: "",
   name: "",
@@ -137,6 +156,8 @@ const blank: Config = {
   url: "",
   unverified_tls_url: null,
   model: "",
+  max_output_tokens: null,
+  legacy_max_tokens: false,
   format: "auto",
   mode: "fast",
   keyed: false,
@@ -241,6 +262,9 @@ export function Connection({
   const t = useText()
   const speech = kind === "speech"
   const [draft, set] = useState(blank)
+  const [customTokens, setCustomTokens] = useState<string | null>(null)
+  const [revealed, reveal] = useState(false)
+  const [tested, recordTest] = useState<TestResult>()
   const [inEditor, openEditor] = useState(false)
   const [key, setKey] = useState<string | null>(null)
   const [busy, run] = useState("")
@@ -252,26 +276,46 @@ export function Connection({
   const original = profiles.find((p) => p.id === draft.id)
   const editing = !!original
   const title = speech
-    ? t("Speech model profiles", "语音识别模型配置")
-    : t("Language model profiles", "语言模型配置")
+    ? t("Speech models", "语音模型")
+    : t("Language models", "语言模型")
   const baseUrl = draft.url.trim().replace(/\/+$/, "")
   const changedUrl = original?.url !== baseUrl
   const warning = httpWarning(draft.url, t)
   const clear = () => show({ error: false, text: "" })
   const navigate = (profile?: Config) => {
     openEditor(!!profile)
+    reveal(false)
+    recordTest(
+      profile?.id
+        ? client.getQueryData<TestResult>(["last-test", kind, profile.id])
+        : undefined,
+    )
     set(profile ?? blank)
+    const limit = profile?.max_output_tokens
+    setCustomTokens(
+      limit && !tokenPresets.includes(limit) ? String(limit) : null,
+    )
     setKey(null)
     clear()
   }
   const update = (patch: Partial<Config>, value = key) => {
     clear()
+    recordTest(undefined)
+    if (!value || patch.url !== undefined) reveal(false)
     set({ ...draft, ...patch })
     setKey(value)
   }
   const saved = original ?? blank
+  const invalidLimit =
+    customTokens !== null &&
+    (!/^\d+$/.test(customTokens) ||
+      Number(customTokens) < 1 ||
+      Number(customTokens) > 4294967295)
   const dirty =
     key !== null ||
+    invalidLimit ||
+    draft.max_output_tokens !== saved.max_output_tokens ||
+    draft.legacy_max_tokens !== saved.legacy_max_tokens ||
     draft.name !== saved.name ||
     draft.url !== saved.url ||
     draft.unverified_tls_url !== saved.unverified_tls_url ||
@@ -320,6 +364,18 @@ export function Connection({
       if (!(await confirm(msg, { kind: "warning" }))) return
     }
     const testing = action === "test" || action === "continue"
+    if ((testing || action === "save") && invalidLimit) return false
+    const started = performance.now()
+    function finishTest(ok: boolean) {
+      const result = {
+        ok,
+        ms: Math.round(performance.now() - started),
+        at: Date.now(),
+      }
+      recordTest(result)
+      if (editing && !dirty && action !== "continue")
+        client.setQueryData(["last-test", kind, draft.id], result)
+    }
     run(testing ? "test" : action)
     lock(true)
     clear()
@@ -331,6 +387,7 @@ export function Connection({
             : draft
         if (action === "continue") set(config)
         const warning = await call("test_config", { kind, config, key })
+        finishTest(!warning)
         if (warning) {
           show({ error: false, text: warning, test: "certificate" })
         } else {
@@ -353,10 +410,16 @@ export function Connection({
               action === "switch" ? "select_profile" : "delete_profile",
               { kind, id },
             )
+      if (action === "save" || action === "delete") {
+        const queryKey = ["last-test", kind, draft.id || prefs[kind][0].id]
+        if (action === "save" && tested) client.setQueryData(queryKey, tested)
+        else client.removeQueries({ queryKey })
+      }
       client.setQueryData(["settings"], prefs)
       navigate()
       return true
     } catch (e) {
+      if (testing) finishTest(false)
       show({
         error: true,
         text: String(e),
@@ -397,46 +460,96 @@ export function Connection({
         ) : (
           <ul className="profileList" aria-label={title}>
             {profiles.map((profile, index) => (
-              <li key={profile.id}>
-                <div className="profileInfo">
-                  <strong title={profile.name}>{profile.name}</strong>
-                  <span title={profile.model}>
-                    {profile.model}
-                    {speech &&
-                      (profile.mode === "fast"
-                        ? t(" · Fast", " · 快速")
-                        : t(" · Precise", " · 精准"))}
-                  </span>
-                  <span title={profile.url}>{profile.url}</span>
-                  {connectionWarning(profile, t) && (
-                    <small className="danger">
-                      {connectionWarning(profile, t)}
-                    </small>
-                  )}
-                </div>
-                {index === 0 ? (
-                  <span className="profileActive">
-                    <Check />
-                    {t("Active", "使用中")}
-                  </span>
-                ) : (
-                  <button
-                    className="useProfile"
-                    aria-label={t(
-                      `Use ${profile.name}`,
-                      `使用 ${profile.name}`,
+              <li
+                key={profile.id}
+                className={index === 0 ? "currentProfile" : undefined}
+              >
+                <button
+                  type="button"
+                  className="profileChoice"
+                  aria-pressed={index === 0}
+                  aria-disabled={index === 0}
+                  onClick={() => {
+                    if (index !== 0) void submit("switch", profile.id)
+                  }}
+                >
+                  <span className="profileInfo">
+                    <strong title={profile.name}>{profile.name}</strong>
+                    <span title={profile.model}>
+                      {profile.model}
+                      {!speech &&
+                        !profile.max_output_tokens &&
+                        (profile.protocol === "anthropic"
+                          ? t(" · 4,096 tokens", " · 4,096 个令牌")
+                          : t(" · Provider default", " · 自动令牌上限"))}
+                      {!speech &&
+                        profile.max_output_tokens &&
+                        t(
+                          ` · ${profile.max_output_tokens.toLocaleString()} tokens`,
+                          ` · ${profile.max_output_tokens.toLocaleString()} 个令牌`,
+                        )}
+                      {speech &&
+                        (profile.mode === "fast"
+                          ? t(" · Fast", " · 快速")
+                          : t(" · Precise", " · 精准"))}
+                    </span>
+                    <span title={profile.url}>{profile.url}</span>
+                    <LastTest
+                      result={client.getQueryData<TestResult>([
+                        "last-test",
+                        kind,
+                        profile.id,
+                      ])}
+                    />
+                    {connectionWarning(profile, t) && (
+                      <small className="danger">
+                        {connectionWarning(profile, t)}
+                      </small>
                     )}
-                    onClick={() => void submit("switch", profile.id)}
-                  >
-                    {t("Use profile", "切换")}
-                  </button>
-                )}
+                  </span>
+                  <span className="profileStatus">
+                    {index === 0 ? (
+                      <>
+                        <Check />
+                        {t("Active", "使用中")}
+                      </>
+                    ) : (
+                      t("Use profile", "切换")
+                    )}
+                  </span>
+                </button>
                 <Icon
-                  label={t(`Edit ${profile.name}`, `编辑 ${profile.name}`)}
+                  label={t(`Duplicate ${profile.name}`, `复制 ${profile.name}`)}
+                  onClick={() => {
+                    const suffix = t(" copy", " 副本")
+                    let name = profile.name.slice(0, 70) + suffix
+                    let n = 2
+                    while (
+                      profiles.some(
+                        (p) => p.name.toLowerCase() === name.toLowerCase(),
+                      )
+                    )
+                      name = profile.name.slice(0, 70) + suffix + " " + n++
+                    navigate({
+                      ...profile,
+                      name,
+                      id: "",
+                      keyed: false,
+                      credential: null,
+                      unverified_tls_url: null,
+                    })
+                  }}
+                >
+                  <Copy />
+                </Icon>
+                <button
+                  className="editProfile"
+                  aria-label={t(`Edit ${profile.name}`, `编辑 ${profile.name}`)}
                   onClick={() => navigate(profile)}
                 >
                   <Pencil />
-                </Icon>
+                  {t("Edit", "编辑")}
+                </button>
               </li>
             ))}
           </ul>
@@ -463,95 +576,78 @@ export function Connection({
         </h2>
         {guide}
       </header>
-      <label>
-        {t("Profile name", "配置名称")}
-        <input
-          autoFocus
-          value={draft.name}
-          placeholder={t("Work", "工作")}
-          maxLength={80}
-          onChange={(e) => update({ name: e.target.value })}
-        />
-      </label>
-      <label>
-        {t("Base URL", "接口地址")}
-        <input
-          value={draft.url}
-          type="url"
-          spellCheck={false}
-          placeholder={
-            draft.protocol === "anthropic"
-              ? "https://api.anthropic.com"
-              : "https://api.openai.com/v1"
-          }
-          onChange={(e) =>
-            update({ url: e.target.value, unverified_tls_url: null }, null)
-          }
-        />
-      </label>
-      {warning && <small className="danger">{warning}</small>}
-      {draft.unverified_tls_url && (
-        <div className="row">
-          <small className="danger">
-            {t("Certificate verification off", "证书验证已关闭")}
-          </small>
-          <button
-            className="link"
-            onClick={() => update({ unverified_tls_url: null })}
-          >
-            {t("Enable verification", "启用验证")}
-          </button>
-        </div>
-      )}
-      <label>
-        {t("Model ID", "模型 ID")}
-        <input
-          value={draft.model}
-          spellCheck={false}
-          placeholder={
-            speech
-              ? "whisper-1"
-              : draft.protocol === "anthropic"
-                ? "claude-sonnet-4-6"
-                : "gpt-4.1-mini"
-          }
-          onChange={(e) => update({ model: e.target.value })}
-        />
-      </label>
-      <div className="keyField">
+      <div className="row profileIdentity">
         <label>
-          {t("API key", "API 密钥")}
+          {t("Profile name", "配置名称")}
           <input
-            type="password"
-            autoComplete="off"
-            value={key ?? ""}
-            placeholder={
-              original?.keyed && key === null
-                ? changedUrl
-                  ? t(
-                      "New endpoint · enter a new key",
-                      "地址已更改 · 请输入新密钥",
-                    )
-                  : t(
-                      "Saved securely · type to replace",
-                      "已安全存储 · 输入以替换",
-                    )
-                : original?.keyed && key === ""
-                  ? t("Key will be removed on save", "保存后将移除密钥")
-                  : t("Optional for keyless endpoints", "无需验证的接口可留空")
-            }
-            onChange={(e) => update({}, e.target.value || null)}
+            autoFocus
+            value={draft.name}
+            placeholder={t("Work", "工作")}
+            maxLength={80}
+            onChange={(e) => update({ name: e.target.value })}
           />
         </label>
-        {original?.keyed && (
-          <button
-            className="link"
-            onClick={() => update({}, key === "" ? null : "")}
-          >
-            {key === ""
-              ? t("Undo removal", "撤销移除")
-              : t("Remove key", "移除密钥")}
-          </button>
+        {!speech && (
+          <Picker
+            label={t("API format", "API 格式")}
+            showLabel
+            value={draft.protocol}
+            onChange={(protocol) => update({ protocol })}
+            options={[
+              ["openai", "OpenAI Chat Completions"],
+              ["anthropic", "Anthropic Messages"],
+            ]}
+          />
+        )}
+      </div>
+      <h3>{speech ? t("Transcription", "转写") : t("Generation", "生成")}</h3>
+      <div className="row profileIdentity">
+        <label>
+          {t("Model ID", "模型 ID")}
+          <input
+            value={draft.model}
+            spellCheck={false}
+            placeholder={
+              speech
+                ? "whisper-1"
+                : draft.protocol === "anthropic"
+                  ? "claude-sonnet-4-6"
+                  : "gpt-4.1-mini"
+            }
+            onChange={(e) => update({ model: e.target.value })}
+          />
+        </label>
+        {!speech && (
+          <Picker
+            label={t("Max output tokens", "最大输出令牌数")}
+            showLabel
+            value={
+              customTokens !== null
+                ? "custom"
+                : String(draft.max_output_tokens ?? "auto")
+            }
+            options={[
+              [
+                "auto",
+                draft.protocol === "anthropic"
+                  ? t("Default (4,096)", "默认（4,096）")
+                  : t("Auto (provider default)", "自动（服务商默认值）"),
+              ],
+              ...tokenPresets.map(
+                (n) => [String(n), n.toLocaleString()] as const,
+              ),
+              ["custom", t("Custom", "自定义")],
+            ]}
+            onChange={(choice) => {
+              setCustomTokens(choice === "custom" ? "" : null)
+              update({
+                max_output_tokens:
+                  choice === "auto" || choice === "custom"
+                    ? null
+                    : Number(choice),
+              })
+            }}
+          />
         )}
       </div>
       {speech ? (
@@ -593,75 +689,211 @@ export function Connection({
           </p>
         </>
       ) : (
-        <details>
-          <summary>
-            {t("Advanced", "高级")} ·{" "}
-            {draft.protocol === "anthropic"
-              ? "Anthropic Messages"
-              : "OpenAI Chat Completions"}
-          </summary>
-          <Picker
-            label={t("API format", "API 格式")}
-            showLabel
-            value={draft.protocol}
-            onChange={(protocol) => update({ protocol })}
-            options={[
-              ["openai", "OpenAI Chat Completions"],
-              ["anthropic", "Anthropic Messages"],
-            ]}
-          />
-        </details>
+        <>
+          {customTokens !== null && (
+            <label>
+              {t("Custom limit", "自定义上限")}
+              <input
+                autoFocus
+                inputMode="numeric"
+                placeholder="8192"
+                value={customTokens}
+                aria-invalid={invalidLimit}
+                onChange={(e) => {
+                  const text = e.target.value
+                  setCustomTokens(text)
+                  update({ max_output_tokens: Number(text) })
+                }}
+              />
+            </label>
+          )}
+          {invalidLimit ? (
+            <small role="alert" className="danger">
+              {t(
+                "Enter a positive whole number within your model’s limit.",
+                "请输入模型支持范围内的正整数。",
+              )}
+            </small>
+          ) : (
+            <small>
+              {t(
+                "Applies to Chat and AI notes. Your provider may enforce a lower limit.",
+                "适用于对话和 AI 笔记。服务商可能设置更低的上限。",
+              )}
+            </small>
+          )}
+          {draft.protocol === "openai" &&
+            draft.max_output_tokens !== null &&
+            !invalidLimit && (
+              <details>
+                <summary>{t("Advanced compatibility", "高级兼容设置")}</summary>
+                <Picker
+                  label={t("Output limit parameter", "输出上限参数")}
+                  showLabel
+                  value={
+                    draft.legacy_max_tokens
+                      ? "max_tokens"
+                      : "max_completion_tokens"
+                  }
+                  onChange={(field) =>
+                    update({ legacy_max_tokens: field === "max_tokens" })
+                  }
+                  options={[
+                    ["max_completion_tokens", "max_completion_tokens"],
+                    [
+                      "max_tokens",
+                      t("max_tokens (legacy)", "max_tokens（旧版）"),
+                    ],
+                  ]}
+                />
+              </details>
+            )}
+        </>
       )}
+      <h3>{t("Connection", "连接")}</h3>
+      <label>
+        {t("Base URL", "接口地址")}
+        <input
+          value={draft.url}
+          type="url"
+          spellCheck={false}
+          placeholder={
+            draft.protocol === "anthropic"
+              ? "https://api.anthropic.com"
+              : "https://api.openai.com/v1"
+          }
+          onChange={(e) =>
+            update({ url: e.target.value, unverified_tls_url: null }, null)
+          }
+        />
+      </label>
+      {warning && <small className="danger">{warning}</small>}
+      {draft.unverified_tls_url && (
+        <div className="row">
+          <small className="danger">
+            {t("Certificate verification off", "证书验证已关闭")}
+          </small>
+          <button
+            className="link"
+            onClick={() => update({ unverified_tls_url: null })}
+          >
+            {t("Enable verification", "启用验证")}
+          </button>
+        </div>
+      )}
+      <div className="keyField">
+        <label>
+          {t("API key", "API 密钥")}
+          <input
+            type={revealed ? "text" : "password"}
+            spellCheck={false}
+            autoCapitalize="none"
+            autoComplete="off"
+            value={key ?? ""}
+            placeholder={
+              original?.keyed && key === null
+                ? changedUrl
+                  ? t(
+                      "New endpoint · enter a new key",
+                      "地址已更改 · 请输入新密钥",
+                    )
+                  : t(
+                      "Saved securely · type to replace",
+                      "已安全存储 · 输入以替换",
+                    )
+                : original?.keyed && key === ""
+                  ? t("Key will be removed on save", "保存后将移除密钥")
+                  : t("Optional for keyless endpoints", "无需验证的接口可留空")
+            }
+            onChange={(e) => update({}, e.target.value || null)}
+          />
+        </label>
+        {key && (
+          <Icon
+            label={
+              revealed
+                ? t("Hide key", "隐藏密钥")
+                : t("Show entered key", "显示输入的密钥")
+            }
+            onClick={() => reveal(!revealed)}
+          >
+            {revealed ? <EyeOff /> : <Eye />}
+          </Icon>
+        )}
+        {original?.keyed && (
+          <button
+            className="link"
+            onClick={() => update({}, key === "" ? null : "")}
+          >
+            {key === ""
+              ? t("Undo removal", "撤销移除")
+              : t("Remove key", "移除密钥")}
+          </button>
+        )}
+      </div>
       <small>
         {speech
           ? t("Test sends a short sample clip.", "测试使用内置音频片段。")
           : t("Test sends a short prompt.", "测试使用简短提示词。")}{" "}
         {t("API usage may incur charges.", "可能产生 API 费用。")}
       </small>
-      {busy === "test" && (
-        <Progress label={t("Testing connection", "正在测试连接")} />
-      )}
-      {message.test ? (
-        <TestNotice
-          error={providerMessage(message.text, t)}
-          kind={kind}
-          config={draft}
-          onContinue={
-            message.test === "certificate"
-              ? () => void submit("continue")
-              : undefined
-          }
-        />
-      ) : (
-        message.text && (
-          <span role="status" className={message.error ? "danger" : "success"}>
-            {providerMessage(message.text, t)}
-          </span>
-        )
-      )}
-      <footer>
-        {editing && (
-          <button
-            className="plain danger"
-            onClick={() => void submit("delete")}
-          >
-            <Trash2 />
-            {t("Delete", "删除")}
-          </button>
-        )}
-        <button onClick={() => void back()}>{t("Cancel", "取消")}</button>
-        <button onClick={() => void submit("test")}>
-          {busy === "test"
-            ? t("Testing…", "测试中…")
-            : t("Test connection", "测试连接")}
-        </button>
-        <button className="primary" onClick={() => void submit("save")}>
-          {editing
-            ? t("Save changes", "保存更改")
-            : t("Save & use", "保存并使用")}
-        </button>
-      </footer>
       <PrivacyNotice kind={kind} />
+      <div className="profileActions">
+        {busy !== "test" && !message.test && !message.text && (
+          <LastTest result={tested} />
+        )}
+        {busy === "test" && (
+          <Progress label={t("Testing connection", "正在测试连接")} />
+        )}
+        {message.test ? (
+          <TestNotice
+            error={providerMessage(message.text, t)}
+            kind={kind}
+            config={draft}
+            onContinue={
+              message.test === "certificate"
+                ? () => void submit("continue")
+                : undefined
+            }
+          />
+        ) : (
+          message.text && (
+            <span
+              role="status"
+              className={message.error ? "danger" : "success"}
+            >
+              {providerMessage(message.text, t)}
+              {tested && !message.error && ` · ${tested.ms} ms`}
+            </span>
+          )
+        )}
+        <footer>
+          {editing && (
+            <button
+              className="plain danger"
+              onClick={() => void submit("delete")}
+            >
+              <Trash2 />
+              {t("Delete", "删除")}
+            </button>
+          )}
+          <button onClick={() => void back()}>{t("Cancel", "取消")}</button>
+          <button disabled={invalidLimit} onClick={() => void submit("test")}>
+            {busy === "test"
+              ? t("Testing…", "测试中…")
+              : t("Test connection", "测试连接")}
+          </button>
+          <button
+            className="primary"
+            disabled={invalidLimit}
+            onClick={() => void submit("save")}
+          >
+            {editing
+              ? t("Save changes", "保存更改")
+              : t("Save & use", "保存并使用")}
+          </button>
+        </footer>
+      </div>
     </fieldset>
   )
 }

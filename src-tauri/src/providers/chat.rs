@@ -54,47 +54,194 @@ fn payload(config: &Config, evidence: Value, history: &[Turn], question: &str) -
     let mut body = json!({"model":config.model,"stream":true,"messages":messages});
     if anthropic {
         body["system"] = INSTRUCTIONS.into();
-        body["max_tokens"] = 4096.into();
     }
     body
 }
 
 const CONTEXT_ERROR: &str = "The recording and conversation may exceed the model's context limit. Try a larger-context model or a new chat.";
 
-fn event(data: &str, anthropic: bool, emit: &mut impl FnMut(&str)) -> Result<bool> {
-    if data == "[DONE]" {
-        return Ok(true);
+const CLOSED: &str = "Connection closed before the reply finished.";
+const INTERRUPTED: &str = "The provider interrupted the reply.";
+const LIMIT: &str = "Reply reached the model output limit.";
+
+fn completion(v: &Value, anthropic: bool) -> Result<bool> {
+    if v.get("error").is_some_and(|e| !e.is_null()) || v["type"] == "error" {
+        return Err(INTERRUPTED.into());
     }
-    let v: Value = serde_json::from_str(data).map_err(|_| "Invalid chat stream.")?;
-    if v.get("error").is_some_and(|e| !e.is_null()) {
-        return Err("The provider interrupted the reply.".into());
-    }
-    if anthropic && v["type"] == "message_stop" {
-        return Ok(true);
-    }
-    if v.pointer("/choices/0/finish_reason")
-        .and_then(Value::as_str)
-        == Some("length")
-        || v.pointer("/delta/stop_reason").and_then(Value::as_str) == Some("max_tokens")
-    {
-        return Err("Reply reached the model output limit.".into());
-    }
-    let text = if anthropic {
-        v.pointer("/delta/text")
+    let reason = if anthropic {
+        v.pointer("/delta/stop_reason")
+            .or_else(|| v.get("stop_reason"))
     } else {
-        v.pointer("/choices/0/delta/content")
+        v.pointer("/choices/0/finish_reason")
     };
-    if let Some(s) = text.and_then(Value::as_str) {
-        emit(s);
+    match (anthropic, reason.and_then(Value::as_str)) {
+        (false, Some("stop")) | (true, Some("end_turn" | "stop_sequence")) => Ok(true),
+        (_, Some("length" | "max_tokens")) => Err(LIMIT.into()),
+        (_, Some("model_context_window_exceeded")) => Err(CONTEXT_ERROR.into()),
+        (_, None | Some("")) => Ok(anthropic && v["type"] == "message_stop"),
+        // Filtering, tool requests and unknown finish reasons aren't complete replies.
+        _ => Err(INTERRUPTED.into()),
     }
-    Ok(false)
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", content = "text", rename_all = "lowercase")]
+pub enum ChatDelta {
+    Start,
+    Thinking(String),
+    Answer(String),
+}
+
+fn emit_fields(v: &Value, emit: &mut impl FnMut(ChatDelta)) {
+    // Only provider-visible text. Ignore encrypted/redacted blocks and signatures.
+    if let Some(text) = ["reasoning_content", "reasoning", "thinking"]
+        .iter()
+        .filter_map(|key| v[*key].as_str())
+        .find(|s| !s.is_empty())
+    {
+        emit(ChatDelta::Thinking(text.into()));
+    }
+    if let Some(text) = v["content"].as_str().or_else(|| v["text"].as_str()) {
+        if !text.is_empty() {
+            emit(ChatDelta::Answer(text.into()));
+        }
+    }
+}
+
+// Some local models put a leading <think> block in the answer itself.
+// Hold only possible delimiters across chunks. Literal tags later in prose stay intact.
+#[derive(Default)]
+enum Content {
+    #[default]
+    Start,
+    Opening(String),
+    Thinking(String),
+    Answer,
+}
+
+impl Content {
+    fn push(&mut self, text: String, emit: &mut impl FnMut(ChatDelta)) {
+        const OPEN: &str = "<think>";
+        const CLOSE: &str = "</think>";
+        match self {
+            Self::Start | Self::Opening(_) => {
+                let mut pending = match std::mem::take(self) {
+                    Self::Opening(s) => s,
+                    _ => String::new(),
+                };
+                pending.push_str(&text);
+                let trimmed = pending.trim_start();
+                if let Some(rest) = trimmed.strip_prefix(OPEN) {
+                    *self = Self::Thinking(String::new());
+                    self.push(rest.to_owned(), emit);
+                } else if OPEN.starts_with(trimmed) {
+                    *self = Self::Opening(pending);
+                } else {
+                    *self = Self::Answer;
+                    emit(ChatDelta::Answer(pending));
+                }
+            }
+            Self::Thinking(pending) => {
+                pending.push_str(&text);
+                if let Some((thought, answer)) = pending.split_once(CLOSE) {
+                    emit(ChatDelta::Thinking(thought.into()));
+                    emit(ChatDelta::Answer(answer.trim_start().into()));
+                    *self = Self::Answer;
+                } else {
+                    let cut = pending
+                        .rfind('<')
+                        .filter(|&i| CLOSE.starts_with(&pending[i..]))
+                        .unwrap_or(pending.len());
+                    if cut > 0 {
+                        emit(ChatDelta::Thinking(pending.drain(..cut).collect()));
+                    }
+                }
+            }
+            Self::Answer => emit(ChatDelta::Answer(text)),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ChatStream {
+    line: Vec<u8>,
+    data: String,
+    anthropic: bool,
+}
+
+impl ChatStream {
+    fn push(&mut self, bytes: &[u8], emit: &mut impl FnMut(ChatDelta)) -> Result<bool> {
+        for part in bytes.split_inclusive(|b| *b == b'\n') {
+            self.line.extend_from_slice(part);
+            if !part.ends_with(b"\n") {
+                continue;
+            }
+            let line = std::str::from_utf8(&self.line)
+                .map_err(|_| "Invalid stream encoding.")?
+                .trim_end_matches(['\r', '\n']);
+            if let Some(value) = line.strip_prefix("data:") {
+                self.data.push_str(value.trim_start());
+                self.data.push('\n');
+            } else if line.is_empty() && !self.data.is_empty() {
+                let data = self.data.trim();
+                if data == "[DONE]" {
+                    return Ok(true);
+                }
+                if !data.is_empty() {
+                    let v: Value =
+                        serde_json::from_str(data).map_err(|_| "Invalid chat stream.")?;
+                    // A terminal event may contain the last tokens, even on truncation.
+                    if self.anthropic {
+                        if v["type"] == "content_block_start" {
+                            emit_fields(&v["content_block"], emit);
+                        } else {
+                            emit_fields(&v["delta"], emit);
+                        }
+                    } else {
+                        emit_fields(&v["choices"][0]["delta"], emit);
+                    }
+                    if completion(&v, self.anthropic)? {
+                        return Ok(true);
+                    }
+                }
+                self.data.clear();
+            }
+            self.line.clear();
+        }
+        Ok(false)
+    }
+
+    fn finish(&mut self, emit: &mut impl FnMut(ChatDelta)) -> Result<()> {
+        // Some gateways omit the final line break or the blank event separator.
+        if self.push(b"\n\n", emit)? {
+            Ok(())
+        } else {
+            Err(CLOSED.into())
+        }
+    }
 }
 
 impl Api {
-    async fn stream_chat(&self, body: Value, mut emit: impl FnMut(&str)) -> Result<()> {
+    async fn stream_chat(&self, body: Value, mut emit: impl FnMut(ChatDelta)) -> Result<()> {
+        let mut content = Content::default();
+        let result = self
+            .read_chat(body, |delta| match delta {
+                ChatDelta::Answer(text) => content.push(text, &mut emit),
+                other => emit(other),
+            })
+            .await;
+        match content {
+            Content::Opening(text) => emit(ChatDelta::Answer(text)),
+            Content::Thinking(text) => emit(ChatDelta::Thinking(text)),
+            _ => {}
+        }
+        result
+    }
+
+    async fn read_chat(&self, body: Value, mut emit: impl FnMut(ChatDelta)) -> Result<()> {
         let _permit = self.slots.acquire().await.map_err(err)?;
         let anthropic = self.config.protocol == "anthropic";
-        let request = self.llm_request(&body);
+        let request = self.llm_request(body);
         let mut response = self.request(request).await.map_err(network_error)?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
@@ -125,39 +272,40 @@ impl Api {
             .is_some_and(|t| t.starts_with("application/json"))
         {
             let v = self.decode(response).await?;
-            emit(reply_text(&v, anthropic)?);
-            return Ok(());
-        }
-        // Buffer bytes through event boundaries. UTF-8 and CRLF can span HTTP chunks.
-        let mut pending = Vec::new();
-        let mut data = String::new();
-        while let Some(chunk) = response.chunk().await.map_err(network_error)? {
-            pending.extend_from_slice(&chunk);
-            let mut start = 0;
-            for (i, b) in pending.iter().enumerate() {
-                if *b != b'\n' {
-                    continue;
+            if anthropic {
+                if let Some(blocks) = v["content"].as_array() {
+                    for block in blocks {
+                        emit_fields(block, &mut emit);
+                    }
                 }
-                let line = std::str::from_utf8(&pending[start..i])
-                    .map_err(|_| "Invalid stream encoding.")?
-                    .trim_end_matches('\r');
-                start = i + 1;
-                if line.is_empty() && !data.is_empty() {
-                    if event(data.trim(), anthropic, &mut emit)? {
+            } else {
+                emit_fields(&v["choices"][0]["message"], &mut emit);
+            }
+            return completion(&v, anthropic).map(|_| ());
+        }
+        let mut stream = ChatStream {
+            anthropic,
+            ..Default::default()
+        };
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if stream.push(&chunk, &mut emit)? {
                         return Ok(());
                     }
-                    data.clear();
-                } else if let Some(value) = line.strip_prefix("data:") {
-                    data.push_str(value.trim_start());
-                    data.push('\n');
+                }
+                Ok(None) => return stream.finish(&mut emit),
+                Err(error) => {
+                    // Recover an unterminated final event without treating a bare disconnect as success.
+                    return match stream.finish(&mut emit) {
+                        Err(reason) if reason == CLOSED && error.is_timeout() => {
+                            Err(network_error(error))
+                        }
+                        result => result,
+                    };
                 }
             }
-            pending.drain(..start);
         }
-        if !data.is_empty() && event(data.trim(), anthropic, &mut emit)? {
-            return Ok(());
-        }
-        Err("Connection closed before the reply finished.".into())
     }
 }
 
@@ -172,7 +320,7 @@ pub struct Ask {
 }
 
 #[tauri::command]
-pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<String>) -> Result<()> {
+pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>) -> Result<()> {
     let Ask {
         id,
         thread,
@@ -190,7 +338,7 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<String>) ->
     if active != &profile {
         return Err("Active profile changed. Review the destination and try again.".into());
     }
-    let api = Api::new("llm", active.clone(), None)?;
+    let api = Api::new(&db.credentials, "llm", active.clone(), None)?;
     let record = db.get(&id)?;
     let stamp = revision(&record)?;
     let history = if thread.is_empty() {
@@ -205,24 +353,27 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<String>) ->
         Active {
             thread,
             request: request.clone(),
+            retry,
             token: token.clone(),
         },
         question,
         &active.model,
         &stamp,
-        retry.as_deref(),
     )?;
     // Signal that the thread and its cancellation handle are ready.
-    let _ = delta.send(String::new());
+    let _ = delta.send(ChatDelta::Start);
+    let mut thinking = String::new();
     let mut answer = String::new();
     let result = tokio::select! {
         biased;
         _ = token.cancelled() => Ok(()),
-        result = api.stream_chat(body, |text| {
-            if !text.is_empty() {
-                answer.push_str(text);
-                let _ = delta.send(text.into());
+        result = api.stream_chat(body, |chunk| {
+            match &chunk {
+                ChatDelta::Thinking(text) => thinking.push_str(text),
+                ChatDelta::Answer(text) => answer.push_str(text),
+                ChatDelta::Start => return,
             }
+            let _ = delta.send(chunk);
         }) => result,
     };
     let result = result.and_then(|_| {
@@ -232,7 +383,7 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<String>) ->
             Ok(())
         }
     });
-    db.finish_turn(&id, &request, &answer, result)
+    db.finish_turn(&id, &request, &answer, &thinking, result)
 }
 
 #[tauri::command]
@@ -307,6 +458,7 @@ mod tests {
             }
             let active = Active {
                 request: i.to_string(),
+                retry: None,
                 thread: if i == 0 {
                     String::new()
                 } else {
@@ -314,19 +466,20 @@ mod tests {
                 },
                 token: CancellationToken::new(),
             };
-            db.start_turn(&r.id, active, "When?", "demo", &revision(&r).unwrap(), None)
+            db.start_turn(&r.id, active, "When?", "demo", &revision(&r).unwrap())
                 .unwrap();
             let status = if i == 1 {
                 Err("network".into())
             } else {
                 Ok(())
             };
-            db.finish_turn(&r.id, &i.to_string(), answer, status)
+            db.finish_turn(&r.id, &i.to_string(), answer, "reasoning only", status)
                 .unwrap();
         }
         let turns = db.turns(&r.id, &thread, &revision(&r).unwrap()).unwrap();
         let body = payload(&Config::default(), sources(&r).unwrap(), &turns, "Who?").to_string();
         for excluded in [
+            "reasoning only",
             "old answer",
             "failed answer",
             "private.wav",
@@ -336,6 +489,84 @@ mod tests {
             assert!(!body.contains(excluded));
         }
         assert!(body.contains("current answer") && body.contains("Ship Saturday"));
+    }
+
+    #[test]
+    fn stream_endings_keep_final_text_and_require_completion() {
+        fn parse(input: &str, anthropic: bool) -> (String, Result<()>) {
+            let mut stream = ChatStream {
+                anthropic,
+                ..Default::default()
+            };
+            let mut text = String::new();
+            let result = (|| {
+                let mut emit = |chunk| {
+                    if let ChatDelta::Answer(s) = chunk {
+                        text.push_str(&s)
+                    }
+                };
+                for chunk in input.as_bytes().chunks(1) {
+                    if stream.push(chunk, &mut emit)? {
+                        return Ok(());
+                    }
+                }
+                stream.finish(&mut emit)
+            })();
+            (text, result)
+        }
+        let partial = r#"data: {"choices":[{"delta":{"content":"你好"}}]}"#;
+        assert_eq!(parse(partial, false), ("你好".into(), Err(CLOSED.into())));
+        for ending in [
+            "data: [DONE]",
+            r#"data: {"choices":[{"finish_reason":"stop"}]}"#,
+        ] {
+            assert_eq!(
+                parse(&format!("{partial}\r\n\r\n{ending}"), false),
+                ("你好".into(), Ok(()))
+            );
+        }
+        for (reason, expected) in [
+            ("stop", Ok(())),
+            ("length", Err(LIMIT.into())),
+            ("content_filter", Err(INTERRUPTED.into())),
+        ] {
+            let event = json!({"choices":[{"delta":{"content":"last"},"finish_reason":reason}]});
+            assert_eq!(
+                parse(&format!("data: {event}"), false),
+                ("last".into(), expected)
+            );
+        }
+        for (reason, expected) in [
+            ("end_turn", Ok(())),
+            ("stop_sequence", Ok(())),
+            ("max_tokens", Err(LIMIT.into())),
+        ] {
+            let end = json!({"type":"message_delta","delta":{"stop_reason":reason}});
+            let data = format!("data: {{\"delta\":{{\"text\":\"last\"}}}}\n\ndata: {end}");
+            assert_eq!(parse(&data, true), ("last".into(), expected));
+        }
+        assert_eq!(
+            parse(&format!("{partial}\n\ndata: {{\"error\":{{}}}}"), false),
+            ("你好".into(), Err(INTERRUPTED.into()))
+        );
+        assert!(parse("data: {\"choices\":", false).1.is_err());
+        assert!(parse(": ping\n\n", false).1.is_err());
+    }
+
+    #[test]
+    fn split_thinking_tags_do_not_leak_into_the_answer() {
+        let mut content = Content::default();
+        let mut answer = String::new();
+        let mut thinking = String::new();
+        for chunk in [" <thi", "nk>考虑", " 1 < 2</th", "ink>Yes", " <think>"] {
+            content.push(chunk.into(), &mut |delta| match delta {
+                ChatDelta::Thinking(s) => thinking.push_str(&s),
+                ChatDelta::Answer(s) => answer.push_str(&s),
+                ChatDelta::Start => unreachable!(),
+            });
+        }
+        assert_eq!(thinking, "考虑 1 < 2");
+        assert_eq!(answer, "Yes <think>");
     }
 
     #[tokio::test]
@@ -348,7 +579,7 @@ mod tests {
                 model: "test".into(),
                 ..Default::default()
             };
-            let api = Api::new("llm", config.clone(), None).unwrap();
+            let api = Api::new(&Default::default(), "llm", config.clone(), None).unwrap();
             let anthropic = protocol == "anthropic";
             let provider = std::thread::spawn(move || {
                 let (mut stream, _) = server.accept().unwrap();
@@ -381,6 +612,12 @@ mod tests {
                     return;
                 }
                 write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").unwrap();
+                let thought = if anthropic {
+                    json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Review","signature":"ignored"}})
+                } else {
+                    json!({"choices":[{"delta":{"reasoning_content":"Review"}}]})
+                };
+                write!(stream, "data: {thought}\n\n").unwrap();
                 for text in ["你好", " [[T1]]"] {
                     let v = if anthropic {
                         json!({"type":"content_block_delta","delta":{"text":text}})
@@ -403,12 +640,20 @@ mod tests {
                 "Question",
             );
             let mut answer = String::new();
-            let result = api.stream_chat(body, |s| answer.push_str(s)).await;
+            let mut thinking = String::new();
+            let result = api
+                .stream_chat(body, |chunk| match chunk {
+                    ChatDelta::Answer(s) => answer.push_str(&s),
+                    ChatDelta::Thinking(s) => thinking.push_str(&s),
+                    ChatDelta::Start => unreachable!(),
+                })
+                .await;
             provider.join().unwrap();
             if protocol == "limit" {
                 assert_eq!(result.unwrap_err(), CONTEXT_ERROR);
             } else {
                 result.unwrap();
+                assert_eq!(thinking, "Review");
                 assert_eq!(answer, "你好 [[T1]]");
             }
         }

@@ -2,7 +2,7 @@ import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { FolderOpen, RotateCcw } from "lucide-react"
-import { call, useText } from "./api"
+import { call, clock, useText } from "./api"
 
 export function useDataFolder() {
   return useQuery({
@@ -38,6 +38,22 @@ export function FolderSettings({
 }) {
   const t = useText()
   const { data: folder } = useDataFolder()
+  const stats = useQuery({
+    queryKey: ["storage-info"],
+    queryFn: () => call("storage_info"),
+    refetchOnWindowFocus: true,
+  })
+  const { data: recordings } = useQuery({
+    queryKey: ["library"],
+    queryFn: () => call("library"),
+    enabled: !!folder && !folder.error,
+    staleTime: Infinity,
+  })
+  const seconds = recordings?.reduce(
+    (total, item) => total + item.audio.duration,
+    0,
+  )
+  const bytes = stats.data?.bytes
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   if (!folder) return null
@@ -69,7 +85,7 @@ export function FolderSettings({
         ))
       )
         return
-      await call("switch_data_folder", { path: next })
+      await call("switch_data_folder", { path: next, create: !destination })
     } catch (e) {
       setError(String(e))
     } finally {
@@ -93,18 +109,40 @@ export function FolderSettings({
               : t("Data folder", "数据文件夹")}
           </strong>
           <p>{path}</p>
+          {!startupError && recordings && seconds !== undefined && (
+            <small>
+              {t(
+                recordings.length === 1
+                  ? "1 recording"
+                  : `${recordings.length} recordings`,
+                `${recordings.length} 条录音`,
+              )}
+              {" · "}
+              {clock(seconds)}
+              {bytes != null &&
+                " · " +
+                  (bytes >= 1e9
+                    ? (bytes / 1e9).toFixed(2) + " GB"
+                    : (bytes / 1e6).toFixed(1) + " MB")}
+            </small>
+          )}
         </div>
+        {!startupError && (
+          <button
+            onClick={() =>
+              void call("open_destination", { destination: "folder" }).catch(
+                (e) => setError(String(e)),
+              )
+            }
+          >
+            {t("Open folder", "打开文件夹")}
+          </button>
+        )}
       </div>
       <p>
         {t(
-          "Each folder has its own recordings, transcripts, notes, chats and settings. Choose an empty folder to start fresh or open a Finch library you trust.",
-          "每个文件夹都有独立的录音、转写、笔记、对话和设置。请选择空文件夹新建录音库，或打开你信任的 Finch 录音库。",
-        )}
-      </p>
-      <p>
-        {t(
-          "Switching restarts Finch. Files stay in their original folders. API keys and your voiceprint stay in the system credential store.",
-          "切换后 Finch 将重启。文件保留在原文件夹，API 密钥和个人声纹仍保存在系统凭据库中。",
+          "Choose an empty folder or a trusted Finch library. Switching restarts Finch and leaves all files in place.",
+          "请选择空文件夹或可信的 Finch 录音库。切换时 Finch 将重启，文件保留在原处。",
         )}
       </p>
       {blocked && (
@@ -145,6 +183,29 @@ export function FolderSettings({
           </button>
         )}
       </div>
+      {stats.data && stats.data.recent.length > 0 && (
+        <div className="recentLibraries">
+          <h3>{t("Recent libraries", "最近使用的录音库")}</h3>
+          {stats.data.recent.map(([location, available]) => (
+            <div key={location}>
+              <div>
+                <strong>{location.split(/[\\/]/).pop()}</strong>
+                <p title={location}>{location}</p>
+              </div>
+              {available ? (
+                <button
+                  disabled={busy || blocked}
+                  onClick={() => void choose(location)}
+                >
+                  {t("Switch", "切换")}
+                </button>
+              ) : (
+                <small>{t("Unavailable", "不可用")}</small>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

@@ -20,7 +20,7 @@ Rust checks that the profile supplied by the UI still matches the active saved p
 
 ## Storage and recovery
 
-The default library lives in Tauri’s application data directory for `com.cyborgoat.finch`. A small `data-folder.json` file there records the [selected library](quickstart.md#choose-a-data-folder). Switching validates the destination and restarts Finch. Each library holds an exclusive file lock during use. On open, Finch removes abandoned `finch-preview-<uuid>.wav` files in its staging folder. Older previews without this prefix are left alone.
+The default library lives in Tauri’s application data directory for `com.cyborgoat.finch`. A small `data-folder.json` file there records the [selected library](quickstart.md#choose-a-data-folder). A separate `recent-libraries.json` stores up to five previous custom library paths. Switching validates the destination and restarts Finch. Each library holds an exclusive file lock during use. On open, Finch removes abandoned `finch-preview-<uuid>.wav` files in its staging folder. Older previews without this prefix are left alone.
 
 The local `library.sqlite` database contains seven tables.
 
@@ -29,7 +29,7 @@ The local `library.sqlite` database contains seven tables.
 | `prefs` | Appearance, language and note preferences, custom templates and ordered speech and language model profile lists. The first entry in each list is active. |
 | `library` | Recording metadata, audio reference, saved transcript, notes and latest job. A failed run preserves the saved result. |
 | `chat_threads` | Named conversations owned by a recording |
-| `chat_messages` | Question and answer pairs with inline source identifiers, source digest, model, time and completion status |
+| `chat_messages` | Question and answer pairs with separate provider-supplied thinking, inline source identifiers, source digest, model, time and completion status |
 | `history` | Finished job snapshots, including available [timings](performance.md). Deleting a recording clears its history. |
 | `analysis` | Local speaker turns keyed by recording, audio revision, model manifest, analysis shift, matching preference, display name and language. Renames update cached labels. Replacing or removing a voiceprint invalidates the cache. |
 | `chunks` | Completed transcript fragments for interrupted jobs. A retry checks the audio revision, model and profile configuration, local labeling, part count and time boundaries before reuse. A successful speech job clears its checkpoints. |
@@ -40,7 +40,7 @@ Replacing audio or deleting a recording clears both processing caches. Treat the
 
 The bundled speaker models run through a statically linked sherpa-onnx runtime. The diarizer uses half the available parallelism, limited to one through four threads. Fast and Precise use window shift ratios of 0.3 and 0.1 respectively. Idle engines are released after about 15 minutes. See [speaker analysis and model upgrades](diarization.md).
 
-API keys and the optional model-tagged personal embedding use macOS Keychain or Windows Credential Manager. Rust checks the saved URL before reusing a key. Loopback endpoints bypass system proxies. Speech requests carry WAV audio. AI note requests use the saved transcript, relevant preferences and the selected built-in or custom template. See [API setup](quickstart.md) and [voiceprint privacy](voiceprint-profiles.md).
+API keys and the optional model-tagged personal embedding use macOS Keychain or Windows Credential Manager. Rust checks the saved URL before reusing a key. The open library caches authorized API keys in memory by category, profile, URL and credential ID. Replacing or removing a key evicts the old entry. Unsaved test keys never enter this cache. Loopback endpoints bypass system proxies. Speech requests carry WAV audio. AI note requests use the saved transcript, relevant preferences and the selected built-in or custom template. See [API setup](quickstart.md) and [voiceprint privacy](voiceprint-profiles.md).
 
 ## Recording chat
 
@@ -48,4 +48,4 @@ The webview stores the ordered list of open chat IDs and active ID in local stor
 
 Model settings describe the data sent to each service. The composer shows the active destination. Rust checks the active profile and loads the saved transcript, nonempty notes and current conversation from SQLite. Only completed turns from the current source revision accompany the question. The model receives no audio. A SHA-256 digest of the audio identity, transcript and notes prevents old references from resolving against changed material.
 
-One request per recording can stream through its own Tauri channel. Chat cancellation is independent of transcription and note generation. Stopped replies retain partial text. On startup, unfinished questions are marked interrupted and can be retried. Deleting a recording cascades to its chats and messages.
+One request per recording can stream through its own Tauri channel. Typed events separate the start signal, thinking and answer text. Finch recognizes OpenAI-compatible reasoning fields, Anthropic thinking blocks and leading `<think>` tags. Only the question and answer enter future conversation history sent to the model. Chat cancellation is independent of transcription and note generation. The stream reader processes the last buffered event even without a trailing newline. It accepts explicit successful stop reasons or a stream terminator. A disconnect alone leaves an incomplete reply. Retrying keeps the previous partial answer until a complete replacement commits. Stopped replies retain partial text. On startup, unfinished questions are marked interrupted and can be retried. Deleting a recording cascades to its chats and messages.

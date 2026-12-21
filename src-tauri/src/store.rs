@@ -115,6 +115,8 @@ pub struct Config {
     pub url: String,
     pub unverified_tls_url: Option<String>,
     pub model: String,
+    pub max_output_tokens: Option<std::num::NonZeroU32>,
+    pub legacy_max_tokens: bool,
     pub keyed: bool,
     pub format: String,
 }
@@ -220,6 +222,7 @@ pub struct Store {
     pub staging: PathBuf,
     db: Mutex<Connection>,
     _library_lock: std::fs::File,
+    pub credentials: crate::profiles::Credentials,
     pub chats: Mutex<HashMap<String, chat::Active>>,
     pub tasks: Mutex<HashMap<String, CancellationToken>>,
 }
@@ -254,6 +257,7 @@ impl Store {
         chat::migrate(&conn)?;
         Ok(Self {
             staging,
+            credentials: Default::default(),
             chats: Mutex::default(),
             root,
             db: Mutex::new(conn),

@@ -1,3 +1,4 @@
+import { MarkdownContent } from "@/components/documents/MarkdownContent"
 import { Templates } from "./Templates"
 import { useState, useEffect, useCallback, useRef } from "react"
 import {
@@ -6,7 +7,7 @@ import {
   Trash2,
   LayoutTemplate,
   ArrowLeft,
-  Check,
+  Eye,
   Download,
   Ellipsis,
   FileText,
@@ -23,6 +24,7 @@ import {
   connectionWarning,
   call,
   client,
+  mod,
   useText,
   report,
 } from "./api"
@@ -36,6 +38,9 @@ function LoadingNote() {
 
 const Editor = lazyPanel(
   async () => {
+    // Lexical registers language modules against the Prism global on import.
+    const { default: prism } = await import("prismjs")
+    prism.manual = true
     const { InitializedMDXEditor } =
       await import("@/components/documents/MdxEditorCore")
     return { default: InitializedMDXEditor }
@@ -64,9 +69,9 @@ export function blankNotePage(r: RecordingData, untitled: string): NotesPage {
   let title = untitled
   for (let i = 2; used.has(title); i++) title = `${untitled} ${i}`
   return {
-    mode: "note-edit",
+    mode: "note",
     noteId: "",
-    blank: { id: "", title, model: "", body: "" },
+    initial: { id: "", title, model: "", body: "" },
   }
 }
 
@@ -131,8 +136,7 @@ export type NotesPage =
         previousIds: Set<string>
       }
     }
-  | { mode: "note-view"; noteId: string }
-  | { mode: "note-edit"; noteId: string; blank?: Note }
+  | { mode: "note"; noteId: string; initial?: Note; fromChat?: boolean }
 
 function preview(markdown: string) {
   return markdown
@@ -160,6 +164,8 @@ export function Notes({
   settings,
   exportNote,
   editor,
+  saveCurrent,
+  backToChat,
 }: {
   r: RecordingData
   prefs: Settings
@@ -171,12 +177,21 @@ export function Notes({
   settings: () => void
   exportNote: () => void
   editor: ReturnType<typeof useDraft>
+  saveCurrent: () => Promise<boolean>
+  backToChat: () => void
 }) {
   const t = useText()
   const [dialog, setDialog] = useState<"new" | "templates">()
   const titleInput = useRef<HTMLInputElement>(null)
   const { draft, change, saving, failed } = editor
-  const editing = page.mode === "note-edit"
+  // Keep the editing instance mounted during preview so undo history stays intact.
+  const [mode, setMode] = useState<"read" | "edit" | "preview">(
+    page.mode === "note" && !page.noteId ? "edit" : "read",
+  )
+  const editing = mode === "edit"
+  const scroll = useRef<HTMLDivElement>(null)
+  const selection = useRef<Range | null>(null)
+  const isDocument = page.mode === "note"
   const current =
     draft?.record === r.id && draft.note.id === note?.id ? draft.note : note
   const untitled = t("Untitled note", "无标题笔记")
@@ -184,7 +199,52 @@ export function Notes({
   const llm = activeProfile(prefs.llm)?.profile
 
   useEffect(() => {
-    if (editing) titleInput.current?.select()
+    if (!isDocument) return
+    titleInput.current?.select()
+    function rememberCaret() {
+      const selected = window.getSelection()
+      if (!selected?.rangeCount) return
+      const range = selected.getRangeAt(0)
+      if (
+        scroll.current
+          ?.querySelector(".noteInput")
+          ?.contains(range.commonAncestorContainer)
+      )
+        selection.current = range.cloneRange()
+    }
+    function shortcut(e: KeyboardEvent) {
+      if (
+        !(e.metaKey || e.ctrlKey) ||
+        !e.shiftKey ||
+        e.key.toLowerCase() !== "e" ||
+        e.isComposing ||
+        document.querySelector("dialog[open]")
+      )
+        return
+      e.preventDefault()
+      if (!e.repeat) setMode((value) => (value === "edit" ? "preview" : "edit"))
+    }
+    document.addEventListener("selectionchange", rememberCaret)
+    window.addEventListener("keydown", shortcut, true)
+    return () => {
+      document.removeEventListener("selectionchange", rememberCaret)
+      window.removeEventListener("keydown", shortcut, true)
+    }
+  }, [isDocument])
+
+  useEffect(() => {
+    const range = selection.current
+    if (
+      !editing ||
+      !range?.commonAncestorContainer.isConnected ||
+      !scroll.current
+    )
+      return
+    const position = scroll.current.scrollTop
+    const selected = window.getSelection()
+    selected?.removeAllRanges()
+    selected?.addRange(range)
+    scroll.current.scrollTop = position
   }, [editing])
 
   async function remove() {
@@ -208,113 +268,137 @@ export function Notes({
     const update = (patch: Partial<Note>) => {
       change({ record: r.id, note: { ...current, ...patch } })
     }
+    const imported = page.fromChat && !current.id
+    const canSave =
+      !saving && (imported || (draft && (!prefs.autosave || failed)))
+    const status = saving
+      ? t("Saving…", "正在保存…")
+      : failed
+        ? t("Save failed", "保存失败")
+        : draft || imported
+          ? t("Unsaved changes", "未保存")
+          : current.id
+            ? t("Saved", "已保存")
+            : t("New note", "新建笔记")
+    const back = page.fromChat
+      ? t("Back to Chat", "返回对话")
+      : t("All notes", "全部笔记")
     return (
       <section className={editing ? "notes writing" : "notes reading"}>
-        <header>
+        <header className="documentBar">
           <button
             className="plain backNotes"
-            onClick={() => void navigate({ mode: "notes-grid" })}
+            title={back}
+            aria-label={back}
+            onClick={
+              page.fromChat
+                ? backToChat
+                : () => void navigate({ mode: "notes-grid" })
+            }
           >
             <ArrowLeft />
-            {t("All notes", "全部笔记")}
+            <span>
+              {page.fromChat ? t("Chat", "对话") : t("Notes", "笔记")}
+            </span>
           </button>
           {editing ? (
-            <>
-              <small role="status">
-                {saving
-                  ? t("Saving…", "正在保存…")
-                  : failed
-                    ? t("Save failed", "保存失败")
-                    : draft
-                      ? t("Unsaved changes", "未保存")
-                      : current.id
-                        ? t("Saved", "已保存")
-                        : t("New note", "新建笔记")}
-              </small>
-              {draft && (!prefs.autosave || failed) && (
-                <button disabled={saving} onClick={() => void editor.persist()}>
-                  {failed ? t("Retry save", "重试保存") : t("Save", "保存")}
-                </button>
-              )}
-              <button
-                className="primary"
-                onClick={() =>
-                  void navigate({ mode: "note-view", noteId: current.id })
-                }
-              >
-                <Check />
-                {t("Done", "完成")}
-              </button>
-            </>
+            <input
+              ref={titleInput}
+              className="noteTitle"
+              aria-label={t("Note title", "笔记标题")}
+              placeholder={untitled}
+              value={current.title}
+              onChange={(e) => update({ title: e.target.value })}
+            />
           ) : (
-            <>
-              <button
-                onClick={() =>
-                  void navigate({ mode: "note-edit", noteId: current.id })
-                }
-              >
-                <Pencil />
-                {t("Edit", "编辑")}
-              </button>
-              <Menu label={t("Note actions", "笔记操作")} icon={<Ellipsis />}>
-                <button onClick={exportNote}>
-                  <Download />
-                  {t("Export Markdown", "导出 Markdown")}
-                </button>
-                <button
-                  className="danger"
-                  onClick={() => void remove().catch(report)}
-                >
-                  <Trash2 />
-                  {t("Delete note", "删除笔记")}
-                </button>
-              </Menu>
-            </>
+            <h1 className="noteTitle" title={current.title}>
+              {current.title.trim() || untitled}
+            </h1>
           )}
+          <small role="status" className={failed ? "danger" : undefined}>
+            {status}
+          </small>
+          {canSave && (
+            <button className="link" onClick={() => void saveCurrent()}>
+              {failed ? t("Retry save", "重试保存") : t("Save", "保存")}
+            </button>
+          )}
+          <div
+            className="noteModes"
+            role="group"
+            aria-label={t("Note mode", "笔记模式")}
+            title={
+              t("Toggle Edit / View", "切换编辑与阅读") +
+              " · " +
+              mod +
+              "Shift+E"
+            }
+          >
+            <button aria-pressed={editing} onClick={() => setMode("edit")}>
+              <Pencil />
+              {t("Edit", "编辑")}
+            </button>
+            <button
+              aria-pressed={!editing}
+              onClick={() => {
+                if (editing) setMode("preview")
+              }}
+            >
+              <Eye />
+              {t("View", "阅读")}
+            </button>
+          </div>
+          <Menu label={t("Note actions", "笔记操作")} icon={<Ellipsis />}>
+            <button
+              disabled={!current.id || !!draft || saving}
+              onClick={exportNote}
+            >
+              <Download />
+              {t("Export Markdown", "导出 Markdown")}
+            </button>
+            <button
+              disabled={!current.id || !!draft || saving}
+              className="danger"
+              onClick={() => void remove().catch(report)}
+            >
+              <Trash2 />
+              {t("Delete note", "删除笔记")}
+            </button>
+          </Menu>
         </header>
-        <div className="noteScroll" key={page.mode}>
-          <article className="notePage">
-            {editing ? (
-              <input
-                ref={titleInput}
-                className="noteTitle"
-                aria-label={t("Note title", "笔记标题")}
-                placeholder={untitled}
-                value={current.title}
-                onChange={(e) => update({ title: e.target.value })}
-              />
-            ) : (
-              <h1 className="noteTitle">{current.title.trim() || untitled}</h1>
+        <div className="noteScroll" ref={scroll}>
+          <article className="notePage editor">
+            {mode !== "read" && (
+              <div className="noteInput" hidden={!editing}>
+                <Editor
+                  markdown={current.body}
+                  placeholder={t("Write a note…", "记录想法…")}
+                  onChange={(body, initial) => {
+                    if (
+                      editing &&
+                      !initial &&
+                      body !== current.body &&
+                      (current.id || current.body || body.trim())
+                    )
+                      update({ body })
+                  }}
+                  contentEditableClassName="prose"
+                />
+              </div>
             )}
-            <div className="editor">
-              {!editing && !current.body.trim() ? (
+            {!editing &&
+              (current.body.trim() ? (
+                <div className="prose notePreview">
+                  <MarkdownContent>{current.body}</MarkdownContent>
+                </div>
+              ) : (
                 <p>
                   {t(
                     "This note is empty. Choose Edit to start writing.",
                     "这篇笔记是空的，点击编辑开始记录。",
                   )}
                 </p>
-              ) : (
-                <Editor
-                  markdown={current.body}
-                  readOnly={!editing}
-                  placeholder={editing ? t("Write a note…", "记录想法…") : ""}
-                  onChange={
-                    editing
-                      ? (body, initial) => {
-                          if (
-                            !initial &&
-                            body !== current.body &&
-                            (current.id || current.body || body.trim())
-                          )
-                            update({ body })
-                        }
-                      : undefined
-                  }
-                  contentEditableClassName="prose"
-                />
-              )}
-            </div>
+              ))}
           </article>
         </div>
       </section>
@@ -454,7 +538,7 @@ export function Notes({
             <button
               key={n.id}
               className="noteCard"
-              onClick={() => void navigate({ mode: "note-view", noteId: n.id })}
+              onClick={() => void navigate({ mode: "note", noteId: n.id })}
             >
               {n.model ? <Feather aria-hidden /> : <FileText aria-hidden />}
               <span className="cardTitle">{n.title.trim() || untitled}</span>

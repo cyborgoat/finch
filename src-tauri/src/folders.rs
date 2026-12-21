@@ -26,13 +26,90 @@ fn selected(default: &Path) -> Result<PathBuf> {
     }
 }
 
-fn remember(default: &Path, path: &Path) -> Result<()> {
+const RECENT: &str = "recent-libraries.json";
+
+fn recent(default: &Path) -> Vec<PathBuf> {
+    fs::read(default.join(RECENT))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default()
+}
+
+fn persist(default: &Path, name: &str, data: &impl Serialize) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(default).map_err(err)?;
-    file.write_all(&serde_json::to_vec(path).map_err(err)?)
+    file.write_all(&serde_json::to_vec(data).map_err(err)?)
         .map_err(err)?;
     file.as_file().sync_all().map_err(err)?;
-    file.persist(default.join(SELECTION)).map_err(err)?;
+    file.persist(default.join(name)).map_err(err)?;
     Ok(())
+}
+
+fn remember(default: &Path, path: &Path) -> Result<()> {
+    let previous = selected(default).unwrap_or_default();
+    persist(default, SELECTION, &path)?;
+    let mut history = recent(default);
+    history.retain(|item| item != path && item != default && *item != previous);
+    if previous != path && previous != default && previous.is_absolute() {
+        history.insert(0, previous);
+    }
+    history.truncate(5);
+    // A history write failure must not strand a successful library switch.
+    let _ = persist(default, RECENT, &history);
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct StorageInfo {
+    bytes: Option<u64>,
+    recent: Vec<(PathBuf, bool)>,
+}
+
+fn library_bytes(root: &Path) -> std::io::Result<u64> {
+    let mut bytes = 0;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if matches!(
+            entry.file_name().to_str(),
+            Some("library.sqlite" | "library.sqlite-wal" | "library.sqlite-shm")
+        ) {
+            bytes += entry.metadata()?.len();
+        }
+    }
+    for sub in ["audio", "staging"] {
+        for entry in fs::read_dir(root.join(sub))? {
+            let entry = entry?;
+            if entry.file_type()?.is_file() {
+                bytes += entry.metadata()?.len();
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn storage_info(folder: State<'_, DataFolder>) -> Result<StorageInfo> {
+    let current = folder.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = if current.error.is_none() {
+            library_bytes(&current.path).ok()
+        } else {
+            None
+        };
+        let recent = recent(&current.default_path)
+            .into_iter()
+            .filter(|path| {
+                *path != current.path && *path != current.default_path && path.is_absolute()
+            })
+            .take(5)
+            .map(|path| {
+                let available = path.join("library.sqlite").is_file();
+                (path, available)
+            })
+            .collect();
+        StorageInfo { bytes, recent }
+    })
+    .await
+    .map_err(err)
 }
 
 // Never recreate a remembered library on a missing drive or inside an unrelated folder.
@@ -124,6 +201,7 @@ pub async fn switch_data_folder(
     folder: State<'_, DataFolder>,
     rec: State<'_, Recorder>,
     path: PathBuf,
+    create: bool,
 ) -> Result<()> {
     if rec.active()
         || app.try_state::<Store>().is_some_and(|db| {
@@ -136,7 +214,7 @@ pub async fn switch_data_folder(
         return Err("This library is already open.".into());
     }
     // Confirm the new database and settings are usable before changing the startup path.
-    let target = open(&path, &folder.default_path, path != folder.path)?;
+    let target = open(&path, &folder.default_path, create && path != folder.path)?;
     remember(&folder.default_path, &path)?;
     drop(target);
     app.request_restart();
@@ -191,7 +269,9 @@ mod tests {
         assert!(original.list().unwrap().is_empty());
         assert!(!original.path(&item.audio).exists());
         drop(original);
+        assert!(library_bytes(&custom).unwrap() >= include_bytes!("../check.wav").len() as u64);
         remember(default, default).unwrap();
+        assert_eq!(recent(default), vec![custom.clone()]);
         assert_eq!(
             open(&selected(default).unwrap(), default, false)
                 .unwrap()

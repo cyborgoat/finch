@@ -38,19 +38,21 @@ Finch starts with your existing library in the system’s application data folde
 
 Switching leaves every library in place. Each folder has its own recordings, transcripts, notes, chats, settings, templates and model profiles. A new library starts empty. API keys and your device’s voiceprint remain in the system credential store.
 
+Storage shows the recording count, total duration and size of the database, audio and staging files. **Open folder** reveals the active library in Finder or File Explorer. Finch remembers up to five other custom library paths on this computer. Select **Switch** beside a recent library to reopen it.
+
 Keep external drives connected while Finch is open. If the folder is unavailable at startup, reconnect it and select **Retry**, choose a different folder, or return to the default. Close any other Finch instance using the same library before opening it.
 
 ## Manage API profiles
 
 The speech model handles automatic speech recognition (ASR), turning audio into text. The large language model (LLM) generates notes and answers questions in Chat.
 
-Open **Settings → Models → Speech model (ASR)** or **Settings → Models → Language model (LLM)** and select **Setup guide**. Choose Ollama, a hosted API or a compatible server. You can mix services, for example local transcription and a hosted model for notes and Chat. The guide shows the fields for the selected task. **Fill new profile** copies an example into a blank form without saving it or sending a request. The guide stays available while you edit a profile, with autofill disabled to protect your changes.
+Open **Settings → Speech models** or **Settings → Language models** and select **Setup guide**. Choose Ollama, a hosted API or a compatible server. You can mix services, for example local transcription and a hosted model for notes and Chat. The guide shows the fields for the selected task. **Fill new profile** copies an example into a blank form without saving it or sending a request. The guide stays available while you edit a profile, with autofill disabled to protect your changes.
 
 To enter settings manually, select **Add profile**. Give the profile a unique name within that category, then enter its base URL, model ID, and API key. **Save & use** makes it active. Existing single connections appear as profiles automatically.
 
-The list marks the current profile as **Active**. Choose **Use profile** on another row to switch immediately. You can also switch when reviewing new audio, before transcribing a saved recording, when creating an AI note or in Chat. Changing the language model profile affects future requests for both notes and chat. The speech profile is independent.
+The list marks the current profile as **Active**. Click another profile card to switch immediately, or focus it and press Enter or Space. **Edit** and **Duplicate** leave the active profile unchanged. You can also switch when reviewing new audio, before transcribing a saved recording, when creating an AI note or in Chat. Changing the language model profile affects future requests for both notes and chat. The speech profile is independent.
 
-Select the pencil beside any profile and choose **Save changes** to update it. Editing keeps the current selection. **Delete** removes the profile and its stored key. If you delete the active profile, Finch selects the most recently used remaining profile. Two profiles can share a base URL and keep different keys.
+Select **Edit** beside any profile and choose **Save changes** to update it. Editing keeps the current selection. **Delete** removes the profile and its stored key. If you delete the active profile, Finch selects the most recently used remaining profile. Two profiles can share a base URL and keep different keys. **Duplicate** creates an editable copy without the key or certificate exception. You can reveal a newly entered key while editing. Stored keys stay in the system credential store.
 
 ## Connect a speech API
 
@@ -70,15 +72,21 @@ If supported by your provider, select `verbose_json` for timestamps, `diarized_j
 
 ## Connect a language model
 
-In **Settings → Models → Language model (LLM)**, Finch defaults to OpenAI Chat Completions and appends `/chat/completions` to the base URL. For the native Anthropic API, select **Advanced → API format → Anthropic Messages** and enter `https://api.anthropic.com`. Finch appends `/v1/messages`.
+In **Settings → Language models**, Finch defaults to OpenAI Chat Completions and appends `/chat/completions` to the base URL. For the native Anthropic API, select **API format → Anthropic Messages** and enter `https://api.anthropic.com`. Finch appends `/v1/messages`.
 
-To [ask a question about a recording](features.md#ask-about-a-recording), open **Chat** and check the destination beside the send button. The **What Finch sends** notice under **Settings → Models** explains what each service receives. Transcription, note generation and chat start when you select the action, without a separate confirmation. Chat sends the saved transcript, nonempty notes, your question and relevant turns from that conversation. Switching models can send those earlier turns to the new provider.
+To adjust reply length, select **Edit** beside a profile. Under **Max output tokens** next to **Model ID**, choose a preset or enter a custom positive whole number. Select **Save changes**. This applies to future chat replies and AI notes. **Auto** leaves the limit to the OpenAI-compatible server. Anthropic Messages defaults to 4,096 tokens. Your provider can enforce a lower limit or reject a request that exceeds the model’s capacity.
+
+For an OpenAI-compatible gateway that requires `max_tokens`, choose a specific limit, then select **Advanced compatibility → Output limit parameter → max_tokens (legacy)**. Finch otherwise sends explicit limits as `max_completion_tokens` for OpenAI Chat Completions.
+
+To [ask a question about a recording](features.md#ask-about-a-recording), open **Chat** and check the destination beside the send button. The **What Finch sends** notice under **Settings → Language models** explains what each service receives. Transcription, note generation and chat start when you select the action, without a separate confirmation. Chat sends the saved transcript, nonempty notes, your question and relevant turns from that conversation. Switching models can send those earlier turns to the new provider.
 
 ## Test and save
 
 Prefer HTTPS. If your internal server only supports HTTP, enter the scheme explicitly, for example `http://inference.internal:8000/v1`. Finch marks unencrypted remote HTTP connections in the profile list and displays a warning beside the base URL. Anyone able to observe that traffic can read the API key and any audio, transcripts, notes or chat messages you send. Use HTTP only on a trusted network. Finch connects directly for HTTP and loopback addresses and never follows redirects. A model server on your own computer can use `http://127.0.0.1:8000/v1` and an empty key.
 
-**Test connection** sends a bundled half-second audio fixture or a short text prompt. Your provider may charge for it. Save separately to apply the configuration. Stored keys stay in Keychain on macOS or Credential Manager on Windows. Changing endpoints requires entering the key for the new destination.
+**Test connection** sends a bundled half-second audio fixture or a short text prompt. Your provider may charge for it. Save separately to apply the configuration. Finch stores keys in Keychain on macOS or Credential Manager on Windows. After you save a key or grant access, Finch reuses it in memory for that profile and endpoint until you quit, change the key or remove the profile. Changing endpoints requires entering the key for the new destination.
+
+If macOS asks for permission to access a saved Finch API key, choose **Always Allow** to remember your approval across launches. **Allow Once** can prompt again after restarting Finch. See [Apple’s Keychain access guide](https://support.apple.com/guide/mac-help/kychn002/mac).
 
 ## Troubleshoot a connection
 

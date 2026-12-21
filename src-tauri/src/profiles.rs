@@ -1,6 +1,11 @@
 use crate::store::*;
 use serde::{Deserialize, Deserializer};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
 use tauri::State;
+use zeroize::Zeroizing;
 
 fn validate(c: &Config) -> Result<()> {
     let url = reqwest::Url::parse(&c.url).map_err(err)?;
@@ -101,19 +106,70 @@ fn vault(kind: &str, c: &Config) -> Result<keyring::Entry> {
     keyring::Entry::new("com.cyborgoat.finch", &format!("{kind}:{account}")).map_err(err)
 }
 
-fn forget(kind: &str, c: &Config) -> Result<()> {
-    match vault(kind, c)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(err(e)),
+pub type Secret = Arc<Zeroizing<String>>;
+
+#[derive(Hash, PartialEq, Eq)]
+struct KeyId {
+    kind: String,
+    profile: String,
+    url: String,
+    credential: Option<String>,
+}
+
+impl KeyId {
+    fn new(kind: &str, c: &Config) -> Self {
+        Self {
+            kind: kind.into(),
+            profile: c.id.clone(),
+            url: c.url.clone(),
+            credential: c.credential.clone(),
+        }
     }
 }
 
-pub fn secret(kind: &str, c: &Config, input: Option<String>) -> Result<String> {
-    validate(c)?;
-    match input {
-        Some(s) => Ok(s.trim().into()),
-        None if c.keyed => vault(kind, c)?.get_password().map_err(err),
-        None => Ok(String::new()),
+// Scoped to the open library. Only successful reads of saved keys are retained.
+// Concurrent requests for the same key share one OS authorization prompt.
+#[derive(Default)]
+pub struct Credentials(Mutex<HashMap<KeyId, Secret>>);
+
+impl Credentials {
+    fn load(&self, id: KeyId, read: impl FnOnce() -> Result<String>) -> Result<Secret> {
+        let mut keys = self.0.lock().unwrap();
+        if let Some(key) = keys.get(&id) {
+            return Ok(Arc::clone(key));
+        }
+        let key = Arc::new(Zeroizing::new(read()?));
+        keys.insert(id, Arc::clone(&key));
+        Ok(key)
+    }
+
+    pub fn secret(&self, kind: &str, c: &Config, input: Option<String>) -> Result<Secret> {
+        validate(c)?;
+        match input {
+            Some(s) => Ok(Arc::new(Zeroizing::new(s.trim().into()))),
+            None if c.keyed => self.load(KeyId::new(kind, c), || {
+                vault(kind, c)?.get_password().map_err(err)
+            }),
+            None => Ok(Secret::default()),
+        }
+    }
+
+    fn store(&self, kind: &str, c: &Config, value: &str) -> Result<()> {
+        vault(kind, c)?.set_password(value).map_err(err)?;
+        self.0
+            .lock()
+            .unwrap()
+            .insert(KeyId::new(kind, c), Arc::new(Zeroizing::new(value.into())));
+        Ok(())
+    }
+
+    fn forget(&self, kind: &str, c: &Config) -> Result<()> {
+        let mut keys = self.0.lock().unwrap();
+        keys.remove(&KeyId::new(kind, c));
+        match vault(kind, c)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(err(e)),
+        }
     }
 }
 
@@ -139,7 +195,7 @@ fn save(db: &Store, kind: &str, mut config: Config, key: Option<String>) -> Resu
             config.keyed = !value.is_empty();
             config.credential = config.keyed.then(uid);
             if config.keyed {
-                vault(kind, &config)?.set_password(value).map_err(err)?;
+                db.credentials.store(kind, &config, value)?;
                 created = true;
             }
             retired = old.filter(|p| p.keyed);
@@ -153,11 +209,11 @@ fn save(db: &Store, kind: &str, mut config: Config, key: Option<String>) -> Resu
     });
     // A failed database write must leave the previous credential usable.
     if result.is_err() && created {
-        forget(kind, &config)?;
+        db.credentials.forget(kind, &config)?;
     }
     let prefs = result?;
     if let Some(old) = retired {
-        forget(kind, &old)?;
+        db.credentials.forget(kind, &old)?;
     }
     Ok(prefs)
 }
@@ -185,7 +241,7 @@ fn change_profile(db: &Store, kind: &str, id: &str, delete: bool) -> Result<Sett
         Ok(())
     })?;
     if let Some(old) = retired {
-        forget(kind, &old)?;
+        db.credentials.forget(kind, &old)?;
     }
     Ok(prefs)
 }
@@ -216,6 +272,43 @@ mod tests {
     }
 
     #[test]
+    fn authorized_keys_are_reused_only_for_the_same_saved_credential() {
+        let keys = Credentials::default();
+        let mut c = profile("work");
+        c.keyed = true;
+        c.id = "one".into();
+        let id = || KeyId::new("llm", &c);
+        assert!(keys.load(id(), || Err("denied".into())).is_err());
+        let first = keys.load(id(), || Ok("stored".into())).unwrap();
+        let draft = keys.secret("llm", &c, Some("test".into())).unwrap();
+        assert_eq!(draft.as_str(), "test");
+        let second = keys
+            .load(id(), || panic!("unnecessary vault read"))
+            .unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        for other in [
+            KeyId::new("speech", &c),
+            KeyId {
+                profile: "two".into(),
+                ..id()
+            },
+            KeyId {
+                url: "https://other.example".into(),
+                ..id()
+            },
+            KeyId {
+                credential: Some("new".into()),
+                ..id()
+            },
+        ] {
+            assert!(keys.load(other, || Err("not cached".into())).is_err());
+        }
+        assert!(Credentials::default()
+            .load(id(), || Err("new session".into()))
+            .is_err());
+    }
+
+    #[test]
     fn legacy_connections_keep_their_credential_address_and_format() {
         let mut raw = serde_json::to_value(Settings::default()).unwrap();
         raw["speech"] = json!({"provider":"custom","url":"https://example.com/v1",
@@ -226,6 +319,8 @@ mod tests {
         assert_eq!(p.speech[0].protocol, "openai");
         assert_eq!(p.speech[0].format, "verbose_json");
         assert_eq!(p.llm[0].protocol, "anthropic");
+        assert_eq!(p.llm[0].max_output_tokens, None);
+        assert!(!p.llm[0].legacy_max_tokens);
         assert!(p.llm[0].keyed && p.llm[0].credential.is_none());
         raw["speech"] = json!({"provider":"","model":"","url":"","keyed":false});
         assert!(serde_json::from_value::<Settings>(raw)
@@ -250,12 +345,17 @@ mod tests {
         assert_ne!(first.id, second.id);
         let mut inactive = first.clone();
         inactive.model = "different-model".into();
+        inactive.max_output_tokens = std::num::NonZeroU32::new(8192);
+        inactive.legacy_max_tokens = true;
         let updated = save(&db, "llm", inactive, None).unwrap();
+        assert_eq!(updated.llm[0].max_output_tokens, None);
         assert_eq!(updated.llm[0].id, second.id);
         assert_eq!(updated.llm[1].model, "different-model");
         assert!(save(&db, "llm", profile(" work "), None).is_err());
         change_profile(&db, "llm", &first.id, false).unwrap();
         let mut edited = db.settings().unwrap().llm.remove(0);
+        assert_eq!(edited.max_output_tokens.unwrap().get(), 8192);
+        assert!(edited.legacy_max_tokens);
         assert_eq!(edited.id, first.id);
         edited.name = "Personal".into();
         let saved = save(&db, "llm", edited, None).unwrap();

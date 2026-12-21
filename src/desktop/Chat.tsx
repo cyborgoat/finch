@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react"
+import { useRef, useState } from "react"
 import {
   ArrowDown,
   ArrowUp,
@@ -7,22 +7,22 @@ import {
   Check,
   Copy,
   FileText,
+  NotebookPen,
   LoaderCircle,
   MessageCircle,
   RotateCcw,
   Square,
   ShieldAlert,
 } from "lucide-react"
-import Markdown from "react-markdown"
-import remarkGfm from "remark-gfm"
+import {
+  MarkdownContent,
+  mapProse,
+} from "@/components/documents/MarkdownContent"
+import { Reasoning } from "@/components/ai-elements/reasoning"
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
-import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
-import {
-  HoverCard,
-  HoverCardContent,
-  HoverCardTrigger,
-} from "@/components/ui/hover-card"
+import { PromptInput, Suggestion } from "@/components/ai-elements/prompt-input"
+import { InlineCitation } from "@/components/ai-elements/inline-citation"
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -39,6 +39,7 @@ import {
   providerMessage,
   report,
   useText,
+  type Note,
   type RecordingData,
   type Settings,
   type ChatTurn,
@@ -59,6 +60,7 @@ type Props = Sources & {
   setup: () => void
   transcribe: () => void
   write: () => Promise<void>
+  createNote: (note: Note) => void
 }
 
 function Citation({ code, r, seek, openNote }: Sources & { code: string }) {
@@ -85,32 +87,14 @@ function Citation({ code, r, seek, openNote }: Sources & { code: string }) {
     (segment?.speaker ? segment.speaker + " · " : "") +
     text.trim().slice(0, 280)
   return (
-    <HoverCard>
-      <HoverCardTrigger
-        delay={100}
-        render={
-          <button
-            type="button"
-            className="citation"
-            aria-label={label}
-            aria-description={preview}
-            onClick={() => {
-              if (note) openNote(note.id)
-              else if (segment) seek(segment.start)
-            }}
-          />
-        }
-      >
-        {label}
-      </HoverCardTrigger>
-      <HoverCardContent side="top">
-        <strong>{label}</strong>
-        <p>
-          {preview}
-          {text.length > 280 ? "…" : ""}
-        </p>
-      </HoverCardContent>
-    </HoverCard>
+    <InlineCitation
+      label={label}
+      preview={preview + (text.length > 280 ? "…" : "")}
+      onClick={() => {
+        if (note) openNote(note.id)
+        else if (segment) seek(segment.start)
+      }}
+    />
   )
 }
 
@@ -120,28 +104,56 @@ function Answer({
   seek,
   openNote,
   retry,
-}: Sources & { turn: ChatTurn; retry?: () => void }) {
+  createNote,
+}: Sources & {
+  turn: ChatTurn
+  retry?: () => void
+  createNote: Props["createNote"]
+}) {
   const t = useText()
   const [copied, setCopied] = useState(false)
   const live = turn.status === "running"
+  const thinking = !!turn.thinking?.trim() && live && !turn.answer.trim()
   const incomplete = turn.status !== "complete" && !live
-  const markdown = turn.answer.replace(
-    /\[\[([TN]\d+)\]\]/g,
-    (_, id: string) => "[" + id + "](#finch-" + id + ")",
-  )
-  async function copy() {
-    await navigator.clipboard.writeText(
-      turn.answer.replace(/\[\[([TN])(\d+)\]\]/g, (match, kind, num) => {
+  function answerText() {
+    return mapProse(turn.answer, (text) =>
+      text.replace(/\[\[([TN])(\d+)\]\]/g, (match, kind, num) => {
+        // Never resolve an old citation against the recording's new source order.
         if (turn.stale) return match
         const i = Number(num) - 1
-        if (kind === "N" && r.notes[i])
-          return "[" + t("Note", "笔记") + " · " + r.notes[i].title + "]"
+        if (kind === "N") {
+          const note = r.notes[i]
+          return note
+            ? "[" +
+                t("Note", "笔记") +
+                " · " +
+                (note.title.trim() || t("Untitled note", "无标题笔记")) +
+                "]"
+            : match
+        }
+        if (num === "0" && r.transcript.text.trim())
+          return t("[Transcript]", "[转写]")
         const s = r.transcript.segments[i]
-        if (kind === "T" && s)
-          return "[" + (s.approximate ? "≈" : "") + clock(s.start) + "]"
-        return match
+        return s
+          ? "[" + (s.approximate ? "≈" : "") + clock(s.start) + "]"
+          : match
       }),
     )
+  }
+  function startNote() {
+    const question = turn.question.trim().replace(/\s+/g, " ")
+    const chars = Array.from(question)
+    const title =
+      chars.length > 60 ? chars.slice(0, 59).join("").trimEnd() + "…" : question
+    createNote({
+      id: "",
+      title: title || t("Chat answer", "对话回答"),
+      body: answerText(),
+      model: turn.model,
+    })
+  }
+  async function copy() {
+    await navigator.clipboard.writeText(answerText())
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
   }
@@ -156,32 +168,37 @@ function Answer({
             )}
           </small>
         )}
-        <div className="chatMarkdown">
-          <Markdown
-            skipHtml
-            remarkPlugins={[remarkGfm]}
-            components={{
-              img: () => null,
-              a: ({ href, children }) => {
-                const code = href?.match(/^#finch-([TN]\d+)$/)?.[1]
-                if (!code) return <>{children}</>
-                if (turn.stale || live)
-                  return <span className="sourceRef">[{code}]</span>
-                return (
+        {turn.thinking?.trim() && (
+          <Reasoning
+            streaming={thinking}
+            label={
+              thinking ? t("Thinking…", "思考中…") : t("Thinking", "思考过程")
+            }
+          >
+            {turn.thinking}
+          </Reasoning>
+        )}
+        {!thinking && (
+          <div className="chatMarkdown">
+            <MarkdownContent
+              citation={(code) =>
+                turn.stale || live ? (
+                  <span className="sourceRef">[{code}]</span>
+                ) : (
                   <Citation code={code} r={r} seek={seek} openNote={openNote} />
                 )
-              },
-            }}
-          >
-            {markdown}
-          </Markdown>
-          {live && (
-            <small role="status">
-              <LoaderCircle className="spin" />
-              {t("Answering…", "正在回答…")}
-            </small>
-          )}
-        </div>
+              }
+            >
+              {turn.answer}
+            </MarkdownContent>
+            {live && (
+              <small role="status">
+                <LoaderCircle className="spin" />
+                {t("Answering…", "正在回答…")}
+              </small>
+            )}
+          </div>
+        )}
         {incomplete && (
           <small role="status" className={turn.error ? "danger" : ""}>
             {turn.status === "stopped"
@@ -209,6 +226,12 @@ function Answer({
               {copied ? <Check /> : <Copy />}
             </Icon>
           )}
+          {turn.status === "complete" && turn.answer.trim() && (
+            <button type="button" className="plain" onClick={startNote}>
+              <NotebookPen />
+              {t("Create note", "创建笔记")}
+            </button>
+          )}
           {retry && !live && (
             <button className="plain" onClick={retry}>
               <RotateCcw />
@@ -221,21 +244,6 @@ function Answer({
   )
 }
 
-function Suggestion({
-  children,
-  onClick,
-}: {
-  children: ReactNode
-  onClick: () => void
-}) {
-  return (
-    <button className="chatSuggestion" onClick={onClick}>
-      {children}
-      <ArrowUp />
-    </button>
-  )
-}
-
 export default function Chat({
   r,
   updated,
@@ -245,6 +253,7 @@ export default function Chat({
   setup,
   transcribe,
   write,
+  createNote,
 }: Props) {
   const t = useText()
   const chat = useChats(r.id, updated)
@@ -365,6 +374,7 @@ export default function Chat({
                     <MessageScrollerItem
                       key={turn.id}
                       messageId={turn.id}
+                      data-streaming={turn.status === "running" || undefined}
                       scrollAnchor
                     >
                       <Message align="end">
@@ -376,6 +386,7 @@ export default function Chat({
                       </Message>
                       <Answer
                         turn={turn}
+                        createNote={createNote}
                         r={r}
                         seek={seek}
                         openNote={openNote}
@@ -401,99 +412,79 @@ export default function Chat({
           </MessageScrollerProvider>
         )}
         {ready || chat.answering ? (
-          <form
-            className="composer"
-            onSubmit={(event) => {
-              event.preventDefault()
-              send()
-            }}
+          <PromptInput
+            input={input}
+            value={chat.text}
+            label={t("Ask about this recording", "询问此录音")}
+            placeholder={t("Ask about this recording…", "询问此录音…")}
+            onChange={chat.draft}
+            onSend={() => send()}
+            footer={
+              other && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => select(other)}
+                >
+                  {t("View the reply in progress", "查看正在生成的回答")}
+                </button>
+              )
+            }
           >
-            <InputGroup>
-              <InputGroupTextarea
-                ref={input}
-                rows={2}
-                value={chat.text}
-                aria-label={t("Ask about this recording", "询问此录音")}
-                placeholder={t("Ask about this recording…", "询问此录音…")}
-                onChange={(e) => chat.draft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing &&
-                    e.keyCode !== 229
-                  ) {
-                    e.preventDefault()
-                    send()
-                  }
-                }}
-              />
-              <div className="chatTools">
-                <small>
-                  <BookOpen />
-                  {sourceLabel}
-                </small>
-                {profile ? (
-                  <>
-                    <QuickProfile kind="llm" profiles={prefs.llm} />
-                    <button
-                      type="button"
-                      className="plain destination"
-                      onClick={setup}
-                      title={[warning, profile.url, profile.model]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    >
-                      {warning && (
-                        <ShieldAlert className="danger" aria-label={warning} />
-                      )}
-                      <span>
-                        {profile.model} · {destination.host}
-                      </span>
-                    </button>
-                  </>
-                ) : (
-                  <button type="button" className="link" onClick={setup}>
-                    {t("Set up language model", "配置语言模型")}
-                  </button>
-                )}
-                {chat.answering ? (
-                  <button
-                    type="button"
-                    className="primary send"
-                    aria-label={t("Stop reply", "停止回答")}
-                    onClick={chat.stop}
-                  >
-                    <Square fill="currentColor" />
-                  </button>
-                ) : (
-                  <button
-                    className="primary send"
-                    type="submit"
-                    disabled={
-                      !chat.text.trim() ||
-                      !profile ||
-                      chat.busy ||
-                      chat.loading ||
-                      !!chat.error
-                    }
-                    aria-label={t("Send", "发送")}
-                  >
-                    <ArrowUp />
-                  </button>
-                )}
-              </div>
-            </InputGroup>
-            {other && (
-              <button
-                type="button"
-                className="link"
-                onClick={() => select(other)}
-              >
-                {t("View the reply in progress", "查看正在生成的回答")}
+            <small>
+              <BookOpen />
+              {sourceLabel}
+            </small>
+            {profile ? (
+              <>
+                <QuickProfile kind="llm" profiles={prefs.llm} />
+                <button
+                  type="button"
+                  className="plain destination"
+                  onClick={setup}
+                  title={[warning, profile.url, profile.model]
+                    .filter(Boolean)
+                    .join(" · ")}
+                >
+                  {warning && (
+                    <ShieldAlert className="danger" aria-label={warning} />
+                  )}
+                  <span>
+                    {profile.model} · {destination.host}
+                  </span>
+                </button>
+              </>
+            ) : (
+              <button type="button" className="link" onClick={setup}>
+                {t("Set up language model", "配置语言模型")}
               </button>
             )}
-          </form>
+            {chat.answering ? (
+              <button
+                type="button"
+                className="primary send"
+                aria-label={t("Stop reply", "停止回答")}
+                onClick={chat.stop}
+              >
+                <Square fill="currentColor" />
+              </button>
+            ) : (
+              <button
+                className="primary send"
+                type="submit"
+                disabled={
+                  !chat.text.trim() ||
+                  !profile ||
+                  chat.busy ||
+                  chat.loading ||
+                  !!chat.error
+                }
+                aria-label={t("Send", "发送")}
+              >
+                <ArrowUp />
+              </button>
+            )}
+          </PromptInput>
         ) : (
           chat.turns.length > 0 && (
             <div className="chatMissing">{sourceActions}</div>

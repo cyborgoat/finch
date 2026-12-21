@@ -4,7 +4,7 @@ Finch handles up to two hours of audio. Imported files also have a 500 MB limit.
 
 ## Choose a processing mode
 
-Open **Settings → Models → Speech model (ASR)**, edit a profile with the pencil and choose **Processing mode**. New profiles and older profiles without a mode use **Fast**. The speaker switch in **Settings → Speakers** applies across profiles.
+Open **Settings → Speech models**, select **Edit** beside a profile and choose **Processing mode**. New profiles and older profiles without a mode use **Fast**. The speaker switch in **Settings → Speakers** applies across profiles.
 
 | Mode | Local speakers on | Local speakers off |
 | --- | --- | --- |

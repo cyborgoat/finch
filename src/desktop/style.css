@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @source "../components/ui";
+@source "../components/ai-elements";
 @source "../components/documents/MdxEditorCore.tsx";
 :root {
   color-scheme: light;
@@ -1031,29 +1032,111 @@ main {
 .noteChoices small {
   margin-top: 3px;
 }
-.notes .backNotes {
-  margin-right: auto;
+.notes > .documentBar {
+  height: 44px;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.documentBar > :not(.noteTitle) {
+  flex-shrink: 0;
+}
+.documentBar .backNotes {
   margin-left: -8px;
+  gap: 5px;
 }
-.noteScroll {
-  padding: 6px var(--gutter) 48px;
+.documentBar small {
+  white-space: nowrap;
 }
-.notePage {
-  max-width: 800px;
-  margin-inline: auto;
-  overflow-wrap: anywhere;
+.documentBar button {
+  min-height: 28px;
+}
+.noteModes {
+  display: flex;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  gap: 2px;
+  padding: 2px;
+}
+.noteModes button {
+  padding: 3px 9px;
+  min-height: 24px;
+  border: none;
+  font-size: 12px;
+  gap: 5px;
+  background: transparent;
+  color: var(--sub);
+}
+.noteModes button[aria-pressed="true"] {
+  background: var(--panel);
+  color: var(--accent);
+  box-shadow: 0 1px 3px rgb(var(--shade) / 14%);
+  font-weight: 600;
+}
+.noteModes svg.lucide {
+  width: 14px;
+  height: 14px;
 }
 .noteTitle {
-  width: 100%;
-  padding: 4px 0;
-  margin-bottom: 20px;
-  font-size: clamp(23px, 3cqw, 30px);
-  font-weight: 650;
-  letter-spacing: -0.6px;
-  line-height: 1.3;
-  border: 0;
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.25px;
+  line-height: 1.35;
+  border: none;
   box-shadow: none;
   background: transparent;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+input.noteTitle {
+  min-height: 30px;
+}
+input.noteTitle:hover {
+  background: var(--side);
+}
+@container (max-width: 660px) {
+  .documentBar .backNotes span,
+  .noteModes svg {
+    display: none;
+  }
+  .notes > .documentBar {
+    gap: 4px;
+  }
+  .documentBar .noteTitle {
+    font-size: 14px;
+  }
+  .documentBar small {
+    font-size: 11px;
+  }
+}
+.noteScroll {
+  padding: 0 var(--gutter);
+  scroll-padding-top: 46px;
+  overflow-anchor: none;
+}
+.notePage {
+  max-width: 900px;
+  margin-inline: auto;
+  min-height: 100%;
+  overflow-wrap: anywhere;
+}
+.notePage,
+.noteInput:not([hidden]),
+.editor .mdx-note-mdxeditor,
+.editor .mdxeditor-diff-source-wrapper,
+.editor .mdxeditor-root-contenteditable,
+.editor .mdxeditor-contenteditable-wrapper {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.notePage > p {
+  margin-top: 14px;
 }
 .editor .prose h2 {
   font-size: 19px;
@@ -1104,29 +1187,92 @@ main {
   font-family: inherit;
 }
 .editor .mdx-note-toolbar {
-  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   gap: 2px;
   border-radius: 0;
-  border-block: 1px solid var(--line);
-  background: var(--side);
-  padding: 6px;
-  margin-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+  padding: 5px 0;
+  min-height: 38px;
+  overflow: visible;
 }
 .editor .mdx-note-toolbar > div {
-  flex-wrap: wrap;
   align-items: center;
+  margin: 0;
+}
+.editor .mdx-note-toolbar div[role="separator"] {
+  margin: 0 4px;
+  height: 16px;
 }
 .editor .mdx-note-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 26px;
   padding: 3px;
   border: 0;
+  border-radius: 5px;
   box-shadow: none;
 }
+.editor .mdx-note-toolbar button:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.editor .mdx-note-toolbar svg {
+  width: 18px;
+  height: 18px;
+}
+.editor .mdx-note-toolbar button[role="combobox"] {
+  width: 110px;
+  font-size: 13px;
+  justify-content: space-between;
+  margin: 0;
+}
+.extraTools,
+.insertTools {
+  display: flex;
+  gap: 2px;
+}
+.editor .extraTools > button {
+  display: none;
+}
+@container (max-width: 750px) {
+  .editor .mdx-note-toolbar div[role="separator"] {
+    display: none;
+  }
+  .editor .mdx-note-toolbar button[role="combobox"] {
+    width: 98px;
+  }
+  .editor .extraTools > button {
+    display: inline-flex;
+  }
+  .extraTools .insertTools {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: var(--popup-shadow);
+  }
+  .extraTools .insertTools[data-open="true"] {
+    display: flex;
+  }
+}
 .editor .prose {
+  flex: 1;
+  min-width: 0;
   font-size: var(--reading);
-  min-height: 220px;
-  padding: 4px 0;
-  line-height: 1.75;
+  padding: 10px 0 32px;
+  line-height: 1.6;
+}
+.editor .prose > :first-child {
+  margin-top: 0;
 }
 .prose p {
   color: inherit;
@@ -1264,7 +1410,7 @@ dialog.wide {
   width: min(694px, 96vw);
 }
 dialog:has(> .preferences) {
-  width: min(760px, 96vw);
+  width: min(860px, 96vw);
 }
 .stack {
   gap: 14px;
@@ -1292,15 +1438,53 @@ dialog:has(> .preferences) {
 }
 .preferences {
   display: grid;
-  grid-template-columns: 178px minmax(0, 1fr);
-  height: min(500px, 92vh - 64px);
+  grid-template-columns: clamp(194px, 22vw, 216px) minmax(0, 1fr);
+  height: min(624px, 92vh - 64px);
 }
 .preferences > nav {
   background: var(--side);
   border-right: 1px solid var(--line);
-  gap: 4px;
-  padding: 16px 10px;
+  gap: 3px;
+  padding: 16px 12px;
   overflow: auto;
+}
+.preferences > nav .search {
+  margin: 0 0 10px;
+  font-size: 13px;
+}
+.preferences > nav h3,
+.connection > h3 {
+  color: var(--sub);
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  font-size: 11px;
+  font-weight: 600;
+}
+.preferences > nav h3 {
+  margin: 17px 10px 5px;
+}
+.preferences > nav button {
+  gap: 10px;
+  font-size: 13px;
+  min-height: max(var(--control), 35px);
+}
+.preferences > nav button.active {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.preferences > nav p {
+  padding-inline: 10px;
+}
+@media (max-height: 615px) {
+  .preferences > nav {
+    padding-block: 10px;
+    gap: 1px;
+  }
+  .preferences > nav button {
+    min-height: 31px;
+  }
+  .preferences > nav h3 {
+    margin-block: 9px 3px;
+  }
 }
 .preferences section {
   padding: 22px 26px;
@@ -1311,9 +1495,17 @@ dialog:has(> .preferences) {
 .preferences h2 {
   margin-bottom: 15px;
 }
-.preferences section > h2 {
+.preferences section > h2,
+.preferences .profileBar h2,
+.preferences .profileEditorBar h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   font-size: 19px;
   letter-spacing: -0.45px;
+}
+.preferences section > h2 small {
+  letter-spacing: normal;
 }
 .filepick {
   border: 1px dashed var(--wave);
@@ -1549,8 +1741,53 @@ dialog:has(> .preferences) {
   border: 0;
   padding: 0;
 }
+.preferences section:has(> .connection) {
+  padding-bottom: 0;
+  scroll-padding-bottom: 82px;
+}
 .connection {
-  gap: 11px;
+  gap: 12px;
+}
+.connection > h3 {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  margin-top: 4px;
+}
+.profileIdentity {
+  align-items: flex-end;
+  gap: 14px;
+}
+.profileIdentity .pickerField {
+  flex: 1.25;
+}
+.connection .profileActions {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  padding: 12px 0 16px;
+  z-index: 1;
+}
+.profileActions footer {
+  margin-top: 0;
+  flex-wrap: wrap;
+}
+.profileActions > :not(footer) {
+  display: block;
+  margin-bottom: 10px;
+}
+.profileActions .testNotice {
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.keyField input {
+  padding-right: 40px;
+}
+.keyField .icon {
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  height: var(--control);
 }
 .testNotice {
   padding: 10px 12px;
@@ -1578,7 +1815,7 @@ dialog:has(> .preferences) {
 .profileManager {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-height: 100%;
 }
 .modelPrivacy {
   display: flex;
@@ -1664,24 +1901,66 @@ dialog:has(> .preferences) {
   text-wrap: balance;
 }
 .profileList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
   margin: 0 0 18px;
   padding: 0;
   list-style: none;
-  border-block: 1px solid var(--line);
 }
 .profileList li {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: calc(var(--row-pad) + 3px) 0;
+  padding: calc(var(--row-pad) + 3px) 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
 }
-.profileList li + li {
-  border-top: 1px solid var(--line);
+.profileList .currentProfile {
+  background: color-mix(in srgb, var(--tint) 48%, transparent);
+  border-color: var(--wave);
+}
+.profileList li:not(.currentProfile):has(.profileChoice:enabled:hover) {
+  background: var(--hover);
+  border-color: var(--wave);
+}
+.profileList .profileChoice,
+.profileList .profileChoice:hover:not(:disabled) {
+  flex: 1;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  text-align: left;
+  font-weight: 400;
+}
+.profileChoice[aria-pressed="true"] {
+  cursor: default;
+}
+/* Extend the selection button through the card padding, behind its sibling actions. */
+.profileChoice::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+}
+.profileList li > button:not(.profileChoice),
+.profileChoice > span {
+  position: relative;
+}
+.profileChoice:focus-visible {
+  outline: none;
+}
+.profileChoice:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .profileInfo {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 3px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
   align-items: baseline;
   min-width: 0;
   flex: 1;
@@ -1691,9 +1970,8 @@ dialog:has(> .preferences) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.profileInfo span[title]:last-of-type,
-.profileInfo small {
-  grid-column: 1/-1;
+.profileInfo .danger {
+  white-space: normal;
 }
 .profileInfo strong {
   font-weight: 600;
@@ -1702,26 +1980,34 @@ dialog:has(> .preferences) {
   font-size: 12px;
   color: var(--sub);
 }
-.profileActive,
-.useProfile {
+.profileStatus,
+.editProfile {
   font-size: 12px;
-  padding: 4px 9px;
   font-weight: 500;
 }
-.profileActive {
+.profileStatus {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  font-weight: 600;
+  flex: 0 0 7em;
+  color: var(--sub);
+}
+.currentProfile .profileStatus,
+.profileChoice:hover .profileStatus {
   color: var(--accent);
 }
-.profileActive svg.lucide {
+.currentProfile .profileStatus {
+  font-weight: 600;
+}
+.profileStatus svg.lucide {
   width: 13px;
   height: 13px;
   stroke-width: 2.4;
 }
-.useProfile {
+.editProfile {
   min-height: 29px;
+  padding: 4px 9px;
 }
 .profileManager > .danger {
   margin-top: 12px;
@@ -1777,32 +2063,6 @@ dialog:has(> .preferences) {
   gap: 2px;
 }
 
-.modelTabs {
-  display: flex;
-  gap: 20px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 20px;
-}
-.modelTabs button {
-  padding: 0 2px 10px;
-  color: var(--sub);
-  border: 0;
-  background: none;
-  border-radius: 0;
-}
-.modelTabs button[aria-pressed="true"] {
-  box-shadow: inset 0 -2px var(--accent);
-  color: var(--accent);
-  font-weight: 600;
-}
-.preferences section:has(> .modelTabs) {
-  display: flex;
-  flex-direction: column;
-}
-.modelTabs + .profileManager {
-  flex: 1 0 auto;
-  min-height: 0;
-}
 .templateLibrary {
   display: grid;
   grid-template-columns: 192px minmax(0, 1fr);
@@ -1939,9 +2199,48 @@ dialog:has(> .preferences) {
   align-self: flex-start;
   margin-bottom: 6px;
 }
-.settingRows > footer {
-  margin-top: auto;
-  padding-top: 16px;
+.preferences .check {
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  gap: 12px;
+}
+.preferences .check input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: none;
+  width: 34px;
+  height: 20px;
+  min-height: 20px;
+  border-radius: 20px;
+  background: var(--muted);
+  cursor: pointer;
+}
+.preferences .check input:checked {
+  background: var(--accent);
+}
+.preferences .check input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.preferences .check input:before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  height: 14px;
+  width: 14px;
+  border-radius: 50%;
+  background: white;
+}
+.preferences .check input:checked:before {
+  transform: translateX(14px);
+  background: var(--on-solid);
+}
+.preferences .check input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .settingRows .nameLabel {
   margin: 0;
@@ -2110,8 +2409,81 @@ dialog:has(> .preferences) {
   padding: 24px;
   overflow: auto;
 }
-.folderSettings {
+.folderRecovery .folderSettings {
   max-width: 510px;
+}
+.folderPath > div {
+  flex: 1;
+  min-width: 0;
+}
+.folderPath button {
+  align-self: center;
+}
+.folderPath small {
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+.recentLibraries {
+  margin-top: 10px;
+}
+.recentLibraries h3 {
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+.recentLibraries > div {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.recentLibraries > div > div {
+  min-width: 0;
+}
+.recentLibraries :is(strong, p) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recentLibraries small {
+  flex-shrink: 0;
+}
+.aboutFinch header {
+  padding: 14px;
+  background: var(--side);
+  border-radius: 10px;
+  gap: 12px;
+}
+.aboutFinch header div {
+  margin-right: auto;
+}
+.aboutLinks button {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 14px 4px;
+}
+.aboutLinks svg:last-child {
+  margin-left: auto;
+  color: var(--sub);
+}
+.diagnostics p {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.licenses {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--sub);
+  font-size: 13px;
 }
 .folderPath {
   display: flex;
@@ -2138,4 +2510,36 @@ dialog:has(> .preferences) {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.editor .mdxeditor-rich-text-editor:not([style*="none"]) {
+  display: flex !important;
+  flex: 1;
+  flex-direction: column;
+}
+.editor .mdx-note-toolbar > div:last-child {
+  margin-left: auto;
+}
+.editor .mdxeditor-source-editor,
+.editor .mdxeditor-source-editor .cm-editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.editor .mdxeditor-source-editor .cm-editor,
+.editor .cm-editor .cm-gutters {
+  color: var(--ink);
+  background: var(--paper);
+  border-color: var(--line);
+}
+.editor .cm-editor .cm-activeLine,
+.editor .cm-editor .cm-activeLineGutter {
+  background: var(--side);
+}
+.editor .cm-editor .cm-content {
+  caret-color: var(--ink);
+}
+.dark .editor .cm-editor .cm-line span {
+  color: inherit;
 }

@@ -19,12 +19,28 @@ pub fn migrate(db: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS chat_by_thread ON chat_messages(thread);
          UPDATE chat_messages SET status='interrupted' WHERE status='running';",
     )
-    .map_err(err)
+    .map_err(err)?;
+    let has_thinking: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_messages') WHERE name='thinking')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(err)?;
+    if !has_thinking {
+        db.execute(
+            "ALTER TABLE chat_messages ADD COLUMN thinking TEXT NOT NULL DEFAULT ''",
+            [],
+        )
+        .map_err(err)?;
+    }
+    Ok(())
 }
 
 pub struct Active {
     pub thread: String,
     pub request: String,
+    pub retry: Option<String>,
     pub token: CancellationToken,
 }
 
@@ -39,6 +55,7 @@ pub struct Turn {
     pub id: String,
     pub question: String,
     pub answer: String,
+    pub thinking: String,
     model: String,
     pub status: String,
     error: Option<String>,
@@ -57,7 +74,7 @@ impl Store {
         let db = self.db.lock().unwrap();
         let mut stmt = db
             .prepare(
-                "SELECT m.id,m.question,m.answer,m.model,m.status,m.error,m.created,m.revision<>?
+                "SELECT m.id,m.question,m.answer,m.model,m.status,m.error,m.created,m.revision<>?,m.thinking
              FROM chat_messages m JOIN chat_threads t ON m.thread=t.id
              WHERE t.recording=? AND t.id=? ORDER BY m.rowid",
             )
@@ -73,6 +90,7 @@ impl Store {
                     error: r.get(5)?,
                     created: r.get(6)?,
                     stale: r.get(7)?,
+                    thinking: r.get(8)?,
                 })
             })
             .map_err(err)?;
@@ -86,7 +104,6 @@ impl Store {
         question: &str,
         model: &str,
         stamp: &[u8],
-        retry: Option<&str>,
     ) -> Result<()> {
         // Always take the active map before SQLite, also when deleting or stopping.
         let mut chats = self.chats.lock().unwrap();
@@ -124,11 +141,11 @@ impl Store {
         {
             return Err("Chat not found.".into());
         }
-        if let Some(previous) = retry {
-            let removed = tx.execute(
-                "DELETE FROM chat_messages WHERE thread=? AND id=? AND question=? AND status IN ('failed','interrupted','stopped')",
-                params![active.thread,previous,question]).map_err(err)?;
-            if removed != 1 {
+        if let Some(previous) = &active.retry {
+            let valid: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE thread=? AND id=? AND question=? AND status IN ('failed','interrupted','stopped'))",
+                params![active.thread,previous,question], |r| r.get(0)).map_err(err)?;
+            if !valid {
                 return Err("This reply cannot be retried.".into());
             }
         }
@@ -155,6 +172,7 @@ impl Store {
         id: &str,
         request: &str,
         answer: &str,
+        thinking: &str,
         result: Result<()>,
     ) -> Result<()> {
         let mut chats = self.chats.lock().unwrap();
@@ -169,13 +187,24 @@ impl Store {
         } else {
             "failed"
         };
-        let saved = self.db.lock().unwrap().execute(
-            "UPDATE chat_messages SET answer=?,status=?,error=? WHERE id=? AND status='running'",
-            params![answer, status, result.err(), request],
-        );
+        let saved = (|| -> rusqlite::Result<()> {
+            let mut db = self.db.lock().unwrap();
+            let tx = db.transaction()?;
+            tx.execute(
+                "UPDATE chat_messages SET answer=?,thinking=?,status=?,error=? WHERE id=? AND status='running'",
+                params![answer, thinking, status, result.err(), request],
+            )?;
+            // Retire the old partial only once the replacement is safely stored.
+            if let Some(previous) = &active.retry {
+                tx.execute(
+                    "DELETE FROM chat_messages WHERE thread=? AND id=? AND (?='complete' OR (answer='' AND thinking=''))",
+                    params![active.thread,previous,status],
+                )?;
+            }
+            tx.commit()
+        })();
         chats.remove(id);
-        saved.map_err(err)?;
-        Ok(())
+        saved.map_err(err)
     }
 }
 
@@ -267,12 +296,13 @@ mod tests {
         let active = |request: &str| Active {
             thread: thread.clone(),
             request: request.into(),
+            retry: None,
             token: CancellationToken::new(),
         };
         let stamp = revision(&db.get("a").unwrap()).unwrap();
         let wrong = revision(&db.get("b").unwrap()).unwrap();
         assert!(db
-            .start_turn("b", active("x"), "test", "model", &wrong, None)
+            .start_turn("b", active("x"), "test", "model", &wrong)
             .is_err());
         let first = || Active {
             thread: String::new(),
@@ -280,7 +310,16 @@ mod tests {
         };
         // Failure after the thread insert must roll back the entire transaction.
         assert!(db
-            .start_turn("a", first(), "Plans?", "model", &stamp, Some("missing"))
+            .start_turn(
+                "a",
+                Active {
+                    retry: Some("missing".into()),
+                    ..first()
+                },
+                "Plans?",
+                "model",
+                &stamp
+            )
             .is_err());
         assert_eq!(
             db.db
@@ -291,27 +330,39 @@ mod tests {
                 .unwrap(),
             0
         );
-        db.start_turn("a", first(), "Plans?", "model", &stamp, None)
+        db.start_turn("a", first(), "Plans?", "model", &stamp)
             .unwrap();
         assert!(db
-            .start_turn("a", active("2"), "Plans?", "model", &stamp, None)
+            .start_turn("a", active("2"), "Plans?", "model", &stamp)
             .is_err());
         assert!(db.delete("a").is_err());
         db.chats.lock().unwrap()["a"].token.cancel();
-        db.finish_turn("a", "1", "partial", Ok(())).unwrap();
-        assert_eq!(db.turns("a", &thread, &stamp).unwrap()[0].status, "stopped");
-        db.start_turn("a", active("2"), "Plans?", "model", &stamp, Some("1"))
+        db.finish_turn("a", "1", "partial", "Check sources", Ok(()))
             .unwrap();
-        db.finish_turn("a", "2", "evidence [[T0]]", Ok(())).unwrap();
+        assert_eq!(db.turns("a", &thread, &stamp).unwrap()[0].status, "stopped");
+        db.start_turn(
+            "a",
+            Active {
+                retry: Some("1".into()),
+                ..active("2")
+            },
+            "Plans?",
+            "model",
+            &stamp,
+        )
+        .unwrap();
+        db.finish_turn("a", "2", "evidence [[T0]]", "Check sources", Ok(()))
+            .unwrap();
         assert!(db.turns("a", "other", &stamp).unwrap().is_empty());
         assert!(db.turns("b", &thread, &stamp).unwrap().is_empty());
-        db.start_turn("a", active("3"), "why?", "model", &stamp, None)
+        db.start_turn("a", active("3"), "why?", "model", &stamp)
             .unwrap();
         drop(db);
         let db = open();
         let turns = db.turns("a", &thread, &stamp).unwrap();
         assert_eq!(turns.len(), 2);
         assert_eq!(turns[0].answer, "evidence [[T0]]");
+        assert_eq!(turns[0].thinking, "Check sources");
         assert_eq!(turns[1].status, "interrupted");
         db.change("a", |r| {
             r.transcript.text = "revised".into();
@@ -320,6 +371,48 @@ mod tests {
         .unwrap();
         let revised = revision(&db.get("a").unwrap()).unwrap();
         assert!(db.turns("a", &thread, &revised).unwrap()[0].stale);
+        db.start_turn(
+            "a",
+            Active {
+                retry: Some("3".into()),
+                ..active("4")
+            },
+            "why?",
+            "model",
+            &revised,
+        )
+        .unwrap();
+        db.finish_turn(
+            "a",
+            "4",
+            "original partial",
+            "Check sources",
+            Err("closed".into()),
+        )
+        .unwrap();
+        db.start_turn(
+            "a",
+            Active {
+                retry: Some("4".into()),
+                ..active("5")
+            },
+            "why?",
+            "model",
+            &revised,
+        )
+        .unwrap();
+        db.finish_turn(
+            "a",
+            "5",
+            "retry partial",
+            "Check sources",
+            Err("closed again".into()),
+        )
+        .unwrap();
+        let turns = db.turns("a", &thread, &revised).unwrap();
+        assert_eq!(turns[1].answer, "original partial");
+        assert_eq!(turns[2].answer, "retry partial");
+        assert!(turns[1..].iter().all(|turn| turn.status == "failed"));
         db.delete("a").unwrap();
         assert!(db.get("b").is_ok());
         let conn = db.db.lock().unwrap();

@@ -1,5 +1,6 @@
 import {
   BlockTypeSelect,
+  ButtonWithTooltip,
   BoldItalicUnderlineToggles,
   ChangeCodeMirrorLanguage,
   codeBlockPlugin,
@@ -25,113 +26,147 @@ import {
   thematicBreakPlugin,
   toolbarPlugin,
   UndoRedo,
-  type CodeBlockEditorDescriptor,
+  DiffSourceToggleWrapper,
+  diffSourcePlugin,
   type MDXEditorMethods,
 } from "@mdxeditor/editor"
-import { forwardRef, useEffect, useState } from "react"
+import { forwardRef, useEffect, useState, useRef } from "react"
+import { Ellipsis } from "lucide-react"
+import { useText } from "@/desktop/api"
 import { cn } from "@/lib/utils"
 
 import "@mdxeditor/editor/style.css"
 
-const CODE_BLOCK_LANGUAGES = {
-  text: "Plain text",
-  markdown: "Markdown",
-  js: "JavaScript",
-  ts: "TypeScript",
-  tsx: "TypeScript (React)",
-  python: "Python",
-  bash: "Bash",
-  json: "JSON",
-} as const
+import { useDocumentDarkMode } from "./useDocumentDarkMode"
+import { codeLanguages } from "./codeLanguages"
 
-const readOnlyCode: CodeBlockEditorDescriptor = {
-  priority: 1,
-  match: () => true,
-  Editor: ({ code }) => <pre><code>{code}</code></pre>,
+function ExtraTools() {
+  const [open, setOpen] = useState(false)
+  const container = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const t = useText()
+  useEffect(() => {
+    if (!open) return
+    function outside(event: PointerEvent) {
+      if (!container.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener("pointerdown", outside)
+    return () => document.removeEventListener("pointerdown", outside)
+  }, [open])
+  return (
+    <div
+      className="extraTools"
+      ref={container}
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          setOpen(false)
+          trigger.current?.focus()
+        }
+      }}
+      onBlur={(event) => {
+        if (
+          event.relatedTarget &&
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          setOpen(false)
+      }}
+    >
+      <ButtonWithTooltip
+        ref={trigger}
+        title={t("More formatting", "更多格式")}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <Ellipsis />
+      </ButtonWithTooltip>
+      <div
+        className="insertTools"
+        data-open={open}
+        onClick={() => setOpen(false)}
+      >
+        <InsertImage />
+        <InsertTable />
+        <InsertCodeBlock />
+        <InsertThematicBreak />
+      </div>
+    </div>
+  )
 }
 
 function NoteEditorToolbar() {
   return (
-    <ConditionalContents
-      options={[
-        {
-          when: (editor) => editor?.editorType === "codeblock",
-          contents: () => <ChangeCodeMirrorLanguage />,
-        },
-        {
-          fallback: () => (
-            <>
-              <UndoRedo />
-              <Separator />
-              <BlockTypeSelect />
-              <Separator />
-              <BoldItalicUnderlineToggles />
-              <CodeToggle />
-              <Separator />
-              <ListsToggle />
-              <Separator />
-              <CreateLink />
-              <InsertImage />
-              <InsertTable />
-              <InsertCodeBlock />
-              <InsertThematicBreak />
-            </>
-          ),
-        },
-      ]}
-    />
+    <DiffSourceToggleWrapper options={["rich-text", "source"]}>
+      <ConditionalContents
+        options={[
+          {
+            when: (editor) => editor?.editorType === "codeblock",
+            contents: () => <ChangeCodeMirrorLanguage />,
+          },
+          {
+            fallback: () => (
+              <>
+                <UndoRedo />
+                <Separator />
+                <BlockTypeSelect />
+                <Separator />
+                <BoldItalicUnderlineToggles />
+                <CodeToggle />
+                <Separator />
+                <ListsToggle />
+                <Separator />
+                <CreateLink />
+                <ExtraTools />
+              </>
+            ),
+          },
+        ]}
+      />
+    </DiffSourceToggleWrapper>
   )
 }
 
-function useDocumentDarkMode() {
-  const [isDark, setIsDark] = useState(false)
+const InitializedMDXEditor = forwardRef<
+  MDXEditorMethods,
+  React.ComponentProps<typeof MDXEditor>
+>((props, ref) => {
+  const isDark = useDocumentDarkMode()
+  const t = useText()
 
-  useEffect(() => {
-    const root = document.documentElement
-    const sync = () => setIsDark(root.classList.contains("dark"))
-    sync()
-    const observer = new MutationObserver(sync)
-    observer.observe(root, { attributes: true, attributeFilter: ["class"] })
-    return () => observer.disconnect()
-  }, [])
-
-  return isDark
-}
-
-const InitializedMDXEditor = forwardRef<MDXEditorMethods, React.ComponentProps<typeof MDXEditor>>(
-  (props, ref) => {
-    const isDark = useDocumentDarkMode()
-
-    return (
-      <MDXEditor
-        {...props}
-        ref={ref}
-        className={cn("mdx-note-mdxeditor", isDark && "dark-theme", props.className)}
-        plugins={[
-          headingsPlugin(),
-          listsPlugin(),
-          quotePlugin(),
-          thematicBreakPlugin(),
-          linkPlugin(),
-          linkDialogPlugin(),
-          tablePlugin(),
-          imagePlugin(),
-          ...(props.readOnly
-            ? [codeBlockPlugin({ codeBlockEditorDescriptors: [readOnlyCode] })]
-            : [
-                codeBlockPlugin({ defaultCodeBlockLanguage: "text" }),
-                codeMirrorPlugin({ codeBlockLanguages: CODE_BLOCK_LANGUAGES }),
-                markdownShortcutPlugin(),
-                toolbarPlugin({
-                  toolbarClassName: "mdxeditor-toolbar mdx-note-toolbar",
-                  toolbarContents: () => <NoteEditorToolbar />,
-                }),
-              ]),
-        ]}
-      />
-    )
-  },
-)
+  return (
+    <MDXEditor
+      {...props}
+      ref={ref}
+      translation={(key, fallback) => {
+        if (key === "toolbar.source") return t(fallback, "Markdown 源码")
+        if (key === "toolbar.richText") return t(fallback, "富文本")
+        return fallback
+      }}
+      className={cn(
+        "mdx-note-mdxeditor",
+        isDark && "dark-theme",
+        props.className,
+      )}
+      plugins={[
+        headingsPlugin(),
+        listsPlugin(),
+        quotePlugin(),
+        thematicBreakPlugin(),
+        linkPlugin(),
+        linkDialogPlugin(),
+        tablePlugin(),
+        imagePlugin(),
+        codeBlockPlugin({ defaultCodeBlockLanguage: "text" }),
+        codeMirrorPlugin({ codeBlockLanguages: codeLanguages }),
+        diffSourcePlugin({ viewMode: "rich-text" }),
+        markdownShortcutPlugin(),
+        toolbarPlugin({
+          toolbarClassName: "mdxeditor-toolbar mdx-note-toolbar",
+          toolbarContents: () => <NoteEditorToolbar />,
+        }),
+      ]}
+    />
+  )
+})
 
 InitializedMDXEditor.displayName = "InitializedMDXEditor"
 

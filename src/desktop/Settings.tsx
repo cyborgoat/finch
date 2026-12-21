@@ -1,13 +1,22 @@
+import { About } from "./About"
 import { Connection, type ProfileEditor } from "./Profiles"
 import { Templates } from "./Templates"
 import { Voices } from "./Voices"
 import { FolderSettings } from "./FolderSettings"
 import { resolveUnsaved, type ExitGuard } from "./unsaved"
-import { useState, useRef, useImperativeHandle, type Ref } from "react"
+import {
+  useEffect,
+  useState,
+  useRef,
+  useImperativeHandle,
+  type Ref,
+} from "react"
 import {
   UsersRound,
   FolderOpen,
-  Cpu,
+  AudioLines,
+  MessagesSquare,
+  Info,
   Palette,
   Keyboard,
   Search,
@@ -33,12 +42,10 @@ export function Preferences({
   prefs,
   initial,
   libraryBusy,
-  preview,
   close,
 }: {
   ref: Ref<ExitGuard>
   prefs: Settings
-  preview: (value: Appearance) => void
   initial: Tab
   libraryBusy: boolean
   close: () => void
@@ -48,88 +55,124 @@ export function Preferences({
   const template = useRef<ExitGuard>(null)
   const [locked, lock] = useState(false)
   const [tab, setTab] = useState<Tab>(initial)
-  const [draft, set] = useState(prefs)
+  const [search, filter] = useState("")
   const [error, setError] = useState("")
+  const [saved, setSaved] = useState(false)
+  const pending = useRef<Promise<void>>(Promise.resolve())
+  const failures = useRef(0)
+  const name = useRef<HTMLInputElement>(null)
   const t = useText()
-  // Speaker switches, model profiles and templates save independently.
-  const changed =
-    draft.name !== prefs.name ||
-    draft.language !== prefs.language ||
-    draft.transcript_language !== prefs.transcript_language ||
-    draft.output !== prefs.output ||
-    draft.style !== prefs.style ||
-    draft.format !== prefs.format ||
-    draft.autosave !== prefs.autosave ||
-    draft.appearance.theme !== prefs.appearance.theme ||
-    draft.appearance.density !== prefs.appearance.density ||
-    draft.appearance.reading_size !== prefs.appearance.reading_size
-  async function save() {
-    lock(true)
+  useEffect(() => {
+    if (!saved) return
+    const timer = setTimeout(() => setSaved(false), 1800)
+    return () => clearTimeout(timer)
+  }, [saved])
+
+  // Serialize quick changes and merge each patch with the latest saved settings.
+  function save(patch: Partial<Settings>) {
+    setSaved(false)
     setError("")
-    try {
-      await call("preferences", {
-        prefs: {
-          ...draft,
-          diarization: prefs.diarization,
-          match_voice: prefs.match_voice,
-        },
+    const request = pending.current.then(async () => {
+      const latest = client.getQueryData<Settings>(["settings"]) ?? prefs
+      const result = await call("preferences", {
+        prefs: { ...latest, ...patch },
       })
-      await client.invalidateQueries({ queryKey: ["settings"] })
-      return true
-    } catch (e) {
+      client.setQueryData(["settings"], result)
+      setSaved(true)
+    })
+    pending.current = request.catch((e) => {
+      failures.current++
+      setSaved(false)
       setError(String(e))
-      return false
-    } finally {
-      lock(false)
-    }
+      if (patch.name !== undefined && name.current)
+        name.current.value = prefs.name
+    })
+    return pending.current
   }
   async function canLeave(next?: Tab) {
     if (locked || next === tab) return false
+    const before = failures.current
+    name.current?.blur()
+    await pending.current
+    if (failures.current !== before) return false
     if (template.current && !(await template.current.canLeave())) return false
     const editor = profile.current
-    const leavingSettings = !next && changed
-    if (editor?.dirty) {
-      const question = leavingSettings
-        ? editor.prompt +
-          " " +
-          t(
-            "Your other settings changes will also be saved or discarded.",
-            "其他设置更改也将一并保存或放弃。",
-          )
-        : editor.prompt
-      return resolveUnsaved(t, question, async () => {
-        if (!(await editor.save())) return false
-        return !leavingSettings || save()
-      })
-    }
-    return (
-      !leavingSettings ||
-      resolveUnsaved(
-        t,
-        t(
-          "Save your changes before closing Settings?",
-          "关闭设置前保存更改吗？",
-        ),
-        save,
-      )
-    )
+    return !editor?.dirty || resolveUnsaved(t, editor.prompt, editor.save)
   }
   useImperativeHandle(ref, () => ({ canLeave }))
   async function leave(next?: Tab) {
     if (!(await canLeave(next))) return
-    if (next) setTab(next)
-    else close()
+    if (next) {
+      setError("")
+      setSaved(false)
+      filter("")
+      setTab(next)
+    } else close()
   }
   const tabs = [
-    ["general", t("General", "通用"), SlidersHorizontal],
-    ["appearance", t("Appearance", "外观"), Palette],
-    ["speech", t("Models", "模型"), Cpu],
-    ["speakers", t("Speakers", "说话人"), UsersRound],
-    ["notes", t("Notes", "笔记"), NotebookPen],
-    ["storage", t("Storage", "存储"), FolderOpen],
-    ["shortcuts", t("Shortcuts", "快捷键"), Keyboard],
+    [
+      "general",
+      t("General", "通用"),
+      SlidersHorizontal,
+      "your name interface language transcript language 你的名字 界面语言 转写语言",
+    ],
+    [
+      "appearance",
+      t("Appearance", "外观"),
+      Palette,
+      "theme dark light reading text size density 主题 深色 浅色 阅读字号 界面密度",
+    ],
+    [
+      "speech",
+      t("Speech models", "语音模型"),
+      AudioLines,
+      "asr transcription processing fast precise response format api key profile certificate tls url 语音识别 转写 快速 精准 证书 密钥 接口 配置",
+    ],
+    [
+      "llm",
+      t("Language models", "语言模型"),
+      MessagesSquare,
+      "llm chat model max output tokens generation limit anthropic openai api key profile certificate tls url 对话 大语言模型 最大输出令牌数 证书 密钥 接口 配置",
+    ],
+    [
+      "speakers",
+      t("Speakers", "说话人"),
+      UsersRound,
+      "voiceprint diarization matching separation 声纹 匹配 区分",
+    ],
+    [
+      "notes",
+      t("Notes", "笔记"),
+      NotebookPen,
+      "templates summary style format language autosave 模板 摘要 风格 格式 语言 自动保存",
+    ],
+    [
+      "storage",
+      t("Storage", "存储"),
+      FolderOpen,
+      "data folder files recordings library libraries disk space 数据 文件夹 录音库 空间",
+    ],
+    ["shortcuts", t("Shortcuts", "快捷键"), Keyboard, "keyboard hotkeys 键盘"],
+    [
+      "about",
+      t("About", "关于"),
+      Info,
+      "version update release license documentation help issues diagnostics 版本 更新 许可 文档 帮助 反馈 诊断",
+    ],
   ] as const
-  const section = tab === "llm" ? "speech" : tab
+  const query = search.trim().toLowerCase()
+  const matches = tabs.filter(([id, title, , terms]) =>
+    query
+      .split(/\s+/)
+      .every((word) =>
+        (id + " " + title + " " + terms).toLowerCase().includes(word),
+      ),
+  )
+  const groups = {
+    speech: t("AI & recording", "AI 与录音"),
+    storage: t("System", "系统"),
+  }
+  const searchLabel = t("Search settings", "搜索设置")
   const langs = [
     ["en", "English"],
     ["zh", "简体中文"],
@@ -142,30 +185,59 @@ export function Preferences({
       <Picker
         label={label}
         showLabel
-        value={draft[k]}
+        value={prefs[k]}
         options={options}
-        onChange={(value) => set({ ...draft, [k]: value })}
+        onChange={(value) => void save({ [k]: value })}
       />
     )
   }
   return (
     <Modal title={t("Settings", "设置")} close={() => void leave()} wide>
       <div className="preferences">
-        <nav>
-          {tabs.map(([id, title, Symbol]) => (
-            <button
-              key={id}
-              className={section === id ? "active" : ""}
-              aria-current={section === id ? "page" : undefined}
-              disabled={locked}
-              onClick={() => {
-                if (section !== id) void leave(id)
+        <nav aria-label={t("Settings", "设置")}>
+          <label className="search">
+            <Search />
+            <input
+              type="search"
+              aria-label={searchLabel}
+              placeholder={searchLabel}
+              value={search}
+              onChange={(e) => filter(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return
+                if (e.key === "Enter" && query && matches.length) {
+                  if (matches[0][0] === tab) filter("")
+                  else void leave(matches[0][0])
+                }
+                if (e.key === "Escape" && search) {
+                  e.preventDefault()
+                  filter("")
+                }
               }}
-            >
-              <Symbol />
-              {title}
-            </button>
+            />
+          </label>
+          {matches.map(([id, title, Symbol]) => (
+            <div key={id}>
+              {!query && (id === "speech" || id === "storage") && (
+                <h3>{groups[id]}</h3>
+              )}
+              <button
+                className={tab === id ? "active" : ""}
+                aria-current={tab === id ? "page" : undefined}
+                disabled={locked}
+                onClick={() => {
+                  if (id === tab) filter("")
+                  else void leave(id)
+                }}
+              >
+                <Symbol />
+                {title}
+              </button>
+            </div>
           ))}
+          {!matches.length && (
+            <p role="status">{t("No matching settings", "没有匹配的设置")}</p>
+          )}
         </nav>
         <section key={tab}>
           {error && (
@@ -174,50 +246,37 @@ export function Preferences({
             </p>
           )}
           {tab !== "speech" && tab !== "llm" && (
-            <h2>{tabs.find(([k]) => k === tab)?.[1]}</h2>
+            <h2>
+              {tabs.find(([k]) => k === tab)?.[1]}
+              {saved && (
+                <small className="success" role="status">
+                  <Check />
+                  {t("Saved", "已保存")}
+                </small>
+              )}
+            </h2>
           )}
-          {tab === "shortcuts" ? (
+          {tab === "about" ? (
+            <About />
+          ) : tab === "shortcuts" ? (
             <Shortcuts />
           ) : tab === "storage" ? (
-            <FolderSettings blocked={libraryBusy || changed} lock={lock} />
+            <FolderSettings blocked={libraryBusy} lock={lock} />
           ) : tab === "speakers" ? (
-            <Voices prefs={prefs} lock={lock} />
+            <Voices prefs={prefs} lock={lock} save={save} />
           ) : tab === "speech" || tab === "llm" ? (
-            <>
-              <div
-                className="modelTabs"
-                role="group"
-                aria-label={t("Models", "模型")}
-              >
-                {(["speech", "llm"] as const).map((category) => (
-                  <button
-                    key={category}
-                    aria-pressed={category === tab}
-                    disabled={locked}
-                    onClick={() => void leave(category)}
-                  >
-                    {category === "speech"
-                      ? t("Speech model (ASR)", "语音识别模型 (ASR)")
-                      : t("Language model (LLM)", "大语言模型 (LLM)")}
-                  </button>
-                ))}
-              </div>
-              <Connection
-                profiles={prefs[tab]}
-                kind={tab}
-                lock={lock}
-                ref={profile}
-              />
-            </>
+            <Connection
+              profiles={prefs[tab]}
+              kind={tab}
+              lock={lock}
+              ref={profile}
+            />
           ) : (
             <div className="stack settingRows">
               {tab === "appearance" ? (
                 <AppearanceSettings
-                  value={draft.appearance}
-                  change={(appearance) => {
-                    set({ ...draft, appearance })
-                    preview(appearance)
-                  }}
+                  value={prefs.appearance}
+                  change={(appearance) => void save({ appearance })}
                 />
               ) : tab === "general" ? (
                 <>
@@ -240,8 +299,17 @@ export function Preferences({
                     </div>
                     <input
                       id="yourName"
-                      value={draft.name}
-                      onChange={(e) => set({ ...draft, name: e.target.value })}
+                      ref={name}
+                      defaultValue={prefs.name}
+                      placeholder={t("Me", "我")}
+                      onBlur={(e) => {
+                        if (e.target.value !== prefs.name)
+                          void save({ name: e.target.value })
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.nativeEvent.isComposing)
+                          e.currentTarget.blur()
+                      }}
                     />
                   </div>
                   {select(
@@ -297,29 +365,15 @@ export function Preferences({
                   <label className="check">
                     <input
                       type="checkbox"
-                      checked={draft.autosave}
+                      checked={prefs.autosave}
                       onChange={(e) =>
-                        set({ ...draft, autosave: e.target.checked })
+                        void save({ autosave: e.target.checked })
                       }
                     />
                     {t("Automatically save notes", "自动保存笔记")}
                   </label>
                 </>
               )}
-              <footer>
-                <button onClick={() => void leave()} disabled={locked}>
-                  {t("Cancel", "取消")}
-                </button>
-                <button
-                  disabled={locked}
-                  className="primary"
-                  onClick={async () => {
-                    if (!changed || (await save())) close()
-                  }}
-                >
-                  {t("Save", "保存")}
-                </button>
-              </footer>
             </div>
           )}
         </section>
@@ -409,6 +463,9 @@ function Shortcuts() {
     [t("Import audio", "导入音频"), mod + "O"],
     [t("Search recordings", "搜索录音"), mod + "F"],
     [t("Settings", "设置"), mod + ","],
+    [t("Next transcript match", "下一处转写匹配"), "Enter"],
+    [t("Previous transcript match", "上一处转写匹配"), "Shift + Enter"],
+    [t("Toggle note Edit / View", "切换笔记编辑与阅读"), mod + "Shift+E"],
     [t("Save note", "保存笔记"), mod + "S"],
     [t("Play or pause", "播放或暂停"), t("Space", "空格")],
     [t("Skip back 15 seconds", "快退 15 秒"), "←"],

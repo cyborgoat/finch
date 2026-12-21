@@ -45,6 +45,8 @@ export type Config = {
   url: string
   unverified_tls_url: string | null
   model: string
+  max_output_tokens: number | null
+  legacy_max_tokens: boolean
   keyed: boolean
   format: string
 }
@@ -92,6 +94,7 @@ export type Tab =
   | "appearance"
   | "shortcuts"
   | "storage"
+  | "about"
 export type DataFolder = {
   path: string
   default_path: string
@@ -99,10 +102,14 @@ export type DataFolder = {
 }
 type Id = { id: string }
 type Connection = { kind: Category; config: Config; key: string | null }
+export type ChatDelta =
+  | { kind: "start" }
+  | { kind: "thinking" | "answer"; text: string }
 export type ChatTurn = {
   id: string
   question: string
   answer: string
+  thinking: string
   model: string
   status: "running" | "complete" | "stopped" | "failed" | "interrupted"
   stale: boolean
@@ -113,7 +120,22 @@ type Chat = Id & { thread: string }
 type Commands = {
   data_folder: [void, DataFolder]
   pick_data_folder: [void, string | null]
-  switch_data_folder: [{ path: string }, void]
+  switch_data_folder: [{ path: string; create: boolean }, void]
+  storage_info: [void, { bytes: number | null; recent: [string, boolean][] }]
+  open_destination: [
+    {
+      destination:
+        | "folder"
+        | "releases"
+        | "docs"
+        | "issues"
+        | "license"
+        | "ffmpeg"
+        | "sherpa"
+    },
+    void,
+  ]
+  latest_version: [void, string]
   chat_threads: [Id, { id: string; title: string }[]]
   chat_messages: [Chat, ChatTurn[]]
   rename_chat: [Chat & { title: string }, void]
@@ -126,7 +148,7 @@ type Commands = {
         retry?: string
         profile: Config
       }
-      delta: Channel<string>
+      delta: Channel<ChatDelta>
     },
     void,
   ]
@@ -135,7 +157,7 @@ type Commands = {
   built_in_templates: [void, Template[]]
   save_template: [{ item: Template }, Settings]
   delete_template: [Id, Settings]
-  preferences: [{ prefs: Settings }, void]
+  preferences: [{ prefs: Settings }, Settings]
   library: [void, Summary[]]
   detail: [Id, RecordingData]
   rename: [Id & { title: string }, void]
@@ -196,6 +218,8 @@ export const client = new QueryClient({
     },
   },
 })
+// Test status stays in memory for this app session only.
+client.setQueryDefaults(["last-test"], { gcTime: Infinity })
 export function refresh(id?: string) {
   void client.invalidateQueries({ queryKey: ["library"] })
   if (id) void client.invalidateQueries({ queryKey: ["detail", id] })
@@ -243,6 +267,29 @@ export function providerMessage(
   message: string,
   t: ReturnType<typeof useText>,
 ) {
+  if (message === "Connection closed before the reply finished.")
+    return t(
+      "The stream ended without confirming completion. Check your connection or gateway and retry.",
+      "数据流结束时未收到完成信号。请检查网络或网关后重试。",
+    )
+  if (message === "The provider interrupted the reply.")
+    return t(
+      "The provider stopped this reply. Try rephrasing your question or switching models.",
+      "服务商中止了回答。请尝试修改问题或切换模型。",
+    )
+  if (
+    message === "Invalid chat stream." ||
+    message === "Invalid stream encoding."
+  )
+    return t(
+      "Couldn’t read the reply stream. Check the profile’s API format and streaming support.",
+      "无法读取回答数据流。请检查模型配置的 API 格式和流式输出支持。",
+    )
+  if (message === "Reply reached the model output limit.")
+    return t(
+      "Reply reached the model output limit. Check Max output tokens in Settings → Language models, or ask for a shorter reply.",
+      "回答已达到模型输出上限。请在设置 → 语言模型中检查最大输出令牌数，或要求模型简短回答。",
+    )
   const translations: Record<string, string> = {
     "TLS certificate issuer is not trusted.": "不信任此 TLS 证书的签发机构。",
     "TLS certificate validation failed. Check the hostname, certificate validity and system clock.":

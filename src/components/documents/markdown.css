@@ -1,0 +1,102 @@
+.notePreview > :is(ul, ol, blockquote, .mdTable, .mdBlock, hr) {
+  margin-block: 0.85em;
+}
+.notePreview h1 {
+  font-size: 1.5em;
+}
+.notePreview img {
+  max-width: 100%;
+}
+.notePreview :not(pre) > code {
+  background: var(--side);
+  padding: 0.1em 0.3em;
+  font-size: 0.9em;
+  border-radius: 4px;
+}
+.mdTable,
+.mdFormula {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.mdTable table {
+  border-collapse: collapse;
+}
+.mdTable :is(td, th) {
+  border: 1px solid var(--line);
+  padding: 5px 9px;
+}
+.mdTable th {
+  background: var(--side);
+}
+.mdFormula .katex-display {
+  margin-block: 0.6em;
+}
+.mdBlock {
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--side);
+  overflow: hidden;
+}
+.mdBlockTools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px 3px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--sub);
+  font-size: 12px;
+}
+.mdBlockTools span {
+  margin-right: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mdBlockTools button {
+  font-size: inherit;
+  min-height: 25px;
+  padding: 3px 6px;
+  color: inherit;
+}
+.mdBlockTools svg {
+  width: 14px;
+  height: 14px;
+}
+.mdBlock .mdDiagram {
+  display: block;
+  max-width: 100%;
+  max-height: 65vh;
+  padding: 12px;
+  margin: 0 auto;
+  background: var(--paper);
+}
+.mdBlock pre,
+.editor .prose .mdBlock pre {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  white-space: pre;
+  font-size: 13px;
+  line-height: 1.55;
+  user-select: text;
+  tab-size: 4;
+}
+.mdBlock :is(.hljs-keyword, .hljs-selector-tag, .hljs-tag, .hljs-meta) {
+  color: var(--speaker-1);
+}
+.mdBlock :is(.hljs-string, .hljs-attr, .hljs-regexp) {
+  color: var(--accent);
+}
+.mdBlock :is(.hljs-title, .hljs-built_in, .hljs-type, .hljs-name) {
+  color: var(--speaker-3);
+}
+.mdBlock :is(.hljs-number, .hljs-literal, .hljs-variable, .hljs-symbol) {
+  color: var(--speaker-4);
+}
+.mdBlock :is(.hljs-comment, .hljs-quote) {
+  color: var(--sub);
+  font-style: italic;
+}

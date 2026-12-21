@@ -19,6 +19,7 @@ Paths are relative to the repository root. Start with the [architecture](archite
 | --- | --- |
 | [main.rs](../src-tauri/src/main.rs) | Tauri setup, command registration and recording and note mutations |
 | [store.rs](../src-tauri/src/store.rs) | Serialized types, SQLite transactions, caches and recovery |
+| [desktop.rs](../src-tauri/src/desktop.rs) | Fixed external destinations and manual release check for [About](../src/desktop/About.tsx) |
 | [folders.rs](../src-tauri/src/folders.rs) | Library selection, startup recovery and media access for [Storage settings](../src/desktop/FolderSettings.tsx) |
 | [floating.rs](../src-tauri/src/floating.rs) | Floating recorder window, position and handoff to review |
 | [capture.rs](../src-tauri/src/capture.rs), [tap.m](../src-tauri/src/tap.m) | Microphone capture, WASAPI loopback and the macOS Core Audio tap |

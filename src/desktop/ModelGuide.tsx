@@ -175,8 +175,8 @@ export function ModelGuide({
                   )}
                 {anthropic &&
                   t(
-                    "Select Anthropic Messages under Advanced → API format. ",
-                    "在「高级 → API 格式」中选择 Anthropic Messages。",
+                    "Select Anthropic Messages under API format. ",
+                    "在「API 格式」中选择 Anthropic Messages。",
                   )}
                 {t(
                   "Give the profile a unique name, test the connection, then save it.",

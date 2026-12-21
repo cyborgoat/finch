@@ -9,6 +9,7 @@ import {
   report,
   useText,
   type ChatTurn,
+  type ChatDelta,
   type Config,
 } from "./api"
 
@@ -155,6 +156,7 @@ export function useChats(id: string, updated: number) {
         status: "running",
         created: Date.now(),
         answer: "",
+        thinking: "",
         stale: false,
         error: null,
         retry,
@@ -187,16 +189,33 @@ export function useChats(id: string, updated: number) {
         })
         void refresh()
       }
-      const delta = new Channel<string>((text) => {
-        if (!text) {
-          start()
-          return
-        }
+      // Providers can send several tokens per frame. Commit them together and
+      // flush before refreshing history, even if the window is in the background.
+      let frame: number | undefined
+      let pending = { thinking: "", answer: "" }
+      function flush() {
+        frame = undefined
+        const { thinking, answer } = pending
+        if (!thinking && !answer) return
+        pending = { thinking: "", answer: "" }
         patch((s) =>
           s.live?.id === request
-            ? { ...s, live: { ...s.live, answer: s.live.answer + text } }
+            ? {
+                ...s,
+                live: {
+                  ...s.live,
+                  thinking: s.live.thinking + thinking,
+                  answer: s.live.answer + answer,
+                },
+              }
             : s,
         )
+      }
+      const delta = new Channel<ChatDelta>((chunk) => {
+        if (chunk.kind === "start") return start()
+        if (!chunk.text) return
+        pending[chunk.kind] += chunk.text
+        frame ??= requestAnimationFrame(flush)
       })
       try {
         await call("ask_chat", {
@@ -205,6 +224,8 @@ export function useChats(id: string, updated: number) {
         })
         start()
       } finally {
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        flush()
         await Promise.all([
           refresh(),
           client.invalidateQueries({ queryKey: [...key, "turns", target] }),

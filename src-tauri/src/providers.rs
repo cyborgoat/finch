@@ -74,13 +74,18 @@ fn network_error(error: reqwest::Error) -> String {
 struct Api {
     client: Client,
     config: Config,
-    key: String,
+    key: profiles::Secret,
     parallelism: AtomicUsize,
     slots: &'static Semaphore,
 }
 impl Api {
-    fn new(kind: &str, config: Config, key: Option<String>) -> Result<Self> {
-        let key = profiles::secret(kind, &config, key)?;
+    fn new(
+        credentials: &profiles::Credentials,
+        kind: &str,
+        config: Config,
+        key: Option<String>,
+    ) -> Result<Self> {
+        let key = credentials.secret(kind, &config, key)?;
         let mut builder = Client::builder();
         let endpoint = reqwest::Url::parse(&config.url).map_err(err)?;
         // This client serves one profile and never follows redirects.
@@ -124,10 +129,10 @@ impl Api {
             request
         } else if self.config.protocol == "anthropic" {
             request
-                .header("x-api-key", &self.key)
+                .header("x-api-key", self.key.as_str())
                 .header("anthropic-version", "2023-06-01")
         } else {
-            request.bearer_auth(&self.key)
+            request.bearer_auth(self.key.as_str())
         };
         request.send().await
     }
@@ -224,23 +229,30 @@ impl Api {
     }
     async fn complete(&self, text: &str) -> Result<String> {
         let anthropic = self.config.protocol == "anthropic";
-        let mut payload =
+        let payload =
             json!({"model":self.config.model,"messages":[{"role":"user","content":text}]});
-        if anthropic {
-            payload["max_tokens"] = 4096.into();
-        }
-        let v = self.send(self.llm_request(&payload)).await?;
+        let v = self.send(self.llm_request(payload)).await?;
         reply_text(&v, anthropic).map(str::to_owned)
     }
-    fn llm_request(&self, payload: &Value) -> reqwest::RequestBuilder {
+    fn llm_request(&self, mut payload: Value) -> reqwest::RequestBuilder {
+        let limit = self.config.max_output_tokens.map(|n| n.get());
         let path = if self.config.protocol == "anthropic" {
+            payload["max_tokens"] = limit.unwrap_or(4096).into();
             "v1/messages"
         } else {
+            if let Some(limit) = limit {
+                let field = if self.config.legacy_max_tokens {
+                    "max_tokens"
+                } else {
+                    "max_completion_tokens"
+                };
+                payload[field] = limit.into();
+            }
             "chat/completions"
         };
         self.client
             .post(format!("{}/{path}", self.config.url.trim_end_matches('/')))
-            .json(payload)
+            .json(&payload)
     }
 }
 
@@ -269,7 +281,7 @@ pub async fn test_config(
     key: Option<String>,
 ) -> Result<Option<String>> {
     profiles::prepare(&mut db.settings()?, &kind, &mut config)?;
-    let api = Api::new(&kind, config, key)?;
+    let api = Api::new(&db.credentials, &kind, config, key)?;
     connection_result(test_connection(&api, &kind).await)
 }
 
@@ -420,6 +432,7 @@ pub async fn process(
             return Err("Active profile changed. Review the destination and try again.".into());
         }
         Some(Api::new(
+            &db.credentials,
             if speech { "speech" } else { "llm" },
             active.clone(),
             None,
@@ -506,6 +519,35 @@ pub fn cancel(db: State<Store>, id: String) {
 mod tests {
     use super::*;
     #[test]
+    fn output_limits_follow_the_profile_and_api_format() {
+        for (protocol, legacy, limit, expected) in [
+            ("openai", false, None, json!({})),
+            (
+                "openai",
+                false,
+                Some(8192),
+                json!({"max_completion_tokens":8192}),
+            ),
+            ("openai", true, Some(12345), json!({"max_tokens":12345})),
+            ("anthropic", false, None, json!({"max_tokens":4096})),
+            ("anthropic", false, Some(16384), json!({"max_tokens":16384})),
+        ] {
+            let config = Config {
+                protocol: protocol.into(),
+                model: "test".into(),
+                url: "http://localhost".into(),
+                max_output_tokens: limit.and_then(std::num::NonZeroU32::new),
+                legacy_max_tokens: legacy,
+                ..Default::default()
+            };
+            let api = Api::new(&Default::default(), "llm", config, None).unwrap();
+            let request = api.llm_request(json!({})).build().unwrap();
+            let bytes = request.body().unwrap().as_bytes().unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), expected);
+        }
+    }
+
+    #[test]
     fn json_replies_skip_empty_and_non_text_blocks() {
         let blocks = json!({"content":[{"type":"thinking"}, {"text":"  "}, {"text":" OK "}]});
         assert_eq!(reply_text(&blocks, true).unwrap(), "OK");
@@ -584,7 +626,13 @@ mod workflow {
             model: "test".into(),
             ..Default::default()
         };
-        let api = Api::new("llm", config, Some("private-key".into())).unwrap();
+        let api = Api::new(
+            &Default::default(),
+            "llm",
+            config,
+            Some("private-key".into()),
+        )
+        .unwrap();
         let message = api.complete("private-text").await.unwrap_err();
         assert!(message.contains("os error"), "{message}");
         assert!(!message.contains("private-"));
@@ -643,8 +691,8 @@ mod workflow {
             model: "test".into(),
             ..Default::default()
         };
-        let stt = Api::new("speech", config.clone(), None).unwrap();
-        let llm = Api::new("llm", config, None).unwrap();
+        let stt = Api::new(&Default::default(), "speech", config.clone(), None).unwrap();
+        let llm = Api::new(&Default::default(), "llm", config, None).unwrap();
         let file = db.root.join("audio/test.wav");
         std::fs::write(&file, include_bytes!("../check.wav")).unwrap();
         let mut audio = crate::media::inspect(file.clone()).unwrap();

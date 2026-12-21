@@ -497,6 +497,7 @@ mod tests {
         let r = recording(&db, Path::new("check.wav"));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut api = Api::new(
+            &db.credentials,
             "speech",
             Config {
                 url: format!("http://{}/v1", listener.local_addr().unwrap()),
@@ -614,6 +615,7 @@ mod tests {
             "The Ollama benchmark only accepts a loopback URL"
         );
         let mut api = Api::new(
+            &db.credentials,
             "speech",
             Config {
                 mode: if std::env::var_os("FINCH_PRECISE").is_some() {

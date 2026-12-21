@@ -48,7 +48,7 @@ Keep the scheme, host and port, then replace `/api/tags` with `/v1`. For example
 
 ## 4. Create the two profiles in Finch
 
-Open **Settings → Models → Speech model (ASR) → Add profile** and fill in the speech column. Select **Test connection**, then **Save & use**. Repeat under **Settings → Models → Language model (LLM) → Add profile** with the language model column. The example values are editable. Finch remembers each selection independently.
+Open **Settings → Speech models → Add profile** and fill in the speech column. Select **Test connection**, then **Save & use**. Repeat under **Settings → Language models → Add profile** with the language model column. The example values are editable. Finch remembers each selection independently.
 
 | Field | Speech model (ASR) | Language model (LLM) |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ Open **Settings → Models → Speech model (ASR) → Add profile** and fill in 
 | API key | Leave empty | Leave empty |
 | Processing mode | Fast | — |
 | Response format | Model default | — |
-| Advanced → API format | — | OpenAI Chat Completions |
+| API format | — | OpenAI Chat Completions |
 
 The speech connection test sends a bundled half-second WAV to `/audio/transcriptions`. During transcription Finch sends WAV files as multipart form data. The AI test sends a short prompt to `/chat/completions`. The first request may take longer as Ollama loads the model. No OpenAI account or API key is needed for these local profiles.
 

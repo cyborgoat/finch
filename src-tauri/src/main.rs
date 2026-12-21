@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod alignment;
 mod capture;
+mod desktop;
 mod floating;
 mod folders;
 mod media;
@@ -16,7 +17,7 @@ fn settings(db: State<Store>) -> Result<Settings> {
     db.settings()
 }
 #[tauri::command]
-fn preferences(db: State<Store>, mut prefs: Settings) -> Result<()> {
+fn preferences(db: State<Store>, mut prefs: Settings) -> Result<Settings> {
     db.update_settings(|current| {
         prefs.templates = std::mem::take(&mut current.templates);
         prefs.speech = std::mem::take(&mut current.speech);
@@ -24,7 +25,6 @@ fn preferences(db: State<Store>, mut prefs: Settings) -> Result<()> {
         *current = prefs;
         Ok(())
     })
-    .map(|_| ())
 }
 #[tauri::command]
 fn library(db: State<Store>) -> Result<Vec<serde_json::Value>> {
@@ -110,6 +110,9 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop::open_destination,
+            desktop::latest_version,
+            folders::storage_info,
             folders::data_folder,
             folders::pick_data_folder,
             folders::switch_data_folder,
