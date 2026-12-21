@@ -32,6 +32,7 @@ import {
 } from "@/components/ui/message-scroller"
 import { useChats } from "./chatSession"
 import {
+  activeProfile,
   clock,
   report,
   useText,
@@ -245,7 +246,8 @@ export default function Chat({
   const t = useText()
   const chat = useChats(r.id, updated)
   const input = useRef<HTMLTextAreaElement>(null)
-  const profile = prefs.llm[0]
+  const destination = activeProfile(prefs.llm)
+  const profile = destination?.profile
   const noteCount = r.notes.filter((note) => note.body.trim()).length
   const transcript = !!r.transcript.text.trim()
   const ready = transcript || noteCount > 0
@@ -261,7 +263,7 @@ export default function Chat({
     .filter(Boolean)
     .join(" · ")
   const sourceActions = (
-    <div className="row">
+    <div className="chatSourceActions">
       <button disabled={r.job?.status === "running"} onClick={transcribe}>
         <AudioLines />
         {t("Transcribe recording", "转写录音")}
@@ -429,7 +431,7 @@ export default function Chat({
                       title={profile.url + " · " + profile.model}
                     >
                       <span>
-                        {profile.model} · {new URL(profile.url).host}
+                        {profile.model} · {destination.host}
                       </span>
                     </button>
                   </>

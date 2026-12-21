@@ -69,6 +69,20 @@ export type Settings = {
   llm: Config[]
 }
 export type Category = "speech" | "llm"
+
+// Only the first profile is active. Never fall back to another destination.
+export function activeProfile(profiles: Config[]) {
+  const profile = profiles?.[0]
+  if (!profile?.model?.trim() || !profile.url) return
+  try {
+    const url = new URL(profile.url)
+    if (url.protocol === "http:" || url.protocol === "https:")
+      return { profile, host: url.host }
+  } catch {
+    // An incomplete saved endpoint should offer setup instead of breaking the view.
+  }
+}
+
 export type Tab =
   Category | "general" | "notes" | "speakers" | "appearance" | "shortcuts"
 type Id = { id: string }

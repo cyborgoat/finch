@@ -3,7 +3,14 @@ import { useState, useImperativeHandle, type Ref } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { Copy, Feather, Pencil, Plus, Trash2 } from "lucide-react"
-import { call, client, type Settings, type Template, useText } from "./api"
+import {
+  activeProfile,
+  call,
+  client,
+  type Settings,
+  type Template,
+  useText,
+} from "./api"
 import { HelpTip, Modal, Icon } from "./controls"
 import { QuickProfile } from "./Profiles"
 
@@ -35,6 +42,7 @@ export function Templates({
   generate?: (kind: string) => Promise<void>
 }) {
   const t = useText()
+  const llm = activeProfile(prefs.llm)?.profile
   const { data: builtins = [], error } = useQuery({
     queryKey: ["built-in-templates"],
     queryFn: () => call("built_in_templates"),
@@ -251,10 +259,10 @@ export function Templates({
               {generate && (
                 <>
                   {unavailable && <p>{unavailable}</p>}
-                  {prefs.llm.length ? (
+                  {llm ? (
                     <>
-                      <small title={prefs.llm[0].url}>
-                        {t("Generate with", "生成模型")} {prefs.llm[0].model}
+                      <small title={llm.url}>
+                        {t("Generate with", "生成模型")} {llm.model}
                       </small>
                       <footer>
                         <QuickProfile kind="llm" profiles={prefs.llm} />

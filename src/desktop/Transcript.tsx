@@ -11,6 +11,7 @@ import {
 import {
   type RecordingData,
   type Segment,
+  activeProfile,
   clock,
   useText,
   type Settings,
@@ -65,17 +66,17 @@ export function Transcript({
       ?.querySelector<HTMLElement>("[data-active=true]")
       ?.scrollIntoView({ block: "nearest" })
   }, [active, follow, current])
-  const ready = !!prefs.speech[0]?.model
+  const speech = activeProfile(prefs.speech)?.profile
   const busy = r.job?.status === "running"
   const local = r.job?.stage === "speakers"
   const command = (
     <button
       disabled={busy}
       className={text || segments.length ? "plain" : "primary"}
-      onClick={ready ? run : setup}
+      onClick={speech ? run : setup}
     >
-      {ready ? text ? <RefreshCw /> : <AudioLines /> : <Settings2 />}
-      {ready
+      {speech ? text ? <RefreshCw /> : <AudioLines /> : <Settings2 />}
+      {speech
         ? text
           ? t("Transcribe again", "重新转写")
           : t("Transcribe", "转写")
@@ -134,12 +135,8 @@ export function Transcript({
               ? local
                 ? t("Speaker analysis works offline.", "离线即可区分说话人。")
                 : r.job?.model
-              : ready
-                ? prefs.speech[0].name +
-                  " · " +
-                  prefs.speech[0].url +
-                  " · " +
-                  prefs.speech[0]?.model
+              : speech
+                ? speech.name + " · " + speech.url + " · " + speech.model
                 : t(
                     "Connect a speech API to turn this recording into text.",
                     "连接语音 API 将录音转换为文字。",

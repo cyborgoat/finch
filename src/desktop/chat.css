@@ -203,6 +203,18 @@
   font-size: 20px;
   letter-spacing: -0.55px;
 }
+.chatSourceActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+  gap: 8px;
+}
+.chatSourceActions button {
+  flex: none;
+  max-width: 100%;
+  white-space: normal;
+}
 .chatSuggestions {
   display: grid;
   gap: 0;

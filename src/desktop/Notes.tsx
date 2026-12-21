@@ -1,5 +1,5 @@
 import { Templates } from "./Templates"
-import { lazy, Suspense, useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import {
   Plus,
   NotebookPen,
@@ -19,16 +19,27 @@ import {
   type RecordingData,
   type Settings,
   type Note,
+  activeProfile,
   call,
   client,
   useText,
   report,
 } from "./api"
 import { Menu, Modal } from "./controls"
-const Editor = lazy(() =>
-  import("@/components/documents/MdxEditorCore").then((m) => ({
-    default: m.InitializedMDXEditor,
-  })),
+import { lazyPanel } from "./RecordingPanel"
+
+function LoadingNote() {
+  const t = useText()
+  return <p>{t("Loading note…", "正在加载笔记…")}</p>
+}
+
+const Editor = lazyPanel(
+  async () => {
+    const { InitializedMDXEditor } =
+      await import("@/components/documents/MdxEditorCore")
+    return { default: InitializedMDXEditor }
+  },
+  <LoadingNote />,
 )
 export type Draft = { record: string; note: Note }
 
@@ -47,17 +58,18 @@ async function saveNote({ record, note }: Draft) {
   return id
 }
 
-export async function createBlankNote(r: RecordingData, untitled: string) {
+export function blankNotePage(r: RecordingData, untitled: string): NotesPage {
   const used = new Set(r.notes.map((n) => n.title.trim() || untitled))
   let title = untitled
   for (let i = 2; used.has(title); i++) title = `${untitled} ${i}`
-  return saveNote({
-    record: r.id,
-    note: { id: "", title, model: "", body: "" },
-  })
+  return {
+    mode: "note-edit",
+    noteId: "",
+    blank: { id: "", title, model: "", body: "" },
+  }
 }
 
-export function useDraft(autosave: boolean) {
+export function useDraft(autosave: boolean, onCreated: (id: string) => void) {
   const [draft, setDraft] = useState<Draft>()
   const [saving, setSaving] = useState(false)
   const [failed, fail] = useState(false)
@@ -77,7 +89,14 @@ export function useDraft(autosave: boolean) {
         // A switch during autosave must wait for any newer edits as well.
         while (latest.current) {
           const snapshot = latest.current
-          await saveNote(snapshot)
+          const id = await saveNote(snapshot)
+          if (!snapshot.note.id) {
+            // Edits queued during the insert must update the same note.
+            const next = latest.current
+            if (next && next !== snapshot && next.record === snapshot.record)
+              change({ ...next, note: { ...next.note, id } })
+            onCreated(id)
+          }
           if (latest.current === snapshot) change()
         }
         return true
@@ -92,7 +111,7 @@ export function useDraft(autosave: boolean) {
     }
     pending.current = save()
     return pending.current
-  }, [change])
+  }, [change, onCreated])
   useEffect(() => {
     if (!autosave || !draft || failed || saving) return
     const timer = setTimeout(() => void persist(), 550)
@@ -111,7 +130,8 @@ export type NotesPage =
         previousIds: Set<string>
       }
     }
-  | { mode: "note-view" | "note-edit"; noteId: string }
+  | { mode: "note-view"; noteId: string }
+  | { mode: "note-edit"; noteId: string; blank?: Note }
 
 function preview(markdown: string) {
   return markdown
@@ -153,7 +173,6 @@ export function Notes({
 }) {
   const t = useText()
   const [dialog, setDialog] = useState<"new" | "templates">()
-  const [creating, setCreating] = useState(false)
   const titleInput = useRef<HTMLInputElement>(null)
   const { draft, change, saving } = editor
   const editing = page.mode === "note-edit"
@@ -164,18 +183,7 @@ export function Notes({
 
   useEffect(() => {
     if (editing) titleInput.current?.select()
-  }, [editing, note?.id])
-
-  async function create() {
-    if (creating) return
-    setCreating(true)
-    try {
-      const noteId = await createBlankNote(r, untitled)
-      await navigate({ mode: "note-edit", noteId })
-    } finally {
-      setCreating(false)
-    }
-  }
+  }, [editing])
 
   async function remove() {
     if (
@@ -215,7 +223,9 @@ export function Notes({
                   ? t("Saving…", "正在保存…")
                   : draft
                     ? t("Unsaved changes", "未保存")
-                    : t("Saved", "已保存")}
+                    : current.id
+                      ? t("Saved", "已保存")
+                      : t("New note", "新建笔记")}
               </small>
               {draft && !prefs.autosave && (
                 <button disabled={saving} onClick={() => void editor.persist()}>
@@ -258,7 +268,7 @@ export function Notes({
             </>
           )}
         </header>
-        <div className="noteScroll" key={current.id + page.mode}>
+        <div className="noteScroll" key={page.mode}>
           <article className="notePage">
             {editing ? (
               <input
@@ -273,31 +283,33 @@ export function Notes({
               <h1 className="noteTitle">{current.title.trim() || untitled}</h1>
             )}
             <div className="editor">
-              <Suspense fallback={<p>{t("Loading note…", "正在加载笔记…")}</p>}>
-                {!editing && !current.body.trim() ? (
-                  <p>
-                    {t(
-                      "This note is empty. Choose Edit to start writing.",
-                      "这篇笔记是空的，点击编辑开始记录。",
-                    )}
-                  </p>
-                ) : (
-                  <Editor
-                    markdown={current.body}
-                    readOnly={!editing}
-                    placeholder={editing ? t("Write a note…", "记录想法…") : ""}
-                    onChange={
-                      editing
-                        ? (body, initial) => {
-                            if (!initial && body !== current.body)
-                              update({ body })
-                          }
-                        : undefined
-                    }
-                    contentEditableClassName="prose"
-                  />
-                )}
-              </Suspense>
+              {!editing && !current.body.trim() ? (
+                <p>
+                  {t(
+                    "This note is empty. Choose Edit to start writing.",
+                    "这篇笔记是空的，点击编辑开始记录。",
+                  )}
+                </p>
+              ) : (
+                <Editor
+                  markdown={current.body}
+                  readOnly={!editing}
+                  placeholder={editing ? t("Write a note…", "记录想法…") : ""}
+                  onChange={
+                    editing
+                      ? (body, initial) => {
+                          if (
+                            !initial &&
+                            body !== current.body &&
+                            (current.id || current.body || body.trim())
+                          )
+                            update({ body })
+                        }
+                      : undefined
+                  }
+                  contentEditableClassName="prose"
+                />
+              )}
             </div>
           </article>
         </div>
@@ -314,7 +326,6 @@ export function Notes({
   const newNote = (
     <button
       className="primary"
-      disabled={creating}
       aria-haspopup="dialog"
       onClick={() => setDialog("new")}
     >
@@ -346,7 +357,7 @@ export function Notes({
               >
                 <Feather />
                 <span>
-                  {prefs.llm.length
+                  {activeProfile(prefs.llm)
                     ? t("Generate AI summary", "生成 AI 摘要")
                     : t("Set up language model", "配置语言模型")}
                   <small>
@@ -372,7 +383,7 @@ export function Notes({
               >
                 <AudioLines />
                 <span>
-                  {prefs.speech.length
+                  {activeProfile(prefs.speech)
                     ? t("Transcribe", "转写")
                     : t("Set up speech model", "配置语音识别模型")}
                   <small>
@@ -387,7 +398,7 @@ export function Notes({
             <button
               onClick={() => {
                 closeDialog()
-                void create().catch(report)
+                void navigate(blankNotePage(r, untitled)).catch(report)
               }}
             >
               <FileText />

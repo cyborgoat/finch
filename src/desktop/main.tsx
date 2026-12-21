@@ -2,8 +2,6 @@ import { saveTabs } from "./chatTabs"
 import { JobProgress } from "./Progress"
 import { createRoot } from "react-dom/client"
 import {
-  lazy,
-  Suspense,
   useState,
   useEffect,
   useLayoutEffect,
@@ -40,6 +38,7 @@ import {
   X,
 } from "lucide-react"
 import {
+  activeProfile,
   client,
   call,
   clock,
@@ -62,11 +61,17 @@ import { FloatingRecorder } from "./FloatingRecorder"
 import { Player, EditAudio } from "./Player"
 import type { ExitGuard } from "./unsaved"
 import { Preferences } from "./Settings"
-import { Notes, createBlankNote, useDraft, type NotesPage } from "./Notes"
+import { Notes, blankNotePage, useDraft, type NotesPage } from "./Notes"
+import { lazyPanel, RecordingPanel } from "./RecordingPanel"
 import { Transcript } from "./Transcript"
 import "./style.css"
 
-const Chat = lazy(() => import("./Chat"))
+const Chat = lazyPanel(
+  () => import("./Chat"),
+  <div className="center">
+    <LoaderCircle className="spin" />
+  </div>,
+)
 type Page = NotesPage | { mode: "transcript" } | { mode: "chat" }
 
 function App() {
@@ -207,10 +212,21 @@ function Workspace({
   const [compactPlayer, setCompactPlayer] = useState(false)
   const [time, setTime] = useState(0),
     [seek, jump] = useState<{ at: number }>()
-  const editor = useDraft(prefs.autosave)
+  const onCreated = useCallback((noteId: string) => {
+    setPage((active) =>
+      active.mode === "note-edit" && !active.noteId
+        ? { ...active, noteId }
+        : active,
+    )
+  }, [])
+  const editor = useDraft(prefs.autosave, onCreated)
   const field = useRef<HTMLInputElement>(null)
   const selectedNote =
-    "noteId" in page ? r?.notes.find((n) => n.id === page.noteId) : undefined
+    page.mode === "note-edit" && !page.noteId
+      ? page.blank
+      : "noteId" in page
+        ? r?.notes.find((n) => n.id === page.noteId)
+        : undefined
   // Only the grid that started this job may open the result. Any navigation
   // replaces that page, so a background result cannot displace an editor.
   if (
@@ -256,7 +272,21 @@ function Workspace({
   async function navigate(next: Page) {
     const done = page.mode === "note-edit" && next.mode === "note-view"
     if (await (done ? editor.persist() : guard())) {
-      setPage((active) => (active === page ? next : active))
+      setPage((active) => {
+        // The first save can assign an ID while navigation is waiting.
+        if (
+          page.mode === "note-edit" &&
+          page.blank &&
+          active.mode === "note-edit" &&
+          active.blank === page.blank
+        ) {
+          if (!done) return next
+          return active.noteId
+            ? { mode: "note-view", noteId: active.noteId }
+            : { mode: "notes-grid" }
+        }
+        return active === page ? next : active
+      })
     }
   }
   async function switchTo(next: string) {
@@ -367,13 +397,13 @@ function Workspace({
       refresh(r.id)
       return
     }
-    const config = kind === "speech" ? prefs.speech[0] : prefs.llm[0]
+    const config = activeProfile(kind === "speech" ? prefs.speech : prefs.llm)
     if (!config) {
       setup(kind === "speech" ? "speech" : "llm")
       return
     }
     if (kind !== "speech" && !(await guard())) return
-    await call("process", { id: r.id, kind, profile: config })
+    await call("process", { id: r.id, kind, profile: config.profile })
     if (kind !== "speech") {
       const waiting = {
         record: r.id,
@@ -644,7 +674,7 @@ function Workspace({
                     disabled={
                       ext === "txt"
                         ? !r.transcript.text
-                        : ext === "md" && (!selectedNote || !!editor.draft)
+                        : ext === "md" && (!selectedNote?.id || !!editor.draft)
                     }
                     onClick={() => void download(ext).catch(report)}
                   >
@@ -705,7 +735,7 @@ function Workspace({
               {primary}
               {secondary}
             </div>
-            {!prefs.speech.length && (
+            {!activeProfile(prefs.speech) && (
               <button className="link" onClick={() => setup("speech")}>
                 <AudioLines />
                 {t("Set up speech model", "配置语音识别模型")}
@@ -753,30 +783,22 @@ function Workspace({
               compact={compactPlayer}
               toggleCompact={() => setCompactPlayer((value) => !value)}
             />
-            {page.mode === "transcript" ? (
-              <Transcript
-                preview={current?.segments}
-                key={r.id}
-                r={r}
-                prefs={prefs}
-                time={time}
-                seek={(at) => jump({ at })}
-                rename={(title) => rename({ id: r.id, title, speaker: true })}
-                run={() => void run("speech").catch(report)}
-                setup={() => setup("speech")}
-                analyze={() => void run("speakers").catch(report)}
-                speakers={() => setup("speakers")}
-              />
-            ) : page.mode === "chat" ? (
-              <Suspense
-                fallback={
-                  <div className="center">
-                    <LoaderCircle className="spin" />
-                  </div>
-                }
-              >
+            <RecordingPanel key={r.id + page.mode}>
+              {page.mode === "transcript" ? (
+                <Transcript
+                  preview={current?.segments}
+                  r={r}
+                  prefs={prefs}
+                  time={time}
+                  seek={(at) => jump({ at })}
+                  rename={(title) => rename({ id: r.id, title, speaker: true })}
+                  run={() => void run("speech").catch(report)}
+                  setup={() => setup("speech")}
+                  analyze={() => void run("speakers").catch(report)}
+                  speakers={() => setup("speakers")}
+                />
+              ) : page.mode === "chat" ? (
                 <Chat
-                  key={r.id}
                   r={r}
                   updated={detail.dataUpdatedAt}
                   prefs={prefs}
@@ -784,32 +806,27 @@ function Workspace({
                   openNote={(noteId) =>
                     void navigate({ mode: "note-view", noteId })
                   }
-                  write={async () => {
-                    const noteId = await createBlankNote(
-                      r,
-                      t("Untitled note", "无标题笔记"),
-                    )
-                    await navigate({ mode: "note-edit", noteId })
-                  }}
+                  write={() =>
+                    navigate(blankNotePage(r, t("Untitled note", "无标题笔记")))
+                  }
                   setup={() => setup("llm")}
                   transcribe={() => void run("speech").catch(report)}
                 />
-              </Suspense>
-            ) : (
-              <Notes
-                key={r.id}
-                page={page}
-                r={r}
-                prefs={prefs}
-                note={selectedNote}
-                navigate={navigate}
-                settings={() => setup("llm")}
-                generate={(kind) => run(kind).catch(report)}
-                transcribe={() => void run("speech").catch(report)}
-                exportNote={() => void download("md").catch(report)}
-                editor={editor}
-              />
-            )}
+              ) : (
+                <Notes
+                  page={page}
+                  r={r}
+                  prefs={prefs}
+                  note={selectedNote}
+                  navigate={navigate}
+                  settings={() => setup("llm")}
+                  generate={(kind) => run(kind).catch(report)}
+                  transcribe={() => void run("speech").catch(report)}
+                  exportNote={() => void download("md").catch(report)}
+                  editor={editor}
+                />
+              )}
+            </RecordingPanel>
           </>
         )}
       </main>

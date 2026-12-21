@@ -29,7 +29,7 @@ Choose **New note** to get started.
 
 - **Choose a template** lets you pick or create a template, select a language model profile and choose **Generate note**.
 - **Generate AI summary** uses the meeting summary template, your note settings and the active language model profile.
-- **Write a blank note** opens the editor immediately, even without a transcript.
+- **Write a blank note** opens the editor immediately, even without a transcript. If you leave without editing the title or body, Finch discards the blank note. This also applies when you choose **Write a note** in Chat.
 
 AI notes require a transcript. Review the active language model profile before selecting **Generate note**. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. The finished note opens for reading if you stay on the grid. If you move on, you can find it later in the same recording’s grid.
 
