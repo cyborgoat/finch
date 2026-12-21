@@ -28,6 +28,7 @@ import {
   call,
   client,
   connectionWarning,
+  contextWindows,
   httpWarning,
   mac,
   providerMessage,
@@ -148,6 +149,19 @@ function LastTest({ result }: { result?: TestResult }) {
   )
 }
 
+// Providers may describe 128K as either 128,000 or 131,072 tokens.
+// The backend always caps the budget at the exact detected limit.
+function availableWindows(limit: number | null) {
+  return contextWindows.filter(
+    (size) => size === "32K" || !limit || parseInt(size) * 1000 <= limit,
+  )
+}
+function contextSize(profile: Config) {
+  return Math.min(
+    parseInt(profile.context_window) * 1024,
+    profile.model_context_limit ?? Infinity,
+  )
+}
 const tokenPresets = [4096, 8192, 16384, 32768]
 const blank: Config = {
   id: "",
@@ -156,6 +170,8 @@ const blank: Config = {
   url: "",
   unverified_tls_url: null,
   model: "",
+  context_window: "32K",
+  model_context_limit: null,
   max_output_tokens: null,
   legacy_max_tokens: false,
   format: "auto",
@@ -302,7 +318,16 @@ export function Connection({
     clear()
     recordTest(undefined)
     if (!value || patch.url !== undefined) reveal(false)
-    set({ ...draft, ...patch })
+    const changedModel =
+      patch.model !== undefined ||
+      patch.url !== undefined ||
+      patch.protocol !== undefined ||
+      value !== key
+    set({
+      ...draft,
+      ...patch,
+      ...(changedModel && { model_context_limit: null }),
+    })
     setKey(value)
   }
   const saved = original ?? blank
@@ -311,9 +336,16 @@ export function Connection({
     (!/^\d+$/.test(customTokens) ||
       Number(customTokens) < 1 ||
       Number(customTokens) > 4294967295)
+  const outputTooLarge =
+    !speech &&
+    !invalidLimit &&
+    (draft.max_output_tokens ?? (draft.protocol === "anthropic" ? 4096 : 0)) >=
+      contextSize(draft)
   const dirty =
     key !== null ||
     invalidLimit ||
+    draft.context_window !== saved.context_window ||
+    draft.model_context_limit !== saved.model_context_limit ||
     draft.max_output_tokens !== saved.max_output_tokens ||
     draft.legacy_max_tokens !== saved.legacy_max_tokens ||
     draft.name !== saved.name ||
@@ -364,7 +396,8 @@ export function Connection({
       if (!(await confirm(msg, { kind: "warning" }))) return
     }
     const testing = action === "test" || action === "continue"
-    if ((testing || action === "save") && invalidLimit) return false
+    if ((testing || action === "save") && (invalidLimit || outputTooLarge))
+      return false
     const started = performance.now()
     function finishTest(ok: boolean) {
       const result = {
@@ -386,19 +419,43 @@ export function Connection({
             ? { ...draft, unverified_tls_url: baseUrl }
             : draft
         if (action === "continue") set(config)
-        const warning = await call("test_config", { kind, config, key })
+        const { warning, context_limit } = await call("test_config", {
+          kind,
+          config,
+          key,
+        })
+        if (!speech && !warning && context_limit) {
+          const sizes = availableWindows(context_limit)
+          set({
+            ...config,
+            model_context_limit: context_limit,
+            context_window: sizes.includes(config.context_window)
+              ? config.context_window
+              : sizes[sizes.length - 1],
+          })
+        }
         finishTest(!warning)
         if (warning) {
           show({ error: false, text: warning, test: "certificate" })
         } else {
+          const connected = config.unverified_tls_url
+            ? t(
+                "Connected without certificate verification",
+                "连接成功，未验证证书",
+              )
+            : t("Connected", "连接成功")
           show({
             error: false,
-            text: config.unverified_tls_url
-              ? t(
-                  "Connected without certificate verification",
-                  "连接成功，未验证证书",
-                )
-              : t("Connected", "连接成功"),
+            text: speech
+              ? connected
+              : connected +
+                " · " +
+                (context_limit
+                  ? t(
+                      `${context_limit.toLocaleString()} context tokens`,
+                      `上下文上限 ${context_limit.toLocaleString()} 个令牌`,
+                    )
+                  : t("Context limit unknown", "上下文上限未知")),
           })
         }
         return
@@ -477,16 +534,26 @@ export function Connection({
                     <strong title={profile.name}>{profile.name}</strong>
                     <span title={profile.model}>
                       {profile.model}
+                      {!speech && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          {contextSize(profile) < 32000
+                            ? contextSize(profile).toLocaleString()
+                            : profile.context_window}{" "}
+                          {t("context", "上下文")}
+                        </>
+                      )}
                       {!speech &&
                         !profile.max_output_tokens &&
                         (profile.protocol === "anthropic"
-                          ? t(" · 4,096 tokens", " · 4,096 个令牌")
-                          : t(" · Provider default", " · 自动令牌上限"))}
+                          ? t(" · 4,096 output", " · 输出 4,096")
+                          : t(" · Auto output", " · 自动输出"))}
                       {!speech &&
                         profile.max_output_tokens &&
                         t(
-                          ` · ${profile.max_output_tokens.toLocaleString()} tokens`,
-                          ` · ${profile.max_output_tokens.toLocaleString()} 个令牌`,
+                          ` · ${profile.max_output_tokens.toLocaleString()} output`,
+                          ` · 输出 ${profile.max_output_tokens.toLocaleString()}`,
                         )}
                       {speech &&
                         (profile.mode === "fast"
@@ -537,6 +604,7 @@ export function Connection({
                       keyed: false,
                       credential: null,
                       unverified_tls_url: null,
+                      model_context_limit: null,
                     })
                   }}
                 >
@@ -617,7 +685,30 @@ export function Connection({
             onChange={(e) => update({ model: e.target.value })}
           />
         </label>
-        {!speech && (
+      </div>
+      {!speech && (
+        <div className="row profileIdentity">
+          <Picker<Config["context_window"]>
+            label={t("Context window", "上下文窗口")}
+            showLabel
+            value={draft.context_window}
+            options={availableWindows(draft.model_context_limit).map(
+              (size) =>
+                [
+                  size,
+                  size !== "32K"
+                    ? size
+                    : draft.model_context_limit &&
+                        draft.model_context_limit < 32000
+                      ? t(
+                          `${draft.model_context_limit.toLocaleString()} (model limit)`,
+                          `${draft.model_context_limit.toLocaleString()}（模型上限）`,
+                        )
+                      : t("32K (default)", "32K（默认）"),
+                ] as const,
+            )}
+            onChange={(context_window) => update({ context_window })}
+          />
           <Picker
             label={t("Max output tokens", "最大输出令牌数")}
             showLabel
@@ -648,8 +739,8 @@ export function Connection({
               })
             }}
           />
-        )}
-      </div>
+        </div>
+      )}
       {speech ? (
         <>
           <div className="row">
@@ -714,12 +805,28 @@ export function Connection({
                 "请输入模型支持范围内的正整数。",
               )}
             </small>
+          ) : outputTooLarge ? (
+            <small role="alert" className="danger">
+              {t(
+                "Leave room for the input. Lower Max output tokens or choose a larger supported context window.",
+                "请为输入预留空间。降低最大输出令牌数，或选择模型支持的更大上下文窗口。",
+              )}
+            </small>
           ) : (
             <small>
               {t(
-                "Applies to Chat and AI notes. Your provider may enforce a lower limit.",
-                "适用于对话和 AI 笔记。服务商可能设置更低的上限。",
-              )}
+                "Context covers the input and reply for Chat and AI notes.",
+                "对话和 AI 笔记的上下文包括输入和回复。",
+              )}{" "}
+              {draft.model_context_limit
+                ? t(
+                    `Detected model limit of ${draft.model_context_limit.toLocaleString()} tokens. Finch will use up to ${contextSize(draft).toLocaleString()}.`,
+                    `检测到模型上限为 ${draft.model_context_limit.toLocaleString()} 个令牌。Finch 最多使用 ${contextSize(draft).toLocaleString()} 个。`,
+                  )
+                : t(
+                    "Choose a size your server supports. Use Test connection to check its limit.",
+                    "请选择服务器支持的大小。测试连接时将尝试检测模型上限。",
+                  )}
             </small>
           )}
           {draft.protocol === "openai" &&
@@ -878,14 +985,17 @@ export function Connection({
             </button>
           )}
           <button onClick={() => void back()}>{t("Cancel", "取消")}</button>
-          <button disabled={invalidLimit} onClick={() => void submit("test")}>
+          <button
+            disabled={invalidLimit || outputTooLarge}
+            onClick={() => void submit("test")}
+          >
             {busy === "test"
               ? t("Testing…", "测试中…")
               : t("Test connection", "测试连接")}
           </button>
           <button
             className="primary"
-            disabled={invalidLimit}
+            disabled={invalidLimit || outputTooLarge}
             onClick={() => void submit("save")}
           >
             {editing

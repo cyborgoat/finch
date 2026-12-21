@@ -103,6 +103,19 @@ pub enum Mode {
     Precise,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum ContextWindow {
+    #[default]
+    #[serde(rename = "32K")]
+    K32 = 32768,
+    #[serde(rename = "64K")]
+    K64 = 65536,
+    #[serde(rename = "128K")]
+    K128 = 131072,
+    #[serde(rename = "256K")]
+    K256 = 262144,
+}
+
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -115,6 +128,8 @@ pub struct Config {
     pub url: String,
     pub unverified_tls_url: Option<String>,
     pub model: String,
+    pub context_window: ContextWindow,
+    pub model_context_limit: Option<std::num::NonZeroU32>,
     pub max_output_tokens: Option<std::num::NonZeroU32>,
     pub legacy_max_tokens: bool,
     pub keyed: bool,
@@ -228,6 +243,10 @@ pub struct Store {
 }
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
+        let lock = Self::lock_library(&root)?;
+        Self::open_locked(root, lock)
+    }
+    pub fn lock_library(root: &std::path::Path) -> Result<std::fs::File> {
         // Startup recovers interrupted jobs. Never run recovery against a live library.
         let library_lock = std::fs::OpenOptions::new()
             .write(true)
@@ -241,6 +260,9 @@ impl Store {
             }
             std::fs::TryLockError::Error(e) => err(e),
         })?;
+        Ok(library_lock)
+    }
+    pub fn open_locked(root: PathBuf, library_lock: std::fs::File) -> Result<Self> {
         for sub in ["audio", "staging"] {
             std::fs::create_dir_all(root.join(sub)).map_err(err)?;
         }
@@ -264,6 +286,38 @@ impl Store {
             _library_lock: library_lock,
             tasks: Mutex::default(),
         })
+    }
+    // Copy only committed library data. SQLite backup includes uncheckpointed
+    // WAL pages, and the store mutex keeps audio edits/deletions out of the snapshot.
+    pub fn snapshot(&self, target: &std::path::Path) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        db.backup(
+            rusqlite::MAIN_DB,
+            target.join("library.sqlite"),
+            rusqlite::backup::NO_PROGRESS,
+        )
+        .map_err(err)?;
+        let audio = target.join("audio");
+        std::fs::create_dir(&audio).map_err(err)?;
+        let mut stmt = db.prepare("SELECT id FROM library").map_err(err)?;
+        let ids = stmt.query_map([], |r| r.get::<_, String>(0)).map_err(err)?;
+        for id in ids {
+            let recording = Self::read(&db, &id.map_err(err)?)?;
+            recording.idle()?;
+            let source = self.path(&recording.audio);
+            let metadata = source.symlink_metadata().map_err(err)?;
+            if !metadata.is_file() {
+                return Err("Cannot migrate a linked or invalid recording.".into());
+            }
+            let mut input = std::fs::File::open(source).map_err(err)?;
+            let mut output =
+                std::fs::File::create_new(audio.join(recording.audio.file)).map_err(err)?;
+            if std::io::copy(&mut input, &mut output).map_err(err)? != metadata.len() {
+                return Err("Recording changed during migration. Try again.".into());
+            }
+            output.sync_all().map_err(err)?;
+        }
+        Ok(())
     }
     pub fn path(&self, a: &Audio) -> PathBuf {
         self.root.join("audio").join(&a.file)

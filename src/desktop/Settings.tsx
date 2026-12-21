@@ -132,7 +132,7 @@ export function Preferences({
       "llm",
       t("Language models", "语言模型"),
       MessagesSquare,
-      "llm chat model max output tokens generation limit anthropic openai api key profile certificate tls url 对话 大语言模型 最大输出令牌数 证书 密钥 接口 配置",
+      "llm chat model context window 32k 64k 128k 256k max output tokens generation limit anthropic openai api key profile certificate tls url 对话 大语言模型 上下文窗口 最大输出令牌数 证书 密钥 接口 配置",
     ],
     [
       "speakers",
@@ -150,7 +150,7 @@ export function Preferences({
       "storage",
       t("Storage", "存储"),
       FolderOpen,
-      "data folder files recordings library libraries disk space 数据 文件夹 录音库 空间",
+      "data folder files recordings library libraries disk space migrate migration start fresh 数据 文件夹 录音库 空间 迁移 全新开始",
     ],
     ["shortcuts", t("Shortcuts", "快捷键"), Keyboard, "keyboard hotkeys 键盘"],
     [

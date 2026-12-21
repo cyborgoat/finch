@@ -36,6 +36,7 @@ export type RecordingData = Omit<Summary, "ready" | "audio"> & {
   notes: Note[]
   transcript: { text: string; language: string | null; segments: Segment[] }
 }
+export const contextWindows = ["32K", "64K", "128K", "256K"] as const
 export type Config = {
   id: string
   name: string
@@ -45,6 +46,8 @@ export type Config = {
   url: string
   unverified_tls_url: string | null
   model: string
+  context_window: (typeof contextWindows)[number]
+  model_context_limit: number | null
   max_output_tokens: number | null
   legacy_max_tokens: boolean
   keyed: boolean
@@ -95,6 +98,8 @@ export type Tab =
   | "shortcuts"
   | "storage"
   | "about"
+export type FolderDestination = { path: string; existing: boolean }
+export type FolderMode = "fresh" | "migrate" | "open"
 export type DataFolder = {
   path: string
   default_path: string
@@ -119,8 +124,8 @@ export type ChatTurn = {
 type Chat = Id & { thread: string }
 type Commands = {
   data_folder: [void, DataFolder]
-  pick_data_folder: [void, string | null]
-  switch_data_folder: [{ path: string; create: boolean }, void]
+  pick_data_folder: [void, FolderDestination | null]
+  switch_data_folder: [{ path: string; mode: FolderMode }, void]
   storage_info: [void, { bytes: number | null; recent: [string, boolean][] }]
   open_destination: [
     {
@@ -197,7 +202,10 @@ type Commands = {
   save_config: [Connection, Settings]
   select_profile: [Id & { kind: Category }, Settings]
   delete_profile: [Id & { kind: Category }, Settings]
-  test_config: [Connection, string | null]
+  test_config: [
+    Connection,
+    { warning: string | null; context_limit: number | null },
+  ]
 }
 export function call<K extends keyof Commands>(
   cmd: K,
@@ -284,6 +292,13 @@ export function providerMessage(
     return t(
       "Couldn’t read the reply stream. Check the profile’s API format and streaming support.",
       "无法读取回答数据流。请检查模型配置的 API 格式和流式输出支持。",
+    )
+  if (
+    message === "The input and reply budget exceed the selected context window."
+  )
+    return t(
+      "The recording and reply need more context. In Settings → Language models, choose a larger supported context window or lower Max output tokens.",
+      "录音内容和回复所需的令牌超出上下文窗口。请在设置 → 语言模型中选择模型支持的更大上下文窗口，或降低最大输出令牌数。",
     )
   if (message === "Reply reached the model output limit.")
     return t(

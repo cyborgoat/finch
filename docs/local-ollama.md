@@ -87,11 +87,11 @@ For an extra safeguard, you can disable Ollama cloud models and web search for *
 
 ### Optional longer context for notes and chat
 
-To give the language model its own context size, save these lines in a plain-text file named `Modelfile`. Adjust the model ID to match the installed language model.
+Finch defaults to a 32K context window. Set the matching context size on your Ollama server if your model and memory support it. Save these lines in a plain-text file named `Modelfile`. Adjust the model ID to match the installed language model.
 
 ```text
 FROM qwen2.5:7b
-PARAMETER num_ctx 16384
+PARAMETER num_ctx 32768
 ```
 
 In the directory containing that file, run `ollama create finch-notes -f Modelfile`. Copy the new name shown by `ollama list` into your **Language model (LLM)** profile, test it and save. A larger context uses more memory. See the [Ollama Modelfile reference](https://docs.ollama.com/modelfile).

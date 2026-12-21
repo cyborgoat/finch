@@ -34,9 +34,13 @@ Finch starts with your existing library in the system’s application data folde
 
 1. Finish any recording, transcription or chat request. Save or discard pending edits. Unsent chat drafts are held in memory and will disappear on restart.
 2. Select **Choose folder…**. Choose an empty, writable folder for a new library or an existing Finch folder containing `library.sqlite` and `audio/`. Use a private folder you trust.
-3. Review the destination and select **Switch and restart**. Finch remembers the last folder you selected. Choose **Use default folder** to return to the original library.
+3. Review **Original folder** and **Destination** before confirming. For an empty destination, select **Start fresh** or **Migrate library**. Finch restarts after switching.
 
-Switching leaves every library in place. Each folder has its own recordings, transcripts, notes, chats, settings, templates and model profiles. A new library starts empty. API keys and your device’s voiceprint remain in the system credential store.
+- **Start fresh** creates a blank library. All existing files remain at the original path shown in the dialog.
+- **Migrate library** copies saved recordings, transcripts, notes, chats, settings, templates and model profiles. Finch checks the copy before switching. The original stays in place as an independent backup. Re-enter API keys in the copied profiles. Your device’s voiceprint stays in the system credential store.
+- **Switch and restart** opens an existing Finch library without merging or replacing its contents.
+
+Choose **Use default folder** or select the previous folder under **Recent libraries** to go back. Changes in one library do not sync to the other.
 
 Storage shows the recording count, total duration and size of the database, audio and staging files. **Open folder** reveals the active library in Finder or File Explorer. Finch remembers up to five other custom library paths on this computer. Select **Switch** beside a recent library to reopen it.
 
@@ -74,7 +78,11 @@ If supported by your provider, select `verbose_json` for timestamps, `diarized_j
 
 In **Settings → Language models**, Finch defaults to OpenAI Chat Completions and appends `/chat/completions` to the base URL. For the native Anthropic API, select **API format → Anthropic Messages** and enter `https://api.anthropic.com`. Finch appends `/v1/messages`.
 
-To adjust reply length, select **Edit** beside a profile. Under **Max output tokens** next to **Model ID**, choose a preset or enter a custom positive whole number. Select **Save changes**. This applies to future chat replies and AI notes. **Auto** leaves the limit to the OpenAI-compatible server. Anthropic Messages defaults to 4,096 tokens. Your provider can enforce a lower limit or reject a request that exceeds the model’s capacity.
+Select **Edit** beside a profile to set its **Context window**. New and existing profiles start at **32K**. Choose **64K**, **128K** or **256K** if the model and server support it. **Test connection** checks for a known model limit and narrows the choices when one is available. If the limit is unknown, check your server configuration. Select **Save changes** to keep the setting.
+
+Finch estimates how much input and output fit together. Increasing this setting does not resize the model on your server. For a local model, check [Ollama context settings](local-ollama.md#optional-longer-context-for-notes-and-chat).
+
+To adjust reply length, under **Max output tokens**, choose a preset or enter a custom positive whole number. Select **Save changes**. This applies to future chat replies and AI notes. **Auto** leaves the limit to the OpenAI-compatible server. Anthropic Messages defaults to 4,096 tokens. Your provider can enforce a lower limit or reject a request that exceeds the model’s capacity.
 
 For an OpenAI-compatible gateway that requires `max_tokens`, choose a specific limit, then select **Advanced compatibility → Output limit parameter → max_tokens (legacy)**. Finch otherwise sends explicit limits as `max_completion_tokens` for OpenAI Chat Completions.
 

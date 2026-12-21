@@ -1,8 +1,16 @@
 import { useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { confirm } from "@tauri-apps/plugin-dialog"
+import { createPortal } from "react-dom"
+import { Modal } from "./controls"
+import { Progress } from "./Progress"
 import { FolderOpen, RotateCcw } from "lucide-react"
-import { call, clock, useText } from "./api"
+import {
+  call,
+  clock,
+  useText,
+  type FolderDestination,
+  type FolderMode,
+} from "./api"
 
 export function useDataFolder() {
   return useQuery({
@@ -17,6 +25,14 @@ const messages: Record<string, string> = {
     "请选择空文件夹或已有的 Finch 录音库。",
   "Choose a library without linked database or media folders.":
     "请选择数据库和媒体文件夹均未使用符号链接的录音库。",
+  "Cannot migrate a linked or invalid recording.":
+    "无法迁移链接或无效的录音文件。",
+  "Recording changed during migration. Try again.":
+    "迁移时录音发生了变化，请重试。",
+  "Could not verify the copied library.": "无法验证复制的录音库。",
+  "Choose a folder outside the current audio and staging folders.":
+    "请选择当前录音和临时文件目录之外的文件夹。",
+  "The current library is unavailable.": "当前录音库不可用。",
   "This database is not a Finch library.": "该数据库不是 Finch 录音库。",
   "The data folder is unavailable. Reconnect the drive and retry.":
     "数据文件夹不可用，请重新连接存储设备后重试。",
@@ -55,48 +71,178 @@ export function FolderSettings({
   )
   const bytes = stats.data?.bytes
   const [busy, setBusy] = useState(false)
+  const [destination, setDestination] = useState<FolderDestination>()
+  const [mode, setMode] = useState<FolderMode>()
   const [error, setError] = useState("")
   if (!folder) return null
   const { path, default_path, error: startupError } = folder
   const isDefault = path === default_path
 
-  async function choose(destination?: string) {
-    setBusy(true)
-    lock?.(true)
+  function loading(value: boolean) {
+    setBusy(value)
+    lock?.(value)
+  }
+  async function choose(location?: string) {
+    loading(true)
     setError("")
     try {
-      const next = destination ?? (await call("pick_data_folder"))
+      const next = location
+        ? { path: location, existing: true }
+        : await call("pick_data_folder")
       if (!next) return
-      if (next === path && !startupError) return
-      if (
-        next !== path &&
-        !(await confirm(
-          t(
-            "Finch will restart with this separate library. Your current files stay where they are. Unsent chat drafts will be lost.",
-            "Finch 将重启并打开独立的录音库。当前文件会留在原处，未发送的对话草稿将丢失。",
-          ) +
-            "\n\n" +
-            next,
-          {
-            title: t("Switch libraries?", "切换录音库？"),
-            okLabel: t("Switch and restart", "切换并重启"),
-            cancelLabel: t("Cancel", "取消"),
-          },
-        ))
-      )
+      if (next.path === path) {
+        if (startupError)
+          await call("switch_data_folder", { path, mode: "open" })
         return
-      await call("switch_data_folder", { path: next, create: !destination })
+      }
+      setMode(next.existing ? "open" : startupError ? "fresh" : undefined)
+      setDestination(next)
     } catch (e) {
       setError(String(e))
     } finally {
-      setBusy(false)
-      lock?.(false)
+      loading(false)
+    }
+  }
+
+  function cancel() {
+    if (busy) return
+    setDestination(undefined)
+    setError("")
+  }
+
+  async function apply() {
+    if (!destination || !mode || busy || blocked) return
+    loading(true)
+    setError("")
+    try {
+      await call("switch_data_folder", { path: destination.path, mode })
+    } catch (e) {
+      setError(String(e))
+      loading(false)
     }
   }
 
   const failure = error || startupError
   return (
     <div className="stack folderSettings">
+      {destination &&
+        createPortal(
+          <Modal
+            title={
+              destination.existing
+                ? t("Switch libraries?", "切换录音库？")
+                : t("Change data folder", "更改数据文件夹")
+            }
+            close={cancel}
+          >
+            <div className="stack folderDecision">
+              <dl>
+                <dt>{t("Original folder", "原文件夹")}</dt>
+                <dd dir="auto">{path}</dd>
+                <dt>{t("Destination", "目标文件夹")}</dt>
+                <dd dir="auto">{destination.path}</dd>
+              </dl>
+              {destination.existing ? (
+                <p>
+                  {t(
+                    "Open the existing library at the destination. Your current library stays in its original folder.",
+                    "打开目标文件夹中的现有录音库。当前录音库将保留在原文件夹中。",
+                  )}
+                </p>
+              ) : (
+                <div className="folderOptions">
+                  <label className="check">
+                    <input
+                      type="radio"
+                      name="folderAction"
+                      checked={mode === "fresh"}
+                      disabled={busy}
+                      onChange={() => setMode("fresh")}
+                    />
+                    <span>
+                      <strong>{t("Start fresh", "全新开始")}</strong>
+                      <small>
+                        {t(
+                          "Create an empty library. All your files stay in the original folder shown above.",
+                          "新建空白录音库。所有文件都保留在上方显示的原文件夹中。",
+                        )}
+                      </small>
+                    </span>
+                  </label>
+                  {!startupError && (
+                    <label className="check">
+                      <input
+                        type="radio"
+                        name="folderAction"
+                        checked={mode === "migrate"}
+                        disabled={busy}
+                        onChange={() => setMode("migrate")}
+                      />
+                      <span>
+                        <strong>{t("Migrate library", "迁移录音库")}</strong>
+                        <small>
+                          {t(
+                            "Copy recordings, transcripts, notes, chats and settings. Keep the original library as a backup.",
+                            "复制录音、转写、笔记、对话和设置。原录音库将保留为备份。",
+                          )}
+                        </small>
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+              {mode === "migrate" && (
+                <small>
+                  {t(
+                    "Saved API keys stay with the original library. Re-enter them in the copied profiles.",
+                    "已保存的 API 密钥仅供原录音库使用。请在复制的配置中重新输入密钥。",
+                  )}
+                </small>
+              )}
+              {error && (
+                <p className="danger" role="alert">
+                  {t(error, messages[error] ?? error)}
+                </p>
+              )}
+              {busy ? (
+                <Progress
+                  label={
+                    mode === "migrate"
+                      ? t(
+                          "Copying and verifying library…",
+                          "正在复制并验证录音库…",
+                        )
+                      : t("Switching libraries…", "正在切换录音库…")
+                  }
+                />
+              ) : (
+                <>
+                  <small>
+                    {t(
+                      "Finch will restart. Unsent chat drafts will be lost.",
+                      "Finch 将重启，未发送的对话草稿将丢失。",
+                    )}
+                  </small>
+                  <footer>
+                    <button onClick={cancel}>{t("Cancel", "取消")}</button>
+                    <button
+                      className="primary"
+                      disabled={!mode || blocked}
+                      onClick={() => void apply()}
+                    >
+                      {mode === "migrate"
+                        ? t("Migrate and restart", "迁移并重启")
+                        : mode === "fresh"
+                          ? t("Start fresh and restart", "全新开始并重启")
+                          : t("Switch and restart", "切换并重启")}
+                    </button>
+                  </footer>
+                </>
+              )}
+            </div>
+          </Modal>,
+          document.body,
+        )}
       {startupError && (
         <h1>{t("Can’t open your library", "无法打开录音库")}</h1>
       )}
@@ -141,8 +287,8 @@ export function FolderSettings({
       </div>
       <p>
         {t(
-          "Choose an empty folder or a trusted Finch library. Switching restarts Finch and leaves all files in place.",
-          "请选择空文件夹或可信的 Finch 录音库。切换时 Finch 将重启，文件保留在原处。",
+          "Choose an empty folder to start fresh or migrate your library. You can also open an existing Finch library.",
+          "选择空文件夹全新开始或迁移录音库，也可以打开已有的 Finch 录音库。",
         )}
       </p>
       {blocked && (
@@ -153,7 +299,7 @@ export function FolderSettings({
           )}
         </p>
       )}
-      {failure && (
+      {failure && !destination && (
         <p className="danger" role="alert">
           {t(failure, messages[failure] ?? failure)}
         </p>

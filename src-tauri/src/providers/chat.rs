@@ -36,15 +36,34 @@ fn sources(r: &Recording) -> Result<Value> {
     Ok(Value::Array(items))
 }
 
-fn payload(config: &Config, evidence: Value, history: &[Turn], question: &str) -> Value {
+fn payload(config: &Config, evidence: Value, history: &[Turn], question: &str) -> Result<Value> {
     let anthropic = config.protocol == "anthropic";
     let mut messages = Vec::new();
     if !anthropic {
         messages.push(json!({"role":"system","content":INSTRUCTIONS}));
     }
     let mut context = format!("Saved recording evidence (JSON):\n{evidence}\n\n");
-    let start = history.iter().rposition(|t| t.stale).map_or(0, |i| i + 1);
-    for turn in history[start..].iter().filter(|t| t.status == "complete") {
+    let mut remaining = context::remaining(
+        config,
+        &format!("{INSTRUCTIONS}\n{context}Question: {question}"),
+    )?;
+    // Keep the complete evidence and latest question intact. Only omit whole
+    // older exchanges, never half a turn or a source referenced by its ID.
+    let mut recent = Vec::new();
+    for turn in history
+        .iter()
+        .rev()
+        .take_while(|t| !t.stale)
+        .filter(|t| t.status == "complete")
+    {
+        let cost = context::tokens(&turn.question) + context::tokens(&turn.answer) + 12;
+        if cost > remaining {
+            break;
+        }
+        remaining -= cost;
+        recent.push(turn);
+    }
+    for turn in recent.into_iter().rev() {
         messages
             .push(json!({"role":"user","content":format!("{context}Question: {}",turn.question)}));
         context.clear();
@@ -55,7 +74,7 @@ fn payload(config: &Config, evidence: Value, history: &[Turn], question: &str) -
     if anthropic {
         body["system"] = INSTRUCTIONS.into();
     }
-    body
+    Ok(body)
 }
 
 const CONTEXT_ERROR: &str = "The recording and conversation may exceed the model's context limit. Try a larger-context model or a new chat.";
@@ -338,7 +357,6 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
     if active != &profile {
         return Err("Active profile changed. Review the destination and try again.".into());
     }
-    let api = Api::new(&db.credentials, "llm", active.clone(), None)?;
     let record = db.get(&id)?;
     let stamp = revision(&record)?;
     let history = if thread.is_empty() {
@@ -346,7 +364,8 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
     } else {
         db.turns(&id, &thread, &stamp)?
     };
-    let body = payload(active, sources(&record)?, &history, question);
+    let body = payload(active, sources(&record)?, &history, question)?;
+    let api = Api::new(&db.credentials, "llm", active.clone(), None)?;
     let token = CancellationToken::new();
     db.start_turn(
         &id,
@@ -477,7 +496,9 @@ mod tests {
                 .unwrap();
         }
         let turns = db.turns(&r.id, &thread, &revision(&r).unwrap()).unwrap();
-        let body = payload(&Config::default(), sources(&r).unwrap(), &turns, "Who?").to_string();
+        let body = payload(&Config::default(), sources(&r).unwrap(), &turns, "Who?")
+            .unwrap()
+            .to_string();
         for excluded in [
             "reasoning only",
             "old answer",
@@ -489,6 +510,25 @@ mod tests {
             assert!(!body.contains(excluded));
         }
         assert!(body.contains("current answer") && body.contains("Ship Saturday"));
+
+        let mut turns = turns;
+        turns[1].status = "complete".into();
+        turns[1].answer = " older".repeat(35_000);
+        let short = payload(&Config::default(), sources(&r).unwrap(), &turns, "Who?").unwrap();
+        assert_eq!(short["messages"].as_array().unwrap().len(), 4);
+        assert!(short["messages"][1]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Ship Saturday"));
+        assert_eq!(short["messages"][2]["content"], "current answer");
+        assert_eq!(short["messages"][3]["content"], "Question: Who?");
+        let large = Config {
+            context_window: ContextWindow::K64,
+            ..Default::default()
+        };
+        let long = payload(&large, sources(&r).unwrap(), &turns, "Who?").unwrap();
+        assert_eq!(long["messages"].as_array().unwrap().len(), 6);
+        assert!(long.get("context_window").is_none());
     }
 
     #[test]
@@ -638,7 +678,8 @@ mod tests {
                 json!([{"id":"T1","text":"evidence"}]),
                 &[],
                 "Question",
-            );
+            )
+            .unwrap();
             let mut answer = String::new();
             let mut thinking = String::new();
             let result = api

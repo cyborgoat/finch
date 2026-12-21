@@ -2506,6 +2506,52 @@ dialog:has(> .preferences) {
   overflow-wrap: anywhere;
   font-size: 13px;
 }
+dialog > .folderDecision {
+  gap: 12px;
+  padding: 16px 20px;
+}
+.folderDecision dl {
+  font-size: 13px;
+}
+.folderDecision dt {
+  font-weight: 600;
+}
+.folderDecision dd {
+  color: var(--sub);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.folderDecision dd + dt {
+  margin-top: 8px;
+}
+.folderOptions {
+  display: grid;
+  gap: 8px;
+}
+.folderOptions label {
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.folderOptions label:has(:checked) {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.folderOptions input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  margin: 2px 1px 0 0;
+  accent-color: var(--accent);
+}
+.folderOptions small {
+  margin-top: 2px;
+}
 .folderActions {
   display: flex;
   gap: 8px;

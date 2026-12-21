@@ -1,4 +1,5 @@
 pub mod chat;
+mod context;
 mod pipeline;
 use crate::{profiles, store::*};
 use reqwest::{
@@ -273,16 +274,31 @@ fn reply_text(v: &Value, anthropic: bool) -> Result<&str> {
         .ok_or_else(|| "No text returned by the model.".into())
 }
 
+#[derive(serde::Serialize)]
+pub struct ConnectionTest {
+    warning: Option<String>,
+    context_limit: Option<u32>,
+}
+
 #[tauri::command]
 pub async fn test_config(
     db: State<'_, Store>,
     kind: String,
     mut config: Config,
     key: Option<String>,
-) -> Result<Option<String>> {
+) -> Result<ConnectionTest> {
     profiles::prepare(&mut db.settings()?, &kind, &mut config)?;
     let api = Api::new(&db.credentials, &kind, config, key)?;
-    connection_result(test_connection(&api, &kind).await)
+    let warning = connection_result(test_connection(&api, &kind).await)?;
+    let context_limit = if kind == "llm" && warning.is_none() {
+        api.model_context_limit().await
+    } else {
+        None
+    };
+    Ok(ConnectionTest {
+        warning,
+        context_limit,
+    })
 }
 
 // Only a failed server certificate check can offer a retry without verification.
@@ -401,9 +417,9 @@ async fn run(
         .map(Output::Text);
     }
     let api = api.ok_or("Missing API configuration.")?;
-    let reply = api
-        .complete(&prompt(kind, p, &r.transcript.plain())?)
-        .await?;
+    let text = prompt(kind, p, &r.transcript.plain())?;
+    context::remaining(&api.config, &text)?;
+    let reply = api.complete(&text).await?;
     Ok(Output::Generated(parse_note(
         &reply,
         &api.config.model,
