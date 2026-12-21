@@ -35,14 +35,16 @@ import {
 
 type Profiles = { kind: Category; profiles: Config[] }
 
-function TestFailure({
+function TestNotice({
   error,
   kind,
   config,
+  onContinue,
 }: {
   error: string
   kind: Category
   config: Config
+  onContinue?: () => void
 }) {
   const t = useText()
   const panel = useRef<HTMLDivElement>(null)
@@ -83,9 +85,13 @@ function TestFailure({
     }
   }
   return (
-    <div className="testFailure" ref={panel}>
+    <div className="testNotice" ref={panel}>
       <header>
-        <strong>{t("Connection test failed", "连接测试失败")}</strong>
+        <strong>
+          {onContinue
+            ? t("Certificate warning", "证书警告")
+            : t("Connection test failed", "连接测试失败")}
+        </strong>
         <button className="link" onClick={copy}>
           {copied === "yes" ? <Check /> : <Copy />}
           {copied === "yes"
@@ -93,10 +99,23 @@ function TestFailure({
             : t("Copy details", "复制详情")}
         </button>
       </header>
-      <p role="alert" className="danger">
+      <p role="alert" className={onContinue ? undefined : "danger"}>
         {error}
       </p>
       <small>{context}</small>
+      {onContinue && (
+        <>
+          <p>
+            {t(
+              "Continuing skips certificate checks for this profile. Someone impersonating the server could read your API key and data.",
+              "继续将跳过此配置的证书验证。冒充服务器的人可能会读取你的 API 密钥和数据。",
+            )}
+          </p>
+          <button onClick={onContinue}>
+            {t("Continue anyway", "仍然继续")}
+          </button>
+        </>
+      )}
       {copied === "manual" && (
         <small role="status">
           {t(
@@ -114,6 +133,7 @@ const blank: Config = {
   name: "",
   protocol: "openai",
   url: "",
+  unverified_tls_url: null,
   model: "",
   format: "auto",
   mode: "fast",
@@ -225,14 +245,16 @@ export function Connection({
   const [message, show] = useState<{
     error: boolean
     text: string
-    test?: boolean
+    test?: "failure" | "certificate"
   }>({ error: false, text: "" })
   const original = profiles.find((p) => p.id === draft.id)
   const editing = !!original
   const title = speech
     ? t("Speech model profiles", "语音识别模型配置")
     : t("Language model profiles", "语言模型配置")
-  const changedUrl = original?.url !== draft.url.trim().replace(/\/+$/, "")
+  const baseUrl = draft.url.trim().replace(/\/+$/, "")
+  const changedUrl = original?.url !== baseUrl
+  const tlsWarning = t("Certificate verification off", "证书验证已关闭")
   const warning = httpWarning(draft.url, t)
   const clear = () => show({ error: false, text: "" })
   const navigate = (profile?: Config) => {
@@ -251,6 +273,7 @@ export function Connection({
     key !== null ||
     draft.name !== saved.name ||
     draft.url !== saved.url ||
+    draft.unverified_tls_url !== saved.unverified_tls_url ||
     draft.model !== saved.model ||
     draft.protocol !== saved.protocol ||
     draft.mode !== saved.mode ||
@@ -280,7 +303,7 @@ export function Connection({
     if (!dirty || (await resolveUnsaved(t, prompt, save))) navigate()
   }
   async function submit(
-    action: "switch" | "delete" | "test" | "save",
+    action: "switch" | "delete" | "test" | "continue" | "save",
     id = draft.id,
   ) {
     if (action === "delete" && original) {
@@ -295,13 +318,31 @@ export function Connection({
           : "")
       if (!(await confirm(msg, { kind: "warning" }))) return
     }
-    run(action)
+    const testing = action === "test" || action === "continue"
+    run(testing ? "test" : action)
     lock(true)
     clear()
     try {
-      if (action === "test") {
-        await call("test_config", { kind, config: draft, key })
-        show({ error: false, text: t("Connected", "连接成功") })
+      if (testing) {
+        const config =
+          action === "continue"
+            ? { ...draft, unverified_tls_url: baseUrl }
+            : draft
+        if (action === "continue") set(config)
+        const warning = await call("test_config", { kind, config, key })
+        if (warning) {
+          show({ error: false, text: warning, test: "certificate" })
+        } else {
+          show({
+            error: false,
+            text: config.unverified_tls_url
+              ? t(
+                  "Connected without certificate verification",
+                  "连接成功，未验证证书",
+                )
+              : t("Connected", "连接成功"),
+          })
+        }
         return
       }
       const prefs =
@@ -315,7 +356,11 @@ export function Connection({
       navigate()
       return true
     } catch (e) {
-      show({ error: true, text: String(e), test: action === "test" })
+      show({
+        error: true,
+        text: String(e),
+        test: testing ? "failure" : undefined,
+      })
     } finally {
       run("")
       lock(false)
@@ -362,6 +407,9 @@ export function Connection({
                         : t(" · Precise", " · 精准"))}
                   </span>
                   <span title={profile.url}>{profile.url}</span>
+                  {profile.unverified_tls_url && (
+                    <small className="danger">{tlsWarning}</small>
+                  )}
                   {httpWarning(profile.url, t) && (
                     <small className="danger">
                       {t("Unencrypted HTTP", "未加密的 HTTP 连接")}
@@ -438,10 +486,23 @@ export function Connection({
               ? "https://api.anthropic.com"
               : "https://api.openai.com/v1"
           }
-          onChange={(e) => update({ url: e.target.value }, null)}
+          onChange={(e) =>
+            update({ url: e.target.value, unverified_tls_url: null }, null)
+          }
         />
       </label>
       {warning && <small className="danger">{warning}</small>}
+      {draft.unverified_tls_url && (
+        <div className="row">
+          <small className="danger">{tlsWarning}</small>
+          <button
+            className="link"
+            onClick={() => update({ unverified_tls_url: null })}
+          >
+            {t("Enable verification", "启用验证")}
+          </button>
+        </div>
+      )}
       <label>
         {t("Model ID", "模型 ID")}
         <input
@@ -561,7 +622,16 @@ export function Connection({
         <Progress label={t("Testing connection", "正在测试连接")} />
       )}
       {message.test ? (
-        <TestFailure error={message.text} kind={kind} config={draft} />
+        <TestNotice
+          error={message.text}
+          kind={kind}
+          config={draft}
+          onContinue={
+            message.test === "certificate"
+              ? () => void submit("continue")
+              : undefined
+          }
+        />
       ) : (
         message.text && (
           <span role="status" className={message.error ? "danger" : "success"}>

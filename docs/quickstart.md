@@ -76,6 +76,7 @@ If **Test connection** fails, use **Copy details** in the profile editor. The re
 | --- | --- |
 | DNS lookup failed | Confirm the internal hostname resolves on this computer and connect to your organization’s network if required. |
 | Connection refused or timeout | Check the port, server availability and network access from this computer. |
+| Certificate warning | Finch checks both public and system roots. Select **Continue anyway** to retry without verifying the server’s identity. An impersonator could read your API key and data. Saving the profile keeps this exception for its current base URL. Select **Enable verification** or edit the URL to restore checks. |
 | TLS error | Confirm that this port serves HTTPS and that the server presents a valid certificate chain for this hostname. |
 | 404 | Remove the final operation path from the base URL. Check the API version, exact model ID and tag. OpenRouter uses `qwen/qwen3-asr-1.7b`. |
 | 400 or 422 | Try **Model default** and check that the server accepts multipart WAV at the transcription endpoint. |

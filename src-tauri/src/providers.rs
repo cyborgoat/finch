@@ -1,5 +1,5 @@
-mod pipeline;
 pub mod chat;
+mod pipeline;
 use crate::{profiles, store::*};
 use reqwest::{
     multipart::{Form, Part},
@@ -18,6 +18,10 @@ use unicode_segmentation::UnicodeSegmentation;
 // Shared across recordings, so parallel jobs cannot overwhelm a local server.
 static LOCAL: Semaphore = Semaphore::const_new(1);
 static REMOTE: Semaphore = Semaphore::const_new(4);
+
+const UNKNOWN_ISSUER: &str = "TLS certificate issuer is not trusted.";
+const INVALID_CERT: &str =
+    "TLS certificate validation failed. Check the hostname, certificate validity and system clock.";
 
 // A transport error can contain the entire provider or proxy URL. Inspect the
 // source chain, but only expose known causes and OS-generated socket messages.
@@ -40,12 +44,12 @@ fn network_error(error: reqwest::Error) -> String {
     }
     let reason = if error.is_timeout() {
         "Request timed out. Check the server and network connection."
+    } else if chain.contains("unknownissuer") || chain.contains("unknown issuer") {
+        UNKNOWN_ISSUER
+    } else if chain.contains("invalid peer certificate") {
+        INVALID_CERT
     } else if chain.contains("dns") || chain.contains("failed to lookup address") {
         "DNS lookup failed. Check the server name and DNS settings."
-    } else if chain.contains("unknownissuer") || chain.contains("unknown issuer") {
-        "TLS certificate issuer is not trusted. Check the server certificate chain and any HTTPS proxy."
-    } else if chain.contains("certificate") {
-        "TLS certificate validation failed. Check the hostname, certificate validity and system clock."
     } else if chain.contains("tls") || chain.contains("ssl") {
         "TLS handshake failed. Check the HTTPS address and port."
     } else if chain.contains("proxy") || chain.contains("tunnel") {
@@ -78,8 +82,12 @@ impl Api {
     fn new(kind: &str, config: Config, key: Option<String>) -> Result<Self> {
         let key = profiles::secret(kind, &config, key)?;
         let mut builder = Client::builder();
-        // Keep loopback and explicitly unencrypted traffic out of system proxies.
         let endpoint = reqwest::Url::parse(&config.url).map_err(err)?;
+        // This client serves one profile and never follows redirects.
+        if endpoint.scheme() == "https" && config.unverified_tls_url.as_ref() == Some(&config.url) {
+            builder = builder.danger_accept_invalid_certs(true);
+        }
+        // Keep loopback and explicitly unencrypted traffic out of system proxies.
         let local = matches!(
             endpoint.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]")
@@ -254,9 +262,22 @@ pub async fn test_config(
     kind: String,
     mut config: Config,
     key: Option<String>,
-) -> Result<()> {
+) -> Result<Option<String>> {
     profiles::prepare(&mut db.settings()?, &kind, &mut config)?;
     let api = Api::new(&kind, config, key)?;
+    connection_result(test_connection(&api, &kind).await)
+}
+
+// Only a failed server certificate check can offer a retry without verification.
+fn connection_result(result: Result<()>) -> Result<Option<String>> {
+    match result {
+        Ok(()) => Ok(None),
+        Err(reason) if matches!(reason.as_str(), UNKNOWN_ISSUER | INVALID_CERT) => Ok(Some(reason)),
+        Err(reason) => Err(reason),
+    }
+}
+
+async fn test_connection(api: &Api, kind: &str) -> Result<()> {
     if kind == "speech" {
         let v = api
             .transcribe(include_bytes!("../check.wav").to_vec(), None)
@@ -529,6 +550,15 @@ mod workflow {
         io::{BufRead, BufReader, Read, Write},
         net::TcpListener,
     };
+
+    #[test]
+    fn only_certificate_errors_offer_an_unverified_retry() {
+        for error in [UNKNOWN_ISSUER, INVALID_CERT] {
+            assert_eq!(connection_result(Err(error.into())), Ok(Some(error.into())));
+        }
+        assert!(connection_result(Err("HTTP 401".into())).is_err());
+        assert_eq!(connection_result(Ok(())), Ok(None));
+    }
 
     #[tokio::test]
     async fn connection_errors_show_the_socket_cause_without_secrets() {

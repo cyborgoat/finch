@@ -21,7 +21,12 @@ rusqlite = {version="0.43",features= ["bundled"] }
 uuid = {version="1",features= ["v4"] }
 tokio = {version="1",features= ["macros", "fs", "process", "time", "sync", "rt-multi-thread"] }
 tokio-util = "0.7"
-reqwest = {version="0.12", default-features=false, features= ["rustls-tls", "json", "multipart"] }
+reqwest = { version = "0.12", default-features = false, features = [
+    "rustls-tls-webpki-roots",
+    "rustls-tls-native-roots",
+    "json",
+    "multipart",
+] }
 keyring = {version="3",features= ["apple-native", "windows-native"] }
 cpal = "0.16"
 hound = "3.5"

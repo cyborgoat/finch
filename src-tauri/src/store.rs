@@ -113,6 +113,7 @@ pub struct Config {
     pub mode: Mode,
     pub credential: Option<String>,
     pub url: String,
+    pub unverified_tls_url: Option<String>,
     pub model: String,
     pub keyed: bool,
     pub format: String,

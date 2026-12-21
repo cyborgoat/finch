@@ -43,6 +43,7 @@ export type Config = {
   mode: "fast" | "precise"
   credential: string | null
   url: string
+  unverified_tls_url: string | null
   model: string
   keyed: boolean
   format: string
@@ -161,7 +162,7 @@ type Commands = {
   save_config: [Connection, Settings]
   select_profile: [Id & { kind: Category }, Settings]
   delete_profile: [Id & { kind: Category }, Settings]
-  test_config: [Connection, void]
+  test_config: [Connection, string | null]
 }
 export function call<K extends keyof Commands>(
   cmd: K,

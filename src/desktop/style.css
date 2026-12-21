@@ -1525,7 +1525,7 @@ dialog:has(> .preferences) {
 .connection {
   gap: 11px;
 }
-.testFailure {
+.testNotice {
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--line);
@@ -1534,15 +1534,19 @@ dialog:has(> .preferences) {
   user-select: text;
   -webkit-user-select: text;
 }
-.testFailure header {
+.testNotice header {
   flex-wrap: wrap;
 }
-.testFailure .link {
+.testNotice .link {
   min-height: 24px;
 }
-.testFailure small {
+.testNotice small {
   display: block;
   margin-top: 5px;
+}
+.testNotice > button,
+.testNotice small + p {
+  margin-top: 8px;
 }
 .profileManager {
   display: flex;

@@ -78,6 +78,11 @@ pub fn prepare(prefs: &mut Settings, kind: &str, draft: &mut Config) -> Result<O
         return Err("Unsupported API format.".into());
     }
     validate(draft)?;
+    if draft.unverified_tls_url.as_deref() != Some(&draft.url)
+        || !draft.url.to_ascii_lowercase().starts_with("https://")
+    {
+        draft.unverified_tls_url = None;
+    }
     let old = if draft.id.is_empty() {
         draft.id = uid();
         None
@@ -262,6 +267,23 @@ mod tests {
         let p = change_profile(&db, "llm", &second.id, true).unwrap();
         assert!(p.llm.is_empty());
         assert_eq!(p.speech[0].name, "Home");
+    }
+
+    #[test]
+    fn tls_exception_is_scoped_to_the_saved_profile_and_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().to_owned()).unwrap();
+        let mut work = profile("Work");
+        work.unverified_tls_url = Some("https://example.com/v1".into());
+        save(&db, "llm", work, None).unwrap();
+        save(&db, "llm", profile("Home"), None).unwrap();
+        let mut prefs = db.settings().unwrap();
+        assert!(prefs.llm[0].unverified_tls_url.is_none());
+        let mut work = prefs.llm.remove(1);
+        assert_eq!(work.unverified_tls_url.as_ref(), Some(&work.url));
+        work.url = "https://other.example.com/v1".into();
+        let updated = save(&db, "llm", work, None).unwrap();
+        assert!(updated.llm[1].unverified_tls_url.is_none());
     }
 
     #[test]
