@@ -3,7 +3,7 @@
 ## Install a release
 
 - **[Download for Mac](https://github.com/x21labs/finch/releases/latest/download/Finch.dmg)** — Open the DMG and drag Finch to Applications. The same download works on Apple Silicon and Intel Macs running macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/latest/download/Finch-Setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Windows](https://github.com/x21labs/finch/releases/latest)** — Download `Finch-<version>-x64-setup.exe` and run the installer on Windows 10 or 11 (x64).
 
 The Windows installer is unsigned. On macOS, Finch is ad hoc signed and hasn’t been notarized. If macOS says it can’t verify Finch, continue only if you trust the download.
 

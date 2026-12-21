@@ -113,7 +113,7 @@ jobs:
         shell: bash
         run: |
           mkdir release
-          cp src-tauri/target/release/bundle/nsis/*-setup.exe release/Finch-Setup.exe
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "release/Finch-${VERSION}-x64-setup.exe"
       - uses: actions/upload-artifact@v7
         if: needs.version.outputs.publish == 'true'
         with:
@@ -152,7 +152,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          win="Finch-${VERSION}-x64-setup.exe"
           test -s Finch.dmg
-          test -s Finch-Setup.exe
+          test -s "$win"
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Finch v$VERSION" \
-            --notes-file ../docs/release-notes.md Finch.dmg Finch-Setup.exe
+            --notes-file ../docs/release-notes.md Finch.dmg "$win"

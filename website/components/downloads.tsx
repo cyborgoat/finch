@@ -19,7 +19,13 @@ function desktop() {
     return "macOS"
 }
 
-export function DownloadButton({ compact = false }: { compact?: boolean }) {
+export function DownloadButton({
+  compact = false,
+  version,
+}: {
+  compact?: boolean
+  version: string
+}) {
   const platform = useSyncExternalStore(subscribe, desktop, () => undefined)
   const Icon = platform ? icons[platform] : ArrowDownToLine
   const label = platform ? "Download for " + platform : "Download Finch"
@@ -29,7 +35,10 @@ export function DownloadButton({ compact = false }: { compact?: boolean }) {
       variant={compact ? "outline" : "default"}
       size={compact ? "default" : "lg"}
     >
-      <a href={platform ? download(platform) : "#download"} aria-label={label}>
+      <a
+        href={platform ? download(platform, version) : "#download"}
+        aria-label={label}
+      >
         <Icon size={18} aria-hidden />
         {compact ? "Download" : label}
       </a>
@@ -37,13 +46,13 @@ export function DownloadButton({ compact = false }: { compact?: boolean }) {
   )
 }
 
-export function Downloads() {
+export function Downloads({ version }: { version: string }) {
   return (
     <div className="installers">
       {(["macOS", "Windows"] as const).map((platform) => {
         const Icon = icons[platform]
         return (
-          <a key={platform} href={download(platform)}>
+          <a key={platform} href={download(platform, version)}>
             <Icon size={26} aria-hidden />
             <span>
               Download for {platform}

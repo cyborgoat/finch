@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import { DownloadButton, Downloads } from "@/components/downloads"
 import { Examples, HeroDemo } from "@/components/showcase"
-import { repository } from "@/release"
+import { releaseTag, repository } from "@/release"
 
 const docs = repository + "/blob/main/docs/"
 const highlights = [
@@ -113,8 +113,7 @@ const questions = [
 ] as const
 
 export default function Home() {
-  const tag = process.env.FINCH_RELEASE_TAG
-  const version = tag && /^v\d+\.\d+\.\d+$/.test(tag) ? tag : "v0.0.3"
+  const version = releaseTag()
   const badge = (
     <a className="badge" href={repository + "/releases/tag/" + version}>
       {version}
@@ -142,7 +141,7 @@ export default function Home() {
             >
               <IconBrandGithub size={21} />
             </a>
-            <DownloadButton compact />
+            <DownloadButton compact version={version} />
           </nav>
         </div>
       </header>
@@ -154,7 +153,7 @@ export default function Home() {
               Record a meeting, ask what each speaker said and jump back to
               the audio to check the answer.
             </p>
-            <DownloadButton />
+            <DownloadButton version={version} />
             <div className="availability">
               {badge} <span>Free and open source</span>
               <span>macOS and Windows</span>
@@ -203,7 +202,7 @@ export default function Home() {
             <h2>Download Finch</h2>
             <p className="version">Latest release {badge}</p>
           </div>
-          <Downloads />
+          <Downloads version={version} />
         </section>
         <section className="split" id="faq">
           <h2>Frequently asked questions</h2>

@@ -23,7 +23,7 @@ Export silent H.264 video at 1520 × 1096 and 60 fps. Capture or render pointer 
 
 The website computes a content hash of `public/demo/` when Next.js starts. Each video and screenshot URL includes that revision so browsers fetch the updated walkthrough after a deployment. Restart the development server after replacing media to refresh the revision.
 
-The download buttons target the latest `Finch.dmg` and `Finch-Setup.exe` on [GitHub Releases](https://github.com/x21labs/finch/releases). Keep those filenames stable. The release badge uses `FINCH_RELEASE_TAG` at build time and falls back to the bundled release if unavailable. To preview a different badge, set that variable to a published tag such as `v0.0.3`.
+The macOS download button targets the latest `Finch.dmg` on [GitHub Releases](https://github.com/x21labs/finch/releases). Keep that filename stable. The Windows button links to `Finch-X.Y.Z-x64-setup.exe` on the release from `FINCH_RELEASE_TAG`. The release badge uses `FINCH_RELEASE_TAG` at build time and falls back to the bundled release if unavailable. To preview a different badge and Windows link, set that variable to a published tag such as `v0.0.4`.
 
 ## Production
 

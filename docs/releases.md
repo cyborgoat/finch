@@ -13,7 +13,7 @@ The [Desktop workflow](../.github/workflows/desktop.yml) publishes a GitHub Rele
 
 Native runners build on Apple Silicon, Intel macOS and x64 Windows. Release builds compile [audio-only FFmpeg](../scripts/build-ffmpeg.sh) from a SHA-256 verified archive, exercise the mixer on a fixture, verify the speaker models, lint the UI, run Rust tests and package Finch. The [DMG script](../scripts/universal-dmg.sh) combines the two native builds of Finch and FFmpeg with `lipo`, checks both architectures, ad hoc signs the app and verifies the disk image. There are no distribution certificates or notarization credentials in this workflow.
 
-The FFmpeg source, build script and license ship in each app’s `third-party` resources. Only the final job has repository write access. It waits for all three builds, creates the universal disk image and publishes `Finch.dmg` and `Finch-Setup.exe` at the tested commit. Keep these filenames stable for the direct download links.
+The FFmpeg source, build script and license ship in each app’s `third-party` resources. Only the final job has repository write access. It waits for all three builds, creates the universal disk image and publishes `Finch.dmg` and `Finch-X.Y.Z-x64-setup.exe` at the tested commit. Keep `Finch.dmg` stable for its direct download link; the Windows installer includes the version and architecture.
 
 The [product website](website.md) refreshes the release badge after a successful desktop workflow. Its download buttons always use the latest published assets.
 

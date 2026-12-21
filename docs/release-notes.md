@@ -16,6 +16,6 @@ Sending a question now starts the request immediately, without a confirmation di
 ## Downloads
 
 - **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.3/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.3/Finch-Setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.3/Finch-0.0.3-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
