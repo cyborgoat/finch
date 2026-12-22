@@ -417,6 +417,7 @@ pub(super) async fn run(
         return Err("No speech detected.".into());
     }
     let mut transcript = Transcript {
+        correction: None,
         segments,
         language,
         text: String::new(),

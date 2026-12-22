@@ -1,4 +1,5 @@
 pub mod chat;
+pub mod corrections;
 pub mod note_runs;
 pub mod side_notes;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -35,6 +36,9 @@ pub struct Segment {
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Transcript {
+    // Absent on unedited transcripts so existing chat revision hashes stay valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correction: Option<String>,
     pub text: String,
     pub segments: Vec<Segment>,
     pub language: Option<String>,
@@ -549,8 +553,10 @@ impl Store {
         let mut r = Self::read(&tx, id)?;
         let running = r.busy();
         let old_audio = r.audio.file.clone();
+        let correction = r.transcript.correction.clone();
         edit(&mut r)?;
-        if old_audio != r.audio.file
+        if correction != r.transcript.correction
+            || old_audio != r.audio.file
             || (running
                 && r.job
                     .as_ref()

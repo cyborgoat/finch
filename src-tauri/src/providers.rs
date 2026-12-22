@@ -510,6 +510,7 @@ pub async fn process(
     profile: Option<Config>,
     recovery: Option<String>,
     resume: Option<bool>,
+    confirmed_correction: Option<String>,
 ) -> Result<()> {
     let p = db.settings()?;
     let speech = kind == "speech";
@@ -533,6 +534,9 @@ pub async fn process(
     };
     db.change(&id, |r| {
         r.idle()?;
+        if speech && r.transcript.correction != confirmed_correction {
+            return Err(corrections::STALE.into());
+        }
         if local_only && !r.transcript.text.is_empty() {
             return Err("Transcribe again to replace an existing transcript.".into());
         }

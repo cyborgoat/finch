@@ -18,15 +18,25 @@ In **Settings → General → Transcript language**, choose **Auto-detect** (def
 
 1. Search titles in the left sidebar and select a recording. Click or drag the waveform to seek. The transcript scrolls to the corresponding segment and highlights the current one during playback. In silence, the nearest segment comes into view. Use the scissors to trim or remove silence. **Save as new** keeps both versions. **Replace** clears the transcript and processing caches but retains notes, which may refer to the old audio.
 2. Choose **Transcribe**. Finch automatically identifies speakers locally when **Settings → Speakers → Separate speakers on this device** is on. Fast mode can show text before speaker labels arrive. Select a running recording for progress and cancellation. See [processing modes and retries](long-audio.md).
-3. Click a timestamp to listen continuously. On recordings with speaker turns only, **Play turn** stops at the end of the turn. Check transitions marked **≈** against the audio before quoting anyone. Scroll to pause automatic following. Select **Follow playback** or seek on the waveform to resume.
+3. Click a timestamp to listen continuously. On recordings with speaker turns only, **Play turn** stops at the end of the turn. Check speaker transitions against the audio before quoting anyone. Scroll to pause automatic following. Select **Follow playback** or seek on the waveform to resume.
 4. Filter by speaker or click a name to rename that speaker within the recording. Named speakers appear first. Within each group, speakers with more total speaking time come first. [Enroll your own voice](voiceprint-profiles.md) to recognize your turns across recordings.
 5. Select the magnifying glass in **Transcript** to find text within the visible turns. Use **Enter** and **Shift+Enter** to move between matches and **Escape** to close. Finding a match leaves playback alone. Click its timestamp to listen.
+
+## Correct a transcript
+
+Double-click a segment’s words or select its **Edit transcript** pencil. Change the text and choose **Save** or **Cancel**. Direct editing works offline. For a transcript without timestamps, edit the text as one block. Wait until processing finishes before editing.
+
+In **Chat**, type `@` to see nearby turns and saved notes. Enter a time such as `@00:14` or `@01:03:20`, or choose a turn with the arrow keys and Enter. If a time falls in silence or several speakers match, select a segment by its speaker and preview. Click the timestamp to reveal that segment in Transcript. Remove the reference with ×.
+
+For example, type “At @00:14, the term map is actually called MAAP.” Finch sends your instruction and the selected transcript segment to the language model. Audio stays on your device. Use one segment per request, without note attachments. Review the highlighted changes, then choose **Accept correction** or **Reject**. Asking a question about a segment also works without requesting an edit.
+
+Both editing methods preserve the speaker and timing. **Undo** is available for ten seconds after saving. The updated text appears in search, transcript exports, linked side-note quotations and future model requests. Existing notes and annotations keep their own wording. If you choose **Transcribe again**, Finch warns before replacing corrections. Failed or cancelled transcription keeps them.
 
 ## Annotate a recording
 
 Hover over a timestamped transcript row or focus it with the keyboard. Choose **Add side note** to write a Markdown annotation. Each saved row has room for one side note. Live transcription previews can change, so wait for transcription to finish before annotating. Manual annotations work offline and follow your note autosave setting.
 
-Select a one-line note preview to expand it. Choose **Side notes** to see all annotations in full. Search matches transcript text and side notes. Use a timestamp to listen, the pencil to edit, or **Export → Side notes .md** to export a timestamped copy with the original quotations. To remove a side note, open its editor and choose the trash button.
+Select a one-line note preview to expand it. Choose **Side notes** to see all annotations in full. Search matches transcript text and side notes. Use a timestamp to listen, the pencil to edit, or **Export → Side notes .md** to export a timestamped copy with the linked transcript quotations. To remove a side note, open its editor and choose the trash button.
 
 After retranscription, Finch reattaches an annotation when its quote and timing have a unique match. Other annotations remain available for review with their original quotes. Replacing the audio also disables playback from earlier annotations.
 
@@ -102,8 +112,6 @@ Select **Create note** under a completed reply to open a draft with the question
 
 ### Review AI edits
 
-
-
 Open a note and choose **Edit current note** in Chat to attach the note, including any unsaved draft. Describe the changes you want, then review the proposal before applying it.
 
 Choose **New note** in Chat to draft a document. Choose **Recap** to turn annotated moments into a note with citations for decisions, tasks, owners and open questions. You can ask for several side notes in one message, for example “Add a side note at each mention of a launch deadline.”
@@ -116,7 +124,7 @@ If you change the target while a reply streams, request a fresh edit. A model ma
 
 For a question like “What did June say about Import?”, name the speaker in **Transcript** first. When Finch finishes answering, hover over a citation or focus it with the keyboard to preview the source.
 
-- Select **Transcript · 00:18** to play from 18 seconds. Switch to **Transcript** to follow the words as the audio plays. **≈** marks estimated timing.
+- Select **Transcript · 00:18** to play from 18 seconds. Switch to **Transcript** to follow the words as the audio plays. Speaker timing can be approximate.
 - Select a **Note** citation to read the saved note. A transcript without timing can be previewed but has no playback link.
 - If the answer shows **Sources changed**, Finch has disabled the old links. Ask again to use the current transcript and notes.
 
@@ -141,6 +149,8 @@ Open **Settings → Shortcuts** to search the list. With a chat tab focused, pre
 | Search recording titles | ⌘ F | Ctrl F |
 | Settings | ⌘ , | Ctrl , |
 | Toggle Chat | ⌘ J | Ctrl J |
+| Save a transcript correction | ⌘ Enter | Ctrl Enter |
+| Cancel a transcript correction | Escape | Escape |
 | Annotate the focused or playing transcript segment | ⌘ Shift M | Ctrl Shift M |
 | Save a note or side note | ⌘ S | Ctrl S |
 | Switch between Edit and View | ⌘ Shift E | Ctrl Shift E |

@@ -1,3 +1,4 @@
+import { TranscriptField, type TranscriptEditor } from "./TranscriptEditor"
 import { nearestTurn, speakerGroups } from "./transcriptTimeline"
 import { SideField, type SideEditor } from "./SideNotes"
 import { QuickProfile } from "./Profiles"
@@ -10,6 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import {
+  Pencil,
   AudioLines,
   StickyNote,
   ArrowDown,
@@ -80,6 +82,7 @@ function findText(
 export type TranscriptTarget = { row: number } | { at: number }
 
 export function Transcript({
+  corrections,
   side,
   reveal,
   preview,
@@ -92,6 +95,7 @@ export function Transcript({
   setup,
   speakers,
 }: {
+  corrections: TranscriptEditor
   side: SideEditor
   reveal?: TranscriptTarget
   preview?: Segment[]
@@ -104,6 +108,7 @@ export function Transcript({
   setup: () => void
   speakers: () => void
 }) {
+  const editing = corrections.draft
   const partial = !!preview?.length
   const { text, language } = r.transcript
   const segments = partial ? preview : r.transcript.segments
@@ -169,16 +174,27 @@ export function Transcript({
   }, [query, cursor, current, count])
   const active = segments.findIndex((s) => s.start <= time && s.end > time)
   useEffect(() => {
-    if (!follow || active < 0 || current || query || annotated || side.draft)
+    if (
+      !follow ||
+      active < 0 ||
+      current ||
+      query ||
+      annotated ||
+      side.draft ||
+      editing
+    )
       return
     panel.current
       ?.querySelector<HTMLElement>("[data-active=true]")
       ?.scrollIntoView({ block: "nearest" })
-  }, [active, follow, current, query, annotated, side.draft])
+  }, [active, follow, current, query, annotated, side.draft, editing])
   const canFind = partial || !!text || !!r.side_notes.length
   function editRow(row: number) {
     setFollow(false)
-    if (side.draft?.row !== row) void side.open(r, row, notes.get(row))
+    if (side.draft?.row !== row)
+      void corrections
+        .close()
+        .then((ok) => ok && void side.open(r, row, notes.get(row)))
   }
   const [revealed, markRevealed] = useState<typeof reveal>()
   if (reveal && revealed !== reveal) {
@@ -233,6 +249,22 @@ export function Transcript({
   const speech = activeProfile(prefs.speech)?.profile
   const warning = speech && connectionWarning(speech, t)
   const busy = r.job?.status === "running"
+  const editable = !partial && !busy && !!text.trim() && !corrections.saving
+  function startEdit(row?: number) {
+    if (!editable) return
+    setFollow(false)
+    void corrections.open(r, row)
+  }
+  function pencil(row?: number) {
+    return (
+      <Icon
+        label={t("Edit transcript", "编辑转写")}
+        onClick={() => startEdit(row)}
+      >
+        <Pencil />
+      </Icon>
+    )
+  }
   const local = r.job?.stage === "speakers"
   const command = (
     <button
@@ -261,6 +293,7 @@ export function Transcript({
           {!partial && r.side_notes.length > 0 && (
             <button
               className={"plain" + (annotated ? " active" : "")}
+              disabled={!!editing}
               aria-pressed={annotated}
               title={t("Show only side notes", "仅显示旁注")}
               onClick={() => {
@@ -396,7 +429,7 @@ export function Transcript({
       ) : (
         <>
           {groups.size > 0 && (
-            <div className="speakerBar">
+            <div className="speakerBar" inert={!!editing}>
               <button
                 className={!current ? "active" : ""}
                 onClick={() => only(undefined)}
@@ -450,7 +483,11 @@ export function Transcript({
                     note={n}
                     showFull={annotated}
                     editing={side.draft?.previous?.id === n.id}
-                    edit={() => void side.open(r, undefined, n)}
+                    edit={() =>
+                      void corrections
+                        .close()
+                        .then((ok) => ok && void side.open(r, undefined, n))
+                    }
                     highlight={lines.get(segments.length + i + 1)}
                   />
                 </div>
@@ -484,20 +521,13 @@ export function Transcript({
                           setFollow(true)
                         }}
                       >
-                        {s.approximate && (
-                          <span
-                            aria-label={t("Approximate timing", "估算时间")}
-                          >
-                            ≈
-                          </span>
-                        )}
                         {clock(s.start)}
                       </button>
                       <div className="turnText">
                         {s.speaker && (
                           <button
                             className="speaker"
-                            disabled={busy}
+                            disabled={busy || !!editing}
                             title={t("Rename speaker", "重命名说话人")}
                             onClick={() => {
                               only(undefined)
@@ -508,8 +538,12 @@ export function Transcript({
                             {s.speaker}
                           </button>
                         )}
-                        {s.text ? (
-                          <p>{lines.get(i) ?? s.text}</p>
+                        {editing?.target.row === i ? (
+                          <TranscriptField editor={corrections} />
+                        ) : s.text ? (
+                          <p onDoubleClick={() => startEdit(i)}>
+                            {lines.get(i) ?? s.text}
+                          </p>
                         ) : (
                           <button
                             className="plain audition"
@@ -531,25 +565,37 @@ export function Transcript({
                           />
                         )}
                       </div>
-                      {!partial && !notes.has(i) && side.draft?.row !== i && (
-                        <Icon
-                          label={
-                            t("Add side note", "添加旁注") +
-                            " · " +
-                            mod +
-                            "Shift+M"
-                          }
-                          onClick={() => editRow(i)}
-                        >
-                          <StickyNote />
-                        </Icon>
-                      )}
+                      {editable && s.text.trim() && !editing && pencil(i)}
+                      {!editing &&
+                        !partial &&
+                        !notes.has(i) &&
+                        side.draft?.row !== i && (
+                          <Icon
+                            label={
+                              t("Add side note", "添加旁注") +
+                              " · " +
+                              mod +
+                              "Shift+M"
+                            }
+                            onClick={() => editRow(i)}
+                          >
+                            <StickyNote />
+                          </Icon>
+                        )}
                     </article>
                   ),
                 )
-              : !annotated && (
-                  <p className="plainText">{lines.get(0) ?? text}</p>
-                )}
+              : !annotated &&
+                (editing ? (
+                  <TranscriptField editor={corrections} />
+                ) : (
+                  <article>
+                    <p className="plainText" onDoubleClick={() => startEdit()}>
+                      {lines.get(0) ?? text}
+                    </p>
+                    {editable && pencil()}
+                  </article>
+                ))}
           </div>
         </>
       )}

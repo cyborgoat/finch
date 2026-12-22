@@ -110,6 +110,7 @@ fn main() {
             delete_recording,
             save_note,
             store::side_notes::edit_side_note,
+            store::corrections::edit_transcript,
             delete_note,
             media::media_limits,
             media::import_audio,

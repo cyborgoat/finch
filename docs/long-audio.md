@@ -19,7 +19,7 @@ Choose **Fast** for an early preview. It includes silence and looks for quiet cu
 
 - The recording list summarizes both stages when local speakers are enabled. Transcription contributes two thirds and speaker analysis one third. Percentages describe completed work. Remaining time varies with the model, server and recording.
 - Select the recording for separate progress bars, elapsed time and the completed part or turn count. A moving bar means the current stage has no measurable percentage yet. The first local segmentation pass can take a while on long recordings.
-- Text appears in audio order. Later parts can finish while an earlier request is still pending. Labels may arrive after the text. **≈** marks estimated timing. [Review how Finch assigns speakers](diarization.md#how-finch-assigns-text).
+- Text appears in audio order. Later parts can finish while an earlier request is still pending. Labels may arrive after the text. Speaker timing can be approximate. [Review how Finch assigns speakers](diarization.md#how-finch-assigns-text).
 - Wait for completion before exporting or generating notes from the new transcript. The preview is provisional. Finch replaces the saved transcript only on success.
 
 ## Cancel and retry

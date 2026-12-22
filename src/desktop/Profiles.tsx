@@ -795,8 +795,8 @@ export function Connection({
           <p>
             {draft.mode === "fast"
               ? t(
-                  "Preview text while speakers are identified. Estimated turn boundaries are marked ≈.",
-                  "区分说话人的同时预览文字。估算的发言时间将标记为 ≈。",
+                  "Preview text while speakers are identified. Speaker timing may be approximate.",
+                  "区分说话人的同时预览文字。发言时间可能存在偏差。",
                 )
               : t(
                   "With speaker separation on, transcribe each turn separately. This can take longer and increase API usage.",

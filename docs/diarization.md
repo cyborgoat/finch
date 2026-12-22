@@ -12,7 +12,7 @@ On long recordings, Finch analyzes 15 minutes at a time. It uses overlapping aud
 
 1. When available, Finch uses word timestamps that cover the text. It falls back to timed segments, then to the full text of each audio chunk. Incomplete timing data should never cost you words.
 2. Finch compares each span with local speech. When several people spoke within one span, Finch estimates a split using their relative speaking time and nearby punctuation or word boundaries. When it cannot split the text, it chooses the speaker with the most overlap.
-3. **≈** marks estimated timing. Listen again before attributing a quote, particularly when people interrupted each other.
+3. Speaker timing can be approximate. Listen again before attributing a quote, particularly when people interrupted each other.
 
 **Precise** uses denser local analysis and transcribes each detected turn separately. Both modes use the same bundled models and support personal voice matching. Speaker names can appear in exports and AI note prompts. See [mode selection and provider-only labeling](long-audio.md#choose-a-processing-mode).
 

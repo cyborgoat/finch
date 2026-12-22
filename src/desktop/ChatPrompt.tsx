@@ -1,15 +1,29 @@
 import { useId, useRef, useState, type ComponentProps } from "react"
-import { FileText, X } from "lucide-react"
+import { Clock, FileText, X } from "lucide-react"
 import { PromptInput } from "@/components/ai-elements/prompt-input"
-import { useText, type Activity, type Mention, type Note } from "./api"
+import type { TimestampLookup } from "./transcriptTimeline"
+import {
+  clock,
+  useText,
+  type Segment,
+  type Activity,
+  type Mention,
+  type Note,
+} from "./api"
 
 export function ChatPrompt({
   notes,
+  lookup,
+  segments,
+  pick,
   mentions,
   onChange,
   ...props
 }: Omit<ComponentProps<typeof PromptInput>, "onChange"> & {
   notes: Note[]
+  lookup?: TimestampLookup
+  segments: Segment[]
+  pick: (row: number) => void
   mentions: Mention[]
   onChange: (text: string, refs?: Mention[]) => void
 }) {
@@ -20,21 +34,51 @@ export function ChatPrompt({
     end: number
     query: string
   }>()
-  const [selected, select] = useState(0)
+  const [selection, select] = useState<number>()
   const composing = useRef(false)
-  const results = match
-    ? notes.filter(
-        (n) =>
-          n.body.trim() &&
-          !mentions.some((m) => m.id === n.id) &&
-          n.title.toLocaleLowerCase().includes(match.query),
-      )
-    : []
+  const [showTime, show] = useState(false)
+  const times =
+    lookup &&
+    (lookup.rows.length > 0 || lookup.value.includes(":")) &&
+    showTime &&
+    (lookup.resolved === undefined || lookup.end === props.value.length)
+  const results =
+    match && !lookup?.value.includes(":")
+      ? notes.filter(
+          (n) =>
+            n.body.trim() &&
+            !mentions.some((m) => m.id === n.id) &&
+            n.title.toLocaleLowerCase().includes(match.query),
+        )
+      : []
   const open =
-    !!match &&
-    !!notes.length &&
-    props.value.slice(match.start, match.start + 1) === "@"
+    times ||
+    ((!lookup || !lookup.rows.length) &&
+      !!match &&
+      !!notes.length &&
+      props.value.slice(match.start, match.start + 1) === "@")
+  const timeRows = times
+    ? results.length
+      ? lookup.rows.slice(0, 2)
+      : lookup.rows
+    : []
+  const size = timeRows.length + results.length
+  // In silence or an overlap, Enter alone must never guess a target.
+  const selected =
+    selection ??
+    (times && lookup.value.includes(":") && lookup.resolved === undefined
+      ? -1
+      : 0)
+  function choose(i: number) {
+    if (i < timeRows.length) {
+      show(false)
+      setMatch(undefined)
+      pick(timeRows[i])
+    } else if (results[i - timeRows.length]) add(results[i - timeRows.length])
+  }
   function search(area: HTMLTextAreaElement) {
+    show(!composing.current)
+    select(undefined)
     const end = area.selectionStart
     const m = area.value
       .slice(0, end)
@@ -46,7 +90,6 @@ export function ChatPrompt({
       end,
       query: m[1].toLocaleLowerCase(),
     })
-    select(0)
   }
   function add(note: Note) {
     if (!match) return
@@ -91,9 +134,65 @@ export function ChatPrompt({
               className="mentionOptions"
               role="listbox"
               id={list}
-              aria-label={t("Saved notes", "已保存笔记")}
+              aria-label={
+                times
+                  ? t("Transcript segments and notes", "转写片段和笔记")
+                  : t("Saved notes", "已保存笔记")
+              }
             >
-              {!results.length && (
+              {times && (
+                <>
+                  <small className="timeHint">
+                    {lookup.error === "range"
+                      ? t("Time outside this recording", "时间超出录音范围")
+                      : lookup.error === "multiple"
+                        ? t(
+                            "Use one timestamp per message",
+                            "每条消息只可引用一个时间点",
+                          )
+                        : lookup.error === "missing"
+                          ? t(
+                              "No timed transcript available",
+                              "暂无带时间的转写",
+                            )
+                          : lookup.error === "format" ||
+                              !lookup.value.includes(":")
+                            ? t(
+                                "Type MM:SS or HH:MM:SS, or choose a turn",
+                                "输入 分:秒 或 时:分:秒，或选择片段",
+                              )
+                            : lookup.resolved === undefined
+                              ? t("Choose the exact segment", "请选择具体片段")
+                              : t(
+                                  "Matching segment and nearby turns",
+                                  "匹配的片段和附近发言",
+                                )}
+                  </small>
+                  {timeRows.map((row, i) => {
+                    const s = segments[row]
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        tabIndex={-1}
+                        id={list + i}
+                        aria-selected={i === selected}
+                        key={row}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => choose(i)}
+                      >
+                        <Clock size={15} />
+                        <span>
+                          {clock(s.start)} – {clock(s.end)} ·{" "}
+                          {s.speaker || "T" + (row + 1)}
+                          <small>{s.text.trim().slice(0, 96)}</small>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </>
+              )}
+              {!times && !results.length && (
                 <small>{t("No matching notes", "无匹配笔记")}</small>
               )}
               {results.map((n, i) => (
@@ -101,8 +200,8 @@ export function ChatPrompt({
                   type="button"
                   role="option"
                   tabIndex={-1}
-                  id={list + i}
-                  aria-selected={i === selected}
+                  id={list + timeRows.length + i}
+                  aria-selected={timeRows.length + i === selected}
                   key={n.id}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => add(n)}
@@ -122,9 +221,16 @@ export function ChatPrompt({
         "aria-autocomplete": "list",
         "aria-controls": open ? list : undefined,
         "aria-activedescendant":
-          open && results[selected] ? list + selected : undefined,
-        onBlur: () => setMatch(undefined),
+          open && selected >= 0 && selected < size
+            ? list + selected
+            : undefined,
+        onFocus: () => show(true),
+        onBlur: () => {
+          show(false)
+          setMatch(undefined)
+        },
         onCompositionStart: () => {
+          show(false)
           composing.current = true
           setMatch(undefined)
         },
@@ -145,26 +251,36 @@ export function ChatPrompt({
           if (e.key === "Escape") {
             e.stopPropagation()
             e.preventDefault()
+            show(false)
             setMatch(undefined)
-          } else if (
-            results.length &&
-            (e.key === "ArrowDown" || e.key === "ArrowUp")
-          ) {
+          } else if (size && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
             e.preventDefault()
             const i =
-              (selected + (e.key === "ArrowDown" ? 1 : -1) + results.length) %
-              results.length
+              selected < 0
+                ? e.key === "ArrowDown"
+                  ? 0
+                  : size - 1
+                : (selected + (e.key === "ArrowDown" ? 1 : -1) + size) % size
             select(i)
             document
               .getElementById(list + i)
               ?.scrollIntoView({ block: "nearest" })
           } else if (
-            results[selected] &&
+            selected >= 0 &&
+            selected < size &&
             !e.shiftKey &&
             (e.key === "Enter" || e.key === "Tab")
           ) {
+            if (
+              times &&
+              lookup.resolved !== undefined &&
+              selection === undefined &&
+              e.key === "Enter" &&
+              props.value.slice(0, lookup.start).trim()
+            )
+              return
             e.preventDefault()
-            add(results[selected])
+            choose(selected)
           }
         },
       }}
@@ -183,7 +299,10 @@ export function ToolActivity({
   const labels: Record<string, string> = {
     select: t("Choosing sources…", "选择来源中…"),
     retry_answer: t("Retrying empty answer…", "回答为空，正在重试…"),
-    retry_review: t("Retrying empty review batch…", "本批次结果为空，正在重试…"),
+    retry_review: t(
+      "Retrying empty review batch…",
+      "本批次结果为空，正在重试…",
+    ),
     limited: t("Partial coverage", "仅查看了部分来源"),
     list_notes: t("Listed notes", "查看笔记列表"),
     read_note: t("Read note", "读取笔记"),

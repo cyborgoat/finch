@@ -440,7 +440,7 @@ pub(super) async fn run(
     } else {
         // Preserve explicitly targeted pages and the newest relevant results.
         let (window, reserve) = context::budget(&api.config);
-        let fixed = context::tokens(INSTRUCTIONS)
+        let fixed = context::tokens(instructions_for(&library.metadata))
             + context::tokens(question)
             + context::tokens(&selected[0].to_string())
             + 96;
@@ -462,6 +462,11 @@ pub(super) async fn run(
         selected[0]["partial"] = limited.into();
     }
     let can_replace = library.can_replace_focus(&selected);
+    if library.metadata["timestamp"] == true && !can_replace {
+        return Err(
+            "This segment is too long for the model. Edit it directly in Transcript.".into(),
+        );
+    }
     selected[0]["can_replace_focus"] = can_replace.into();
     if limited {
         emit(activity("limited", "", 0, 0));
@@ -706,6 +711,56 @@ mod tests {
         let bodies = handle.join().unwrap();
         assert!(bodies[1].to_string().contains("Pricing approved"));
         assert!(!bodies[1].to_string().contains("Unrelated"));
+    }
+
+    #[tokio::test]
+    async fn timestamp_chat_sends_only_complete_selected_text_and_no_audio() {
+        let mut r = record();
+        r.transcript.segments[1].text = "Integrate the map service.".into();
+        r.side_notes.push(crate::store::side_notes::SideNote {
+            id: uid(),
+            row: Some(1),
+            start: 10.,
+            end: 18.,
+            quote: "map".into(),
+            body: "private annotation".into(),
+            replaced: false,
+        });
+        let question = "go to @00:14, the term map is actually called MAAP";
+        let result =
+            r#"{"changes":[{"target":"transcript","body":"Integrate the MAAP service."}]}"#;
+        let (api, handle) = mock("openai", vec![reply(result, false)]);
+        let mut library = Library::new(&r, timestamp_sources(&r, "T2".into()).unwrap(), &[], 2048);
+        library.metadata["timestamp"] = true.into();
+        library.pin_focus = true;
+        let mut can_replace = false;
+        let mut answer = String::new();
+        run(&api, library, &[], question, false, |delta| match delta {
+            ChatDelta::Activity(a) if a["action"] == "answer" => {
+                can_replace = a["can_replace_focus"] == true
+            }
+            ChatDelta::Answer(chunk) => answer.push_str(&chunk),
+            _ => {}
+        })
+        .await
+        .unwrap();
+        assert!(can_replace);
+        assert_eq!(answer, result);
+        let requests = handle.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        let messages = &requests[0]["messages"];
+        assert_eq!(messages[0]["content"], CORRECTION_INSTRUCTIONS);
+        let sent = messages[1]["content"].as_str().unwrap();
+        assert!(sent.contains("Integrate the map service.") && sent.contains(question));
+        for forbidden in [
+            "private annotation",
+            "Pricing approved",
+            "Unrelated",
+            "a.wav",
+            "input_audio",
+        ] {
+            assert!(!sent.contains(forbidden));
+        }
     }
 
     #[tokio::test]

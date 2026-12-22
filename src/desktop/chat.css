@@ -712,3 +712,45 @@
   border-left: 1px solid var(--line);
   margin: 3px 0 3px 3px;
 }
+
+.contextBar .timeTarget {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  background: var(--tint);
+  color: var(--accent);
+  border: none;
+}
+.timeTarget span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: var(--sub);
+}
+.mentionOptions .timeHint {
+  padding: 4px 8px;
+  white-space: normal;
+}
+.correctedText {
+  white-space: pre-wrap;
+}
+.correctedText small {
+  display: block;
+  color: var(--sub);
+  margin-bottom: 3px;
+}
+.proposal :is(.changeBefore,.correctedText) mark {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+.proposal .changeBefore mark {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  color: var(--red);
+}
+
+.chat .sentTimestamp {
+  margin: 0;
+  vertical-align: baseline;
+}

@@ -3,6 +3,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {
   nearestTurn,
+  timestampLookup,
   speakerGroups,
 } from "../src/desktop/transcriptTimeline.ts"
 import {
@@ -121,4 +122,73 @@ test("a first send promotes only its own draft while another tab is active", () 
   assert.ok(unsaved(last.active))
   assert.notEqual(last.active, a)
   assert.deepEqual(last.ids, [last.active])
+})
+
+test("timestamp mentions pin one spoken turn or ask for an explicit choice", () => {
+  const rows = [
+    { start: 0, end: 14, text: "First map" },
+    { start: 14, end: 20, text: "The map service" },
+    { start: 23.1, end: 25, text: "A" },
+    { start: 23.6, end: 28, text: "B" },
+    { start: 3600, end: 3616, text: "Last" },
+  ]
+  const find = (text) => timestampLookup(text, rows, 3700, 15)
+  assert.equal(find("email@example.org"), undefined)
+  assert.equal(find("@Project notes"), undefined)
+  assert.equal(find("@2026 meeting notes"), undefined)
+  assert.equal(find("test@10:15"), undefined)
+  assert.equal(find("The term is MAAP at @00:14").resolved, 1)
+  assert.equal(find("@00:14: map → MAAP").resolved, 1)
+  assert.equal(find("@00:1").error, "format")
+  assert.equal(find("@").rows[0], 1)
+  assert.equal(
+    find("go to @00:14, the term map is actually called MAAP").resolved,
+    1,
+  )
+  assert.equal(find("检查@01：00：14。").resolved, 4)
+  for (const time of ["00:21", "00:23", "00:24"]) {
+    assert.equal(find("@" + time).resolved, undefined)
+    assert.ok(find("@" + time).rows.length >= 2)
+  }
+  assert.equal(find("@00:60").error, "format")
+  assert.equal(find("@00:01:").error, "format")
+  assert.equal(find("@01:01:40").error, "range")
+  assert.equal(find("@00:14 @00:15").error, "multiple")
+  assert.equal(timestampLookup("@00:14", [], 100, 0).error, "missing")
+})
+
+test("displayed timestamps match fractional starts without guessing across speakers", () => {
+  const rows = [
+    { start: 10, end: 14.6, text: "Previous" },
+    { start: 14.6, end: 18, text: "Use map", approximate: true },
+  ]
+  const lookup = () => timestampLookup("go to @00:14, use MAAP", rows, 20, 0)
+  assert.equal(lookup().resolved, 1)
+  assert.equal(lookup().rows[0], 1)
+  assert.equal(lookup().value, "00:14")
+  assert.deepEqual([lookup().start, lookup().end], [6, 12])
+  rows[0].end = 15
+  assert.equal(lookup().resolved, undefined)
+  rows[0].end = 12
+  assert.equal(lookup().resolved, 1)
+})
+
+test("a timestamp authorizes only a single plain transcript correction", () => {
+  const context = { record, row: 0, timestamp: { row: 0 }, scope: "focus" }
+  const correction = { target: "transcript", body: "Launch Friday" }
+  const valid = proposals(JSON.stringify({ changes: [correction] }))
+  assert.ok(validTargets(valid, context))
+  assert.ok(!validTargets(valid, { record, row: 0, scope: "focus" }))
+  assert.ok(!validTargets(valid, { ...context, row: 1 }))
+  assert.ok(!validTargets(valid, { ...context, scope: "notes" }))
+  assert.ok(
+    !validTargets([{ ...correction, body: "Launch Friday [[T1]]" }], context),
+  )
+  assert.ok(
+    !validTargets([{ ...correction, body: "Launch Thursday" }], context),
+  )
+  assert.ok(!validTargets([{ target: "T1", body: "side note" }], context))
+  assert.ok(
+    !validTargets([...valid, { target: "new", body: "extra note" }], context),
+  )
 })

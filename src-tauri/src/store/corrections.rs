@@ -1,0 +1,198 @@
+use super::*;
+use tauri::State;
+
+pub const STALE: &str = "The transcript changed. Review the current text and try again.";
+
+// Use the same snapshot to bind a manual edit, a Chat request and its acceptance.
+#[derive(Deserialize, Clone)]
+pub struct Target {
+    audio: String,
+    correction: Option<String>,
+    pub row: Option<usize>,
+    segment: Option<Segment>,
+    text: Option<String>,
+}
+
+impl Target {
+    pub fn check(&self, db: &Store, r: &Recording) -> Result<()> {
+        let transcript = &r.transcript;
+        if db.path(&r.audio).to_string_lossy() != self.audio
+            || transcript.correction != self.correction
+            || transcript.text.trim().is_empty()
+        {
+            return Err(STALE.into());
+        }
+        match (&self.segment, self.row) {
+            (Some(expected), Some(i))
+                if !expected.text.trim().is_empty()
+                    && transcript.segments.get(i) == Some(expected) =>
+            {
+                Ok(())
+            }
+            (None, None)
+                if transcript.segments.is_empty()
+                    && self.text.as_ref() == Some(&transcript.text) =>
+            {
+                Ok(())
+            }
+            _ => Err(STALE.into()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Edit {
+    target: Target,
+    body: String,
+    // Undo restores the previous correction marker only if the new snapshot still matches.
+    undo: Option<Undo>,
+}
+#[derive(Deserialize)]
+struct Undo {
+    correction: Option<String>,
+}
+
+impl Store {
+    fn correct(&self, id: &str, edit: Edit) -> Result<()> {
+        let Edit { target, body, undo } = edit;
+        if body.trim().is_empty() {
+            return Err("Enter transcript text.".into());
+        }
+        self.change(id, |r| {
+            r.idle()?;
+            target.check(self, r)?;
+            let transcript = &mut r.transcript;
+            if let Some(row) = target.row {
+                if transcript.segments[row].text == body {
+                    return Ok(());
+                }
+                for note in r.side_notes.iter_mut().filter(|n| n.row == Some(row)) {
+                    note.quote.clone_from(&body);
+                }
+                transcript.segments[row].text = body;
+                transcript.text = transcript.plain();
+            } else {
+                if transcript.text == body {
+                    return Ok(());
+                }
+                transcript.text = body;
+            }
+            transcript.correction = match undo {
+                Some(previous) => previous.correction,
+                None => Some(uid()),
+            };
+            // The draft itself stays in Notes. Its old resume action is no longer valid.
+            if r.job.as_ref().is_some_and(|j| {
+                matches!(j.status.as_str(), "failed" | "cancelled")
+                    && !matches!(j.kind.as_str(), "speech" | "speakers")
+            }) {
+                r.job = None;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tauri::command]
+pub fn edit_transcript(db: State<'_, Store>, id: String, edit: Edit) -> Result<()> {
+    db.correct(&id, edit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recording() -> Recording {
+        serde_json::from_value(serde_json::json!({
+            "id":"demo", "title":"Interview", "created":0,
+            "audio":{"file":"audio.wav","duration":20,"peaks":[]},
+            "transcript":{"text":"A: map\nB: use map","language":"en","segments":[
+                {"start":0,"end":10,"speaker":"A","text":"map"},
+                {"start":10.25,"end":19.5,"speaker":"B","approximate":true,"text":"use map"}
+            ]},
+            "side_notes":[{"id":"s","row":1,"start":10.25,"end":19.5,"quote":"use map","body":"Verify spelling","replaced":false}],
+            "notes":[{"id":"n","title":"Review","body":"Keep this","model":"demo"}]
+        })).unwrap()
+    }
+    fn target(db: &Store, r: &Recording) -> Target {
+        let segment = r.transcript.segments.get(1).cloned();
+        Target {
+            audio: db.path(&r.audio).to_string_lossy().into_owned(),
+            correction: r.transcript.correction.clone(),
+            row: segment.as_ref().map(|_| 1),
+            text: segment.is_none().then(|| r.transcript.text.clone()),
+            segment,
+        }
+    }
+    fn change(target: &Target, text: &str) -> Edit {
+        Edit {
+            target: target.clone(),
+            body: text.into(),
+            undo: None,
+        }
+    }
+
+    #[test]
+    fn correction_survives_restart_updates_linked_quote_and_undo_checks_revision() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Store::open(temp.path().into()).unwrap();
+        let r = recording();
+        let stamp = chat::revision(&r).unwrap();
+        db.insert(&r).unwrap();
+        let original = target(&db, &r);
+        db.correct("demo", change(&original, "use MAAP")).unwrap();
+        drop(db);
+        let db = Store::open(temp.path().into()).unwrap();
+        let saved = db.get("demo").unwrap();
+        let mut expected = r.transcript.segments.clone();
+        expected[1].text = "use MAAP".into();
+        assert_eq!(saved.transcript.segments, expected);
+        assert_eq!(saved.transcript.text, "A: map\nB: use MAAP");
+        assert_eq!(saved.transcript.plain(), saved.transcript.text);
+        assert_eq!(saved.transcript.language.as_deref(), Some("en"));
+        assert!(saved.transcript.correction.is_some());
+        assert!(saved
+            .side_markdown()
+            .contains("> use MAAP\n\nVerify spelling"));
+        assert_eq!(saved.notes[0].body, "Keep this");
+        assert_ne!(stamp, chat::revision(&saved).unwrap());
+        assert_eq!(
+            db.correct("demo", change(&original, "old")),
+            Err(STALE.into())
+        );
+        let mut undo = change(&target(&db, &saved), "use map");
+        undo.undo = Some(Undo { correction: None });
+        db.correct("demo", undo).unwrap();
+        assert_eq!(stamp, chat::revision(&db.get("demo").unwrap()).unwrap());
+        assert!(db
+            .correct("demo", change(&target(&db, &saved), "stale"))
+            .is_err());
+    }
+
+    #[test]
+    fn untimed_corrections_reject_empty_stale_and_busy_writes() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Store::open(temp.path().into()).unwrap();
+        let mut r = recording();
+        r.side_notes.clear();
+        r.transcript.segments.clear();
+        r.transcript.text = "map".into();
+        db.insert(&r).unwrap();
+        let original = target(&db, &r);
+        assert!(db.correct("demo", change(&original, "  \n")).is_err());
+        let mut wrong = original.clone();
+        wrong.audio = "other.wav".into();
+        assert!(db.correct("demo", change(&wrong, "no")).is_err());
+        db.correct("demo", change(&original, "MAAP")).unwrap();
+        let saved = db.get("demo").unwrap();
+        assert_eq!(saved.transcript.plain(), "MAAP");
+        db.change("demo",|r|{
+            r.job=Some(serde_json::from_value(serde_json::json!({"kind":"speech","status":"running","stage":"chunks","progress":0,"model":"demo"})).unwrap());
+            Ok(())
+        }).unwrap();
+        assert!(db
+            .correct("demo", change(&target(&db, &saved), "other"))
+            .is_err());
+        assert_eq!(db.get("demo").unwrap().transcript.plain(), "MAAP");
+    }
+}

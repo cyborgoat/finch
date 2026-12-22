@@ -1,7 +1,9 @@
 import type { Assistant } from "./Assistant"
 import { ChangeReview } from "./ChangeReview"
 import { proposals, sameNote, type Intent } from "./proposals"
-import { useRef, useState } from "react"
+import { timestampLookup, timestampToken } from "./transcriptTimeline"
+import { correctionTarget } from "./TranscriptEditor"
+import { useRef, useState, type RefObject } from "react"
 import {
   ArrowDown,
   X,
@@ -61,6 +63,7 @@ type Sources = {
   openNote: (id: string) => void
 }
 type Props = Sources & {
+  playback: RefObject<number>
   updated: number
   prefs: Settings
   setup: () => void
@@ -99,10 +102,7 @@ function Citation({
     : note
       ? t("Note · ", "笔记 · ") +
         (note.title || t("Untitled note", "无标题笔记"))
-      : t("Transcript", "转写") +
-        (segment
-          ? " · " + (segment.approximate ? "≈" : "") + clock(segment.start)
-          : "")
+      : t("Transcript", "转写") + (segment ? " · " + clock(segment.start) : "")
   const preview =
     (segment?.speaker ? segment.speaker + " · " : "") +
     text.trim().slice(0, 280)
@@ -173,9 +173,7 @@ function Answer({
             : match
         }
         const s = source.transcript.segments[i]
-        return s
-          ? "[" + (s.approximate ? "≈" : "") + clock(s.start) + "]"
-          : match
+        return s ? "[" + clock(s.start) + "]" : match
       }),
     )
   }
@@ -242,6 +240,7 @@ function Answer({
             {changes ? (
               <ChangeReview
                 changes={changes}
+                stale={turn.stale}
                 review={review}
                 assistant={assistant}
                 model={turn.model}
@@ -345,6 +344,7 @@ function Answer({
 export default function Chat({
   assistant,
   r,
+  playback,
   updated,
   prefs,
   seek,
@@ -363,7 +363,65 @@ export default function Chat({
   const speech = activeProfile(prefs.speech)
   const noteCount = r.notes.filter((note) => note.body.trim()).length
   const transcript = !!r.transcript.text.trim()
-  const intent = chat.intent
+  const [playhead, snapshot] = useState(0)
+  const lookup = timestampLookup(
+    chat.text,
+    r.transcript.segments,
+    r.audio.duration,
+    playhead,
+  )
+  const hasNotes = noteCount > 0 || r.side_notes.length > 0
+  const timeBlocked =
+    !!chat.intent ||
+    chat.mentions.length > 0 ||
+    (hasNotes && chat.scope === "notes")
+  function timeIntent(index: number): Intent {
+    return {
+      row: index,
+      segment: r.transcript.segments[index],
+      timestamp: correctionTarget(r, index),
+    }
+  }
+  function chooseTime(index: number) {
+    if (!lookup || timeBlocked) return
+    const token =
+      "@" +
+      (lookup.resolved === index
+        ? lookup.value
+        : clock(r.transcript.segments[index].start))
+    const text =
+      chat.text.slice(0, lookup.start) + token + chat.text.slice(lookup.end)
+    chat.edit({ intent: timeIntent(index), text })
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      const cursor = lookup.start + token.length
+      input.current?.setSelectionRange(cursor, cursor)
+    })
+  }
+  function questionText(turn: ChatTurn) {
+    const row = chat.context(turn.id)?.timestamp?.row
+    if (row === undefined || turn.stale) return turn.question
+    const token = timestampToken(turn.question)
+    if (!token) return turn.question
+    return (
+      <>
+        {turn.question.slice(0, token.start)}
+        <button
+          className="sentMention sentTimestamp"
+          type="button"
+          onClick={() => assistant.reveal(row)}
+        >
+          {turn.question.slice(token.start, token.end)}
+        </button>
+        {turn.question.slice(token.end)}
+      </>
+    )
+  }
+  const intent =
+    chat.intent ??
+    (!timeBlocked && lookup?.resolved !== undefined
+      ? timeIntent(lookup.resolved)
+      : undefined)
   const row = intent?.row
   const focused = assistant.current
   const saved = focused && r.notes.find((n) => sameNote(n, focused))
@@ -390,18 +448,25 @@ export default function Chat({
   const scopes: Partial<Record<ChatScope, string>> = {
     all: t("Sources", "来源"),
   }
-  const hasNotes = noteCount > 0 || r.side_notes.length > 0
   if (transcript && hasNotes && !intent?.note && row === undefined) {
     if (!intent?.recap) scopes.transcript = t("Transcript only", "仅转写")
     scopes.notes = t("Notes only", "仅笔记和旁注")
   }
-  if ((target || row !== undefined) && (transcript || hasNotes)) {
+  if (
+    !intent?.timestamp &&
+    (target || row !== undefined) &&
+    (transcript || hasNotes)
+  ) {
     scopes.focus =
       row !== undefined
         ? t("This segment and its side note", "仅此片段及其旁注")
         : t("Current note only", "仅当前笔记")
   }
-  const scope: ChatScope = scopes[chat.scope] ? chat.scope : "all"
+  const scope: ChatScope = intent?.timestamp
+    ? "focus"
+    : scopes[chat.scope]
+      ? chat.scope
+      : "all"
   const sourceActions = (
     <div className="chatSourceActions">
       <button disabled={r.job?.status === "running"} onClick={transcribe}>
@@ -435,6 +500,26 @@ export default function Chat({
       [intent?.prompt, chat.text.trim()].filter(Boolean).join("\n")
     if (!question.trim() || !ready || chat.busy || chat.loading || chat.error)
       return
+    if (
+      !previous &&
+      lookup?.value.includes(":") &&
+      (lookup.error === "multiple" ||
+        (!chat.intent?.timestamp &&
+          (timeBlocked || lookup.resolved === undefined)))
+    ) {
+      input.current?.focus()
+      return report(
+        timeBlocked
+          ? t(
+              "Use one timestamp without another attachment. Choose a source that includes the transcript.",
+              "请切换到包含转写的来源，移除其他附件后引用一个时间点。",
+            )
+          : t(
+              "Choose a transcript segment or enter a valid timestamp.",
+              "请选择转写片段或输入有效时间。",
+            ),
+      )
+    }
     if (!profile) {
       setup()
       return
@@ -465,6 +550,9 @@ export default function Chat({
     if (
       context.row !== undefined &&
       (!context.segment ||
+        (context.timestamp &&
+          (context.timestamp.audio !== r.audio.file ||
+            context.timestamp.correction !== r.transcript.correction)) ||
         JSON.stringify(context.segment) !==
           JSON.stringify(r.transcript.segments[context.row]))
     )
@@ -523,7 +611,12 @@ export default function Chat({
                   <Suggestion
                     key={prompt}
                     onClick={() => {
-                      chat.draft(prompt)
+                      chat.edit({
+                        text: prompt,
+                        intent: chat.intent?.timestamp
+                          ? undefined
+                          : chat.intent,
+                      })
                       input.current?.focus()
                     }}
                   >
@@ -562,7 +655,7 @@ export default function Chat({
                                   @{m.title}
                                 </button>
                               ))}
-                              {turn.question}
+                              {questionText(turn)}
                             </BubbleContent>
                           </Bubble>
                         </MessageContent>
@@ -601,15 +694,41 @@ export default function Chat({
           <div className="contextBar">
             {intent ? (
               <>
-                <div>
-                  <strong>{contextLabel}</strong>{" "}
-                  {intent.prompt ||
-                    target?.title ||
-                    r.transcript.segments[row ?? -1]?.text}
-                </div>
+                {intent.timestamp && intent.segment && row !== undefined ? (
+                  <button
+                    type="button"
+                    className="timeTarget"
+                    onClick={() => assistant.reveal(row)}
+                  >
+                    <strong>
+                      @{lookup?.value || clock(intent.segment.start)}
+                    </strong>
+                    <span>
+                      {[intent.segment.speaker, intent.segment.text]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </button>
+                ) : (
+                  <div>
+                    <strong>{contextLabel}</strong>{" "}
+                    {intent.prompt ||
+                      target?.title ||
+                      r.transcript.segments[row ?? -1]?.text}
+                  </div>
+                )}
                 <Icon
                   label={t("Remove context", "移除上下文")}
-                  onClick={() => chat.edit({ intent: undefined })}
+                  onClick={() => {
+                    if (intent.timestamp && lookup)
+                      chat.edit({
+                        intent: undefined,
+                        text:
+                          chat.text.slice(0, lookup.start) +
+                          chat.text.slice(lookup.end),
+                      })
+                    else chat.edit({ intent: undefined })
+                  }}
                 >
                   <X />
                 </Icon>
@@ -656,20 +775,42 @@ export default function Chat({
         )}
         {ready || chat.answering ? (
           <ChatPrompt
+            key={chat.thread}
+            lookup={timeBlocked ? undefined : lookup}
+            segments={r.transcript.segments}
+            pick={chooseTime}
             notes={scope === "all" || scope === "notes" ? r.notes : []}
             mentions={chat.mentions}
             input={input}
             value={chat.text}
             label={t("Ask about this recording", "询问此录音")}
             placeholder={
-              noteCount && (scope === "all" || scope === "notes")
-                ? t(
-                    "Ask a question or @mention a note…",
-                    "提问或用 @ 引用笔记…",
-                  )
-                : t("Ask about this recording…", "询问此录音…")
+              transcript && r.transcript.segments.length && !timeBlocked
+                ? noteCount && scope === "all"
+                  ? t(
+                      "Ask, @mention a note or use @00:14…",
+                      "提问、@ 引用笔记或用 @00:14 引用片段…",
+                    )
+                  : t(
+                      "Ask or reference a segment with @00:14…",
+                      "提问或用 @00:14 引用片段…",
+                    )
+                : noteCount && (scope === "all" || scope === "notes")
+                  ? t(
+                      "Ask a question or @mention a note…",
+                      "提问或用 @ 引用笔记…",
+                    )
+                  : t("Ask about this recording…", "询问此录音…")
             }
-            onChange={chat.draft}
+            onChange={(text, mentions) => {
+              if (text.includes("@") && !lookup) snapshot(playback.current)
+              if (
+                chat.intent?.timestamp &&
+                timestampToken(text)?.value !== lookup?.value
+              ) {
+                chat.edit({ text, intent: undefined })
+              } else chat.draft(text, mentions)
+            }}
             onSend={() => send()}
             footer={
               other && (

@@ -52,6 +52,13 @@ export type Segment = {
   approximate?: boolean
   text: string
 }
+export type CorrectionTarget = {
+  audio: string
+  correction?: string
+  row?: number
+  segment?: Segment
+  text?: string
+}
 export type Summary = {
   id: string
   title: string
@@ -64,7 +71,12 @@ export type RecordingData = Omit<Summary, "ready" | "audio"> & {
   audio: AudioData
   notes: Note[]
   side_notes: SideNote[]
-  transcript: { text: string; language: string | null; segments: Segment[] }
+  transcript: {
+    correction?: string
+    text: string
+    language: string | null
+    segments: Segment[]
+  }
 }
 export const contextWindows = ["32K", "64K", "128K", "256K"] as const
 export type Config = {
@@ -202,6 +214,7 @@ type Commands = {
         mentions: string[]
         recap: boolean
         explicit_focus: boolean
+        timestamp?: CorrectionTarget
         scope: ChatScope
         focus?: {
           row?: string
@@ -226,6 +239,16 @@ type Commands = {
   speaker: [Id & { old: string; name: string }, void]
   delete_recording: [Id, void]
   save_note: [Id & { note: Note }, string]
+  edit_transcript: [
+    Id & {
+      edit: {
+        target: CorrectionTarget
+        body: string
+        undo?: { correction?: string }
+      }
+    },
+    void,
+  ]
   edit_side_note: [
     Id & {
       edit: {
@@ -273,6 +296,7 @@ type Commands = {
       profile?: Config
       recovery?: string
       resume?: boolean
+      confirmedCorrection?: string
     },
     void,
   ]
@@ -492,6 +516,11 @@ export function providerMessage(
     "Choose a different profile name.": "该配置名称已存在，请换一个名称。",
     "Enter a base URL starting with https:// or http://.":
       "请输入以 https:// 或 http:// 开头的接口地址。",
+    "The transcript changed. Review the current text and try again.":
+      "转写已更改，请核对当前内容后重试。",
+    "Enter transcript text.": "请输入转写文本。",
+    "This segment is too long for the model. Edit it directly in Transcript.":
+      "此片段超出模型可处理的长度，请直接在转写中编辑。",
     "Enter a base URL without credentials or query parameters.":
       "接口地址不能包含登录信息、查询参数或片段。",
   }

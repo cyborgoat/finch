@@ -5,6 +5,7 @@ import { Divider, Icon } from "./controls"
 import { useText, report, type Note, type RecordingData } from "./api"
 import { sameNote, type Origin, type Proposal } from "./proposals"
 import type { NotesPage, useDraft } from "./Notes"
+import type { TranscriptEditor } from "./TranscriptEditor"
 import { writeSideNote, type SideEditor } from "./SideNotes"
 
 function readLayout(key: string) {
@@ -80,6 +81,7 @@ export function useAssistant(
   current: Note | undefined,
   editor: ReturnType<typeof useDraft>,
   side: SideEditor,
+  corrections: TranscriptEditor,
   dock: ReturnType<typeof useDock>,
   open: (page: NotesPage) => Promise<boolean>,
   reveal: (row: number) => void,
@@ -131,6 +133,15 @@ export function useAssistant(
       record.audio.file !== origin.record.audio.file
     )
       throw new Error(conflict)
+    if (c.target === "transcript") {
+      if (
+        origin.row === undefined ||
+        !origin.timestamp ||
+        origin.record.transcript.correction !== record.transcript.correction
+      )
+        throw new Error(conflict)
+      return corrections.apply(origin.record, origin.row, c.body)
+    }
     if (c.target === "new") {
       const initial = {
         id: "",
@@ -210,6 +221,10 @@ export function useAssistant(
     dock.reveal()
   }
   return {
+    correcting:
+      !!corrections.draft ||
+      corrections.saving ||
+      record?.job?.status === "running",
     current,
     bridge,
     version,

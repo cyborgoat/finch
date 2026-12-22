@@ -1,8 +1,9 @@
-import type { ChatScope, Note, RecordingData } from "./api"
+import type { CorrectionTarget, ChatScope, Note, RecordingData } from "./api"
 
 export type Intent = {
   prompt?: string
   row?: number
+  timestamp?: CorrectionTarget
   segment?: RecordingData["transcript"]["segments"][number]
   note?: Note
   recap?: boolean
@@ -48,7 +49,7 @@ export function proposals(text: string): Proposal[] | undefined {
       if (
         !c ||
         typeof c.target !== "string" ||
-        !/^(new|note|T[1-9]\d*)$/.test(c.target) ||
+        !/^(new|note|transcript|T[1-9]\d*)$/.test(c.target) ||
         seen.has(c.target) ||
         typeof c.body !== "string" ||
         !c.body.trim() ||
@@ -67,6 +68,22 @@ export function proposals(text: string): Proposal[] | undefined {
 
 export function validTargets(changes: Proposal[], origin: Origin) {
   const { record, row, note, recap, scope } = origin
+  if (origin.timestamp || changes.some((c) => c.target === "transcript")) {
+    const change = changes[0]
+    return (
+      !!origin.timestamp &&
+      row !== undefined &&
+      origin.timestamp.row === row &&
+      scope === "focus" &&
+      !note &&
+      !recap &&
+      changes.length === 1 &&
+      change.target === "transcript" &&
+      !!record.transcript.segments[row]?.text.trim() &&
+      change.body !== record.transcript.segments[row].text &&
+      !/\[\[[TNS]\d+\]\]|```/.test(change.body)
+    )
+  }
   const hasRow = (i: number) =>
     scope !== "notes" && (scope !== "focus" || row === i)
   return changes.every((c) => {

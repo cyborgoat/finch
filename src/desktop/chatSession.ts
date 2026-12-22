@@ -236,12 +236,14 @@ export function useChats(id: string, updated: number) {
           delete drafts[source]
           drafts[target] = remaining
           // Retain only the request context for retry. Full snapshots are for edit reviews.
-          const { scope, note, row, segment, recap, explicitFocus } = origin
+          const { scope, note, row, segment, recap, explicitFocus, timestamp } =
+            origin
           const context = {
             scope,
             note,
             row,
             segment,
+            timestamp,
             recap,
             explicitFocus,
           }
@@ -320,6 +322,7 @@ export function useChats(id: string, updated: number) {
             mentions: mentions.map((m) => m.id),
             recap: !!origin.recap,
             explicit_focus: !!origin.explicitFocus,
+            timestamp: origin.timestamp,
             scope: origin.scope,
             focus: focusFor(origin),
           },
@@ -331,7 +334,10 @@ export function useChats(id: string, updated: number) {
         const changes = current?.id === request && proposals(current.answer)
         if (
           changes &&
-          (canReplace || changes.every((c) => c.target !== "note")) &&
+          (canReplace ||
+            changes.every(
+              (c) => c.target !== "note" && c.target !== "transcript",
+            )) &&
           validTargets(changes, origin)
         ) {
           patch((s) => ({

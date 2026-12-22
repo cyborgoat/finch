@@ -6,8 +6,33 @@ import type { Assistant } from "./Assistant"
 import type { Proposal } from "./proposals"
 import { clock, report, useText } from "./api"
 
+// Highlight the smallest changed span on word boundaries in both languages.
+function difference(before: string, after: string) {
+  const words = new Intl.Segmenter(undefined, { granularity: "word" })
+  const parts = (s: string) =>
+    Array.from(words.segment(s), (entry) => entry.segment)
+  const a = parts(before),
+    b = parts(after)
+  let left = 0,
+    right = 0
+  while (left < a.length && a[left] === b[left]) left++
+  while (
+    right < Math.min(a.length, b.length) - left &&
+    a.at(-1 - right) === b.at(-1 - right)
+  )
+    right++
+  return [a, b].map((tokens) => (
+    <>
+      {tokens.slice(0, left).join("")}
+      <mark>{tokens.slice(left, tokens.length - right).join("")}</mark>
+      {tokens.slice(tokens.length - right).join("")}
+    </>
+  ))
+}
+
 export function ChangeReview({
   changes,
+  stale,
   review,
   assistant,
   model,
@@ -16,6 +41,7 @@ export function ChangeReview({
   resolve,
 }: {
   changes: Proposal[]
+  stale: boolean
   review?: Review
   assistant: Assistant
   model: string
@@ -30,7 +56,13 @@ export function ChangeReview({
     if (!source || pending) return
     setPending(true)
     try {
-      if (await assistant.apply(source, { ...c, body: resolve(c.body) }, model))
+      if (
+        await assistant.apply(
+          source,
+          c.target === "transcript" ? c : { ...c, body: resolve(c.body) },
+          model,
+        )
+      )
         decide(c.target, "accepted")
     } catch (e) {
       report(e)
@@ -49,14 +81,21 @@ export function ChangeReview({
         </small>
       )}
       {changes.map((c) => {
-        const row = Number(c.target.slice(1)) - 1
+        const correction = c.target === "transcript"
+        const row = correction
+          ? (source?.row ?? -1)
+          : Number(c.target.slice(1)) - 1
         const segment = source?.record.transcript.segments[row]
-        const before =
-          c.target === "note"
+        const before = correction
+          ? segment?.text
+          : c.target === "note"
             ? source?.note?.body
             : source?.record.side_notes.find((n) => n.row === row)?.body
-        const label =
-          c.target === "new"
+        const diff =
+          correction && before ? difference(before, c.body) : undefined
+        const label = correction
+          ? t("Transcript correction", "转写更正")
+          : c.target === "new"
             ? t("New note", "新建笔记")
             : c.target === "note"
               ? t("Edit note", "编辑笔记")
@@ -65,19 +104,31 @@ export function ChangeReview({
         return (
           <section className="proposal" key={c.target}>
             <strong>
-              {label} ·{" "}
+              {label}
               {segment
-                ? clock(segment.start)
-                : c.title || source?.note?.title || c.target}
+                ? " · " +
+                  clock(segment.start) +
+                  (correction ? " – " + clock(segment.end) : "") +
+                  (segment.speaker ? " · " + segment.speaker : "")
+                : correction
+                  ? ""
+                  : " · " + (c.title || source?.note?.title || c.target)}
             </strong>
             {before && (
               <details open>
                 <summary>{t("Before", "原文")}</summary>
-                <div className="changeBefore">{before}</div>
+                <div className="changeBefore">{diff?.[0] ?? before}</div>
               </details>
             )}
             <div className="changeAfter">
-              <MarkdownContent citation={citation}>{c.body}</MarkdownContent>
+              {correction ? (
+                <div className="correctedText">
+                  <small>{t("After", "更正后")}</small>
+                  {diff?.[1] ?? c.body}
+                </div>
+              ) : (
+                <MarkdownContent citation={citation}>{c.body}</MarkdownContent>
+              )}
             </div>
             {source && (
               <footer>
@@ -86,6 +137,13 @@ export function ChangeReview({
                     {status === "accepted"
                       ? t("Accepted", "已接受")
                       : t("Rejected", "已拒绝")}
+                  </small>
+                ) : correction && stale ? (
+                  <small>
+                    {t(
+                      "Sources changed. Ask again to edit.",
+                      "来源已更改，请重新提问。",
+                    )}
                   </small>
                 ) : (
                   <>
@@ -97,14 +155,24 @@ export function ChangeReview({
                       {t("Reject", "拒绝")}
                     </button>
                     <button
-                      disabled={pending}
+                      disabled={pending || (correction && assistant.correcting)}
+                      title={
+                        correction && assistant.correcting
+                          ? t(
+                              "Finish editing or processing the transcript first.",
+                              "请先完成转写编辑或处理。",
+                            )
+                          : undefined
+                      }
                       className="primary"
                       onClick={() => void accept(c)}
                     >
                       <Check />
-                      {segment
-                        ? t("Save side note", "保存旁注")
-                        : t("Accept", "接受")}
+                      {correction
+                        ? t("Accept correction", "接受更正")
+                        : segment
+                          ? t("Save side note", "保存旁注")
+                          : t("Accept", "接受")}
                     </button>
                   </>
                 )}

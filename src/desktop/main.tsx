@@ -66,6 +66,7 @@ import { FolderSettings, useDataFolder } from "./FolderSettings"
 import { Notes, blankNotePage, useDraft, type NotesPage } from "./Notes"
 import { lazyPanel, RecordingPanel } from "./RecordingPanel"
 import { DockHeader, useAssistant, useDock } from "./Assistant"
+import { useTranscriptEditor } from "./TranscriptEditor"
 import { useSideEditor } from "./SideNotes"
 import { Transcript, type TranscriptTarget } from "./Transcript"
 import "./style.css"
@@ -223,6 +224,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const [chatRecord, setChatRecord] = useState<string>()
   if (dock.open && chatRecord !== id) setChatRecord(id)
   const side = useSideEditor(prefs.autosave)
+  const corrections = useTranscriptEditor(r, side)
+  const playback = useRef(0)
   const [reveal, setReveal] = useState<TranscriptTarget>()
   const followSeek = useCallback((at: number) => setReveal({ at }), [])
   const [collapsed, collapse] = useState(false)
@@ -241,6 +244,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     [seek, jump] = useState<PlaybackRequest>()
   const updateTime = useCallback(
     (at: number) => {
+      playback.current = at
       setTime((last) => {
         const previous = turns?.find((s) => s.start <= last && last < s.end)
         return previous && previous.start <= at && at < previous.end ? last : at
@@ -266,6 +270,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       ? editor.draft?.note
       : selectedNote
   async function guard() {
+    if (!(await corrections.close())) return false
     if (side.draft && !(await side.close())) return false
     if (!editor.draft) return true
     if ((prefs.autosave && !editor.failed) || editor.saving)
@@ -283,6 +288,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     currentNote,
     editor,
     side,
+    corrections,
     dock,
     async (next) => {
       if (!(await guard())) return false
@@ -299,6 +305,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     },
   )
   const saveCurrentNote = () => {
+    if (corrections.draft) return corrections.persist()
     if (side.draft) return side.persist()
     // A chat answer remains a preview until the user edits it or explicitly saves.
     if (
@@ -339,6 +346,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       setReveal(undefined)
       select(next)
       jump(undefined)
+      playback.current = 0
       setTime(0)
       setPage({ mode: "transcript" })
     }
@@ -364,6 +372,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     if (id) select(id)
     if (next === id) {
       jump(undefined)
+      playback.current = 0
       setTime(0)
     }
     refresh(next)
@@ -404,7 +413,12 @@ function Workspace({ prefs }: { prefs: Settings }) {
     }
   }, [])
   const guardOnClose = useEffectEvent(guard)
-  const hasDraft = !!editor.draft || side.dirty || side.saving
+  const hasDraft =
+    !!corrections.draft ||
+    corrections.saving ||
+    !!editor.draft ||
+    side.dirty ||
+    side.saving
   useEffect(() => {
     const hasWork = recording || hasJobs
     if (!hasWork && !hasDraft && !settings) return
@@ -467,14 +481,36 @@ function Workspace({ prefs }: { prefs: Settings }) {
     row.title.toLowerCase().includes(query.trim().toLowerCase()),
   )
   async function run(kind: string, recovery?: string, resume = false) {
-    if (!r || (side.draft && !(await side.close()))) return
+    if (
+      !r ||
+      !(await corrections.close()) ||
+      (side.draft && !(await side.close()))
+    )
+      return
     const config = activeProfile(kind === "speech" ? prefs.speech : prefs.llm)
     if (!config) {
       setup(kind === "speech" ? "speech" : "llm")
       return
     }
     if (kind !== "speech" && !(await guard())) return
+    const confirmedCorrection =
+      kind === "speech"
+        ? client.getQueryData<RecordingData>(["detail", r.id])?.transcript
+            .correction
+        : undefined
+    if (
+      confirmedCorrection &&
+      !(await confirm(
+        t(
+          "Transcribe again? A successful transcription will replace your corrections. If you cancel or transcription fails, your edits will be kept.",
+          "重新转写吗？转写成功后会替换你修改的内容。取消或转写失败时将保留更改。",
+        ),
+        { kind: "warning", okLabel: t("Transcribe again", "重新转写") },
+      ))
+    )
+      return
     await call("process", {
+      confirmedCorrection,
       id: r.id,
       kind,
       profile: config.profile,
@@ -495,6 +531,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
     refresh(r.id)
   }
   async function remove(row: Summary | RecordingData) {
+    if (row.id === id && !(await corrections.close())) return
     if (
       !(await confirm(
         t(
@@ -538,6 +575,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
   async function download(ext: string) {
     if (!r) return
     const annotations = ext === "side-notes"
+    if ((annotations || ext === "txt") && !(await corrections.close())) return
     if (annotations && !(await side.persist())) return
     const markdown = ext === "md"
     const name = markdown
@@ -940,6 +978,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
               >
                 {page.mode === "transcript" ? (
                   <Transcript
+                    corrections={corrections}
                     side={side}
                     reveal={reveal}
                     preview={current?.segments}
@@ -987,6 +1026,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     key={r.id}
                     assistant={assistant}
                     r={r}
+                    playback={playback}
                     updated={detail.dataUpdatedAt}
                     prefs={prefs}
                     seek={(at) => jump({ at })}
