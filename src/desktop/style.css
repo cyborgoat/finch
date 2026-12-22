@@ -704,7 +704,7 @@ main {
 }
 .wave i {
   flex: 1;
-  min-width: 1px;
+  min-width: 0;
   border-radius: 8px;
   background: var(--wave);
 }
@@ -712,6 +712,24 @@ main {
 .wave.live i {
   background: var(--accent);
 }
+.player .wave,
+.slimSeek {
+  cursor: pointer;
+  touch-action: none;
+}
+.player .wave {
+  gap: min(2px, 0.26%);
+}
+.wave .playhead {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--panel);
+}
+/* Use the full track for pointer input, keeping the range for keyboards. */
 .slimSeek input,
 .wave input {
   position: absolute;
@@ -719,12 +737,16 @@ main {
   width: 100%;
   height: 100%;
   opacity: 0;
-  cursor: pointer;
+  pointer-events: none;
   margin: 0;
+  padding: 0;
+  border: 0;
+  min-height: 0;
 }
-.slimSeek:focus-within,
-.wave:focus-within {
+.slimSeek:has(input:focus-visible),
+.wave:has(input:focus-visible) {
   outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .transport {
   margin-top: 10px;
@@ -830,10 +852,6 @@ main {
   border-radius: 50%;
   background: var(--accent);
 }
-.slimSeek input {
-  min-height: 0;
-  padding: 0;
-}
 .transcript,
 .notes {
   flex: 1;
@@ -871,8 +889,12 @@ main {
   border-radius: 8px;
 }
 .turns article[data-active="true"] {
-  background: color-mix(in srgb, var(--tint) 60%, transparent);
+  background: var(--tint);
   border-left-color: var(--person, var(--accent));
+}
+.turns article[data-active="true"] .stamp {
+  color: var(--accent);
+  font-weight: 600;
 }
 .turns p {
   overflow-wrap: anywhere;

@@ -4,6 +4,8 @@ Finch 0.0.2 brings speaker labels into transcription, adds timestamped side note
 
 - Choose microphone, system audio or both before recording. Mute either source from the main or floating recorder. **All muted** keeps the timer running and records silence.
 - Choose **Transcribe** to get text and speaker labels together. Finch identifies speakers on your device when **Settings → Speakers → Separate speakers on this device** is on.
+- Click or drag the waveform to jump to a moment in the recording. The transcript scrolls to that point and highlights each segment as it plays.
+- Speaker filters list named speakers first, then automatic labels. Each group is sorted by total speaking time, longest first.
 - Add a Markdown side note to a transcript segment. Expand its one-line preview, search annotations or export them with timestamps and original quotes.
 
 ## Chat and AI

@@ -1,6 +1,14 @@
+import { nearestTurn, speakerGroups } from "./transcriptTimeline"
 import { SideField, type SideEditor } from "./SideNotes"
 import { QuickProfile } from "./Profiles"
-import { useEffect, useRef, useState, useMemo, type ReactNode } from "react"
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useMemo,
+  type ReactNode,
+} from "react"
 import {
   AudioLines,
   StickyNote,
@@ -69,6 +77,8 @@ function findText(
   return { lines, count }
 }
 
+export type TranscriptTarget = { row: number } | { at: number }
+
 export function Transcript({
   side,
   recap,
@@ -85,7 +95,7 @@ export function Transcript({
 }: {
   side: SideEditor
   recap: () => void
-  reveal?: { row: number }
+  reveal?: TranscriptTarget
   preview?: Segment[]
   r: RecordingData
   prefs: Settings
@@ -133,16 +143,7 @@ export function Transcript({
     setCursor(0)
     toggle.current?.focus()
   }
-  const groups = useMemo(() => {
-    const map = new Map<string, { color: number; seconds: number }>()
-    for (const s of segments) {
-      if (!s.speaker) continue
-      const person = map.get(s.speaker) ?? { color: map.size % 6, seconds: 0 }
-      person.seconds += s.end - s.start
-      map.set(s.speaker, person)
-    }
-    return map
-  }, [segments])
+  const groups = useMemo(() => speakerGroups(segments), [segments])
   const current = filter && groups.has(filter) ? filter : undefined
   const { lines, count } = useMemo(
     () =>
@@ -184,20 +185,23 @@ export function Transcript({
   const [revealed, markRevealed] = useState<typeof reveal>()
   if (reveal && revealed !== reveal) {
     markRevealed(reveal)
-    setFollow(false)
+    setFollow("at" in reveal)
     setFilter(undefined)
     showNotes(false)
     setSearch(null)
   }
-  useEffect(() => {
-    if (!reveal) return
-    const frame = requestAnimationFrame(() =>
-      panel.current
-        ?.querySelector<HTMLElement>('[data-row="' + reveal.row + '"]')
-        ?.scrollIntoView({ block: "center" }),
-    )
-    return () => cancelAnimationFrame(frame)
-  }, [reveal])
+  // Reopening Transcript should follow the current time, not an old scrub.
+  const lastTarget = useRef<TranscriptTarget | undefined>(
+    reveal && "at" in reveal ? reveal : undefined,
+  )
+  useLayoutEffect(() => {
+    if (!reveal || reveal === lastTarget.current) return
+    lastTarget.current = reveal
+    const row = "row" in reveal ? reveal.row : nearestTurn(segments, reveal.at)
+    panel.current
+      ?.querySelector<HTMLElement>('[data-row="' + row + '"]')
+      ?.scrollIntoView({ block: "center" })
+  }, [reveal, segments])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -475,6 +479,7 @@ export function Transcript({
                       data-row={i}
                       data-color={groups.get(s.speaker ?? "")?.color}
                       data-active={i === active}
+                      aria-current={i === active ? "time" : undefined}
                     >
                       <button
                         className="stamp"

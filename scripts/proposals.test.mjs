@@ -2,6 +2,10 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
+  nearestTurn,
+  speakerGroups,
+} from "../src/desktop/transcriptTimeline.ts"
+import {
   commitTab,
   newTab,
   unsaved,
@@ -16,6 +20,35 @@ import {
 } from "../src/desktop/proposals.ts"
 
 const note = { id: "n", body: "Hello", title: "Demo" }
+test("speaker filters prioritize names, total duration, then first appearance", () => {
+  const groups = speakerGroups([
+    { speaker: "Speaker 1", start: 0, end: 10 },
+    { speaker: "June", start: 10, end: 11 },
+    { speaker: "说话人 2", start: 11, end: 23 },
+    { speaker: "Me", start: 23, end: 25 },
+    { speaker: "2 · A", start: 25, end: 35 },
+    { speaker: "June", start: 35, end: 37 },
+  ])
+  assert.deepEqual(
+    [...groups.keys()],
+    ["June", "Me", "说话人 2", "Speaker 1", "2 · A"],
+  )
+  assert.equal(groups.get("June").color, 1)
+})
+
+test("seeking handles adjacent turns, silence and the ends of a recording", () => {
+  const turns = [
+    { start: 2, end: 3 },
+    { start: 3, end: 5 },
+    { start: 9, end: 10 },
+  ]
+  assert.deepEqual(
+    [0, 3, 6, 8, 10].map((at) => nearestTurn(turns, at)),
+    [0, 1, 1, 2, 2],
+  )
+  assert.equal(nearestTurn([], 2), -1)
+})
+
 const record = {
   transcript: {
     segments: [{ text: "Launch Thursday" }, { text: "Confirm QA" }],

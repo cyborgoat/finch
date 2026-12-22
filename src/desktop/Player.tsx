@@ -1,5 +1,12 @@
 import { Progress } from "./Progress"
-import { useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import {
   Pause,
@@ -26,6 +33,7 @@ export function Player({
   audio,
   seek,
   update,
+  onSeek,
   edit,
   compact = false,
   toggleCompact,
@@ -34,6 +42,7 @@ export function Player({
   audio: AudioData
   seek?: PlaybackRequest
   update?: (n: number) => void
+  onSeek?: (at: number) => void
   edit?: () => void
   compact?: boolean
   toggleCompact?: () => void
@@ -55,13 +64,26 @@ export function Player({
       if (e.name !== "AbortError") fail(true)
     })
   }
-  function skip(delta: number) {
-    const el = player.current!
-    stopAt.current = undefined
-    el.currentTime = Math.max(
-      0,
-      Math.min(el.duration || Infinity, el.currentTime + delta),
-    )
+  const syncTime = useCallback(
+    (at: number) => {
+      setTime(at)
+      update?.(at)
+    },
+    [update],
+  )
+  const seekTo = useCallback(
+    (seconds: number) => {
+      const at = Math.max(0, Math.min(seconds, duration))
+      stopAt.current = undefined
+      player.current!.currentTime = at
+      syncTime(at)
+      onSeek?.(at)
+    },
+    [duration, syncTime, onSeek],
+  )
+  function scrub(e: PointerEvent<HTMLDivElement>) {
+    const { left, width } = e.currentTarget.getBoundingClientRect()
+    if (width) seekTo(((e.clientX - left) / width) * duration)
   }
   useEffect(() => {
     const el = player.current!
@@ -109,16 +131,17 @@ export function Player({
       }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault()
-        skip(e.key === "ArrowLeft" ? -15 : 15)
+        seekTo(el.currentTime + (e.key === "ArrowLeft" ? -15 : 15))
       }
     }
     document.addEventListener("keydown", key)
     return () => document.removeEventListener("keydown", key)
-  }, [update])
+  }, [update, seekTo])
   const bars = useMemo(
     () =>
       Array.from({ length: compact ? 0 : 190 }, (_, i) =>
         Math.max(
+          0,
           ...audio.peaks.slice(
             Math.floor((i * audio.peaks.length) / 190),
             Math.floor(((i + 1) * audio.peaks.length) / 190),
@@ -128,26 +151,40 @@ export function Player({
     [audio.peaks, compact],
   )
   const maximum = Math.max(...bars, 0.01)
+  const fraction = duration > 0 ? Math.min(time / duration, 1) : 0
+  const position = `${100 * fraction}%`
   return (
     <div className={compact ? "player compactPlayer" : "player"}>
       <audio
         ref={player}
         src={convertFileSrc(audio.file)}
-        onTimeUpdate={(e) => {
-          setTime(e.currentTarget.currentTime)
-          update?.(e.currentTarget.currentTime)
-        }}
+        onTimeUpdate={(e) => syncTime(e.currentTarget.currentTime)}
+        onSeeked={(e) => syncTime(e.currentTarget.currentTime)}
         onPlay={() => setPlaying(true)}
         onPlaying={() => fail(false)}
         onPause={() => setPlaying(false)}
         onError={() => fail(true)}
       />
-      <div className={compact ? "slimSeek" : "wave"}>
-        {compact && <span style={{ width: `${(100 * time) / duration}%` }} />}
+      <div
+        className={compact ? "slimSeek" : "wave"}
+        onPointerDown={(e) => {
+          if (!e.isPrimary || e.button !== 0) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          scrub(e)
+        }}
+        onPointerMove={(e) => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) scrub(e)
+        }}
+      >
+        {compact ? (
+          <span style={{ width: position }} />
+        ) : (
+          <span className="playhead" style={{ left: position }} />
+        )}
         {bars.map((n, i) => (
           <i
             key={i}
-            className={i / 190 <= time / duration ? "played" : ""}
+            className={(i + 0.5) / bars.length <= fraction ? "played" : ""}
             style={{
               height: Math.max(4, 100 * Math.pow(n / maximum, 0.65)) + "%",
             }}
@@ -160,11 +197,7 @@ export function Player({
           max={duration}
           step=".01"
           value={time}
-          onChange={(e) => {
-            stopAt.current = undefined
-            player.current!.currentTime = Number(e.target.value)
-            setTime(Number(e.target.value))
-          }}
+          onChange={(e) => seekTo(e.currentTarget.valueAsNumber)}
         />
       </div>
       <div className="transport">
@@ -174,7 +207,7 @@ export function Player({
         <div className="playControls">
           <Icon
             label={t("Back 15 seconds", "后退 15 秒")}
-            onClick={() => skip(-15)}
+            onClick={() => seekTo(player.current!.currentTime - 15)}
           >
             <RotateCcw />
           </Icon>
@@ -193,7 +226,7 @@ export function Player({
           </button>
           <Icon
             label={t("Forward 15 seconds", "前进 15 秒")}
-            onClick={() => skip(15)}
+            onClick={() => seekTo(player.current!.currentTime + 15)}
           >
             <RotateCw />
           </Icon>

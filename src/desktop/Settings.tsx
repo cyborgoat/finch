@@ -391,7 +391,7 @@ export function Preferences({
         offset={16}
         richColors
         hotkey={[]}
-        customAriaLabel={t("Connection test", "连接测试")}
+        containerAriaLabel={t("Connection test", "连接测试")}
       />
     </Modal>
   )

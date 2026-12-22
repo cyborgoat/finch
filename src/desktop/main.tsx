@@ -67,7 +67,7 @@ import { Notes, blankNotePage, useDraft, type NotesPage } from "./Notes"
 import { lazyPanel, RecordingPanel } from "./RecordingPanel"
 import { DockHeader, useAssistant, useDock } from "./Assistant"
 import { useSideEditor } from "./SideNotes"
-import { Transcript } from "./Transcript"
+import { Transcript, type TranscriptTarget } from "./Transcript"
 import "./style.css"
 
 const Chat = lazyPanel(
@@ -223,7 +223,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const [chatRecord, setChatRecord] = useState<string>()
   if (dock.open && chatRecord !== id) setChatRecord(id)
   const side = useSideEditor(prefs.autosave)
-  const [reveal, setReveal] = useState<{ row: number }>()
+  const [reveal, setReveal] = useState<TranscriptTarget>()
+  const followSeek = useCallback((at: number) => setReveal({ at }), [])
   const [collapsed, collapse] = useState(false)
   const [sidebar, left] = useState(264)
   const [compactPlayers, setCompactPlayers] = useState({
@@ -857,6 +858,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                 key={r.audio.file}
                 audio={r.audio}
                 update={setTime}
+                onSeek={followSeek}
                 seek={seek}
                 edit={() =>
                   void guard().then((ok) => {

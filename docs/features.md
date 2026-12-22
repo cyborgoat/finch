@@ -16,10 +16,10 @@ In **Settings → General → Transcript language**, choose **Auto-detect** (def
 
 ## Review a meeting
 
-1. Search titles in the left sidebar and select a recording. Drag the waveform to seek. Use the scissors to trim or remove silence. **Save as new** keeps both versions. **Replace** clears the transcript and processing caches but retains notes, which may refer to the old audio.
+1. Search titles in the left sidebar and select a recording. Click or drag the waveform to seek. The transcript scrolls to the corresponding segment and highlights the current one during playback. In silence, the nearest segment comes into view. Use the scissors to trim or remove silence. **Save as new** keeps both versions. **Replace** clears the transcript and processing caches but retains notes, which may refer to the old audio.
 2. Choose **Transcribe**. Finch automatically identifies speakers locally when **Settings → Speakers → Separate speakers on this device** is on. Fast mode can show text before speaker labels arrive. Select a running recording for progress and cancellation. See [processing modes and retries](long-audio.md).
-3. Click a timestamp to listen continuously. On older recordings with speaker turns only, **Play turn** stops at the end of the turn. Check transitions marked **≈** against the audio before quoting anyone. Scroll to pause automatic following and select **Follow playback** to resume.
-4. Filter by speaker or click a name to rename that speaker within the recording. [Enroll your own voice](voiceprint-profiles.md) to recognize your turns across recordings.
+3. Click a timestamp to listen continuously. On recordings with speaker turns only, **Play turn** stops at the end of the turn. Check transitions marked **≈** against the audio before quoting anyone. Scroll to pause automatic following. Select **Follow playback** or seek on the waveform to resume.
+4. Filter by speaker or click a name to rename that speaker within the recording. Named speakers appear first. Within each group, speakers with more total speaking time come first. [Enroll your own voice](voiceprint-profiles.md) to recognize your turns across recordings.
 5. Select the magnifying glass in **Transcript** to find text within the visible turns. Use **Enter** and **Shift+Enter** to move between matches and **Escape** to close. Finding a match leaves playback alone. Click its timestamp to listen.
 
 ## Annotate a recording
