@@ -1,35 +1,26 @@
-**Already installed 0.0.2?** [Download the updated installer](#downloads) and quit Finch before reinstalling. This build replaces earlier 0.0.2 installers. The update checker only detects higher version numbers.
-
-## What changed in this build
-
-- **Test connection** shows a notification for speech and language models. The result, elapsed time and any reported model limits stay beside the button. HTTP warnings remain separate from the result.
-- **Transcribe** now includes speaker identification when enabled in **Settings → Speakers**. The separate speaker-only action has been removed. Existing speaker turns remain available for playback.
-
-## Other improvements in 0.0.2
-
-- Opening a new chat gives you a separate conversation. Unsent messages, attached notes and source choices stay with their tabs, even while another tab is receiving an answer.
-- Chat handles empty responses and incomplete tool calls from OpenAI-compatible gateways. Ask about a timestamp, speaker or segment such as `T12`. Finch can retry one empty answer or review batch per question, which may add a billable request.
-- Transcript rows have a single note action. Select a one-line preview to read the full annotation.
-- The chat composer has a smaller stop icon and shows **Sources** only when there are choices. It no longer repeats a certificate exception you already confirmed for a profile.
-- Use **Settings → About → Check for updates** to check GitHub for newer releases and open the official downloads page.
+Finch 0.0.2 brings speaker labels into transcription, adds timestamped side notes and lets you chat alongside your recording.
 
 ## Recording and notes
 
-- Choose microphone, system audio or both before recording. Mute and unmute each selected source from the main or floating recorder. **All muted** keeps the timer running and records silence.
-- Add Markdown side notes to transcript segments, search annotations and export them with timestamps and original quotes.
-- When changing data folders, start fresh, open another library or migrate a copy. The original library stays in place. Re-enter API keys in a migrated copy.
+- Choose microphone, system audio or both before recording. Mute either source from the main or floating recorder. **All muted** keeps the timer running and records silence.
+- Choose **Transcribe** to get text and speaker labels together. Finch identifies speakers on your device when **Settings → Speakers → Separate speakers on this device** is on.
+- Add a Markdown side note to a transcript segment. Expand its one-line preview, search annotations or export them with timestamps and original quotes.
 
 ## Chat and AI
 
-- Resize or expand the Chat sidebar. Type `@` to reference one or more saved notes from the recording.
-- Ask for edits to a note or selected passage, create a cited recap or draft a side note. Review changes before applying them.
-- Chat reads relevant excerpts from your chosen sources. A full review can send all permitted content in batches. Expand **Source activity** to see reads. Providers without tool support use local search.
-- Long reviews and AI notes can make multiple requests. Check the destination and provider costs before sending.
+- Resize or expand the Chat sidebar. Each tab keeps its own draft, attachments and source choices. Type `@` to reference saved notes.
+- Ask about a timestamp, speaker or segment such as `T12`. Use **Sources** to narrow the search and **Source activity** to see which excerpts Finch read. Finch uses local search when a model lacks tool support.
+- Ask for edits to a note or selection, create a cited recap or draft a side note. Review changes before applying them.
+- Chat handles incomplete tool calls from OpenAI-compatible gateways. If a review batch or final answer is empty, Finch can retry once per question. This may add a billable request.
+- Full reviews and AI notes can send all permitted content in batches. Check the destination and provider costs before sending.
 
-## Model settings
+## Settings
 
-- **Advanced settings** groups context window, maximum output, thinking effort and API compatibility. New profiles use **Auto** for token limits and thinking effort. Existing token choices are preserved.
+- **Test connection** shows a notification for speech and language models. The result, elapsed time and any reported model limits stay beside the button. HTTP warnings appear separately.
+- **Advanced settings** groups context window, maximum output, thinking effort and API compatibility. New profiles use **Auto** for token limits and thinking effort.
 - Fixed an issue where reserving the entire context window for a reply could block even a short question.
+- When changing data folders, start fresh, open another library or migrate a copy. The original library stays in place. Re-enter API keys in a migrated copy.
+- Go to **Settings → About → Check for updates** to check GitHub for new releases and open the official downloads page.
 
 [Storage options](https://github.com/x21labs/finch/blob/v0.0.2/docs/quickstart.md#choose-a-data-folder) · [Side notes](https://github.com/x21labs/finch/blob/v0.0.2/docs/features.md#annotate-a-recording) · [Review AI edits](https://github.com/x21labs/finch/blob/v0.0.2/docs/features.md#review-ai-edits)
 

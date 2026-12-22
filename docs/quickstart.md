@@ -13,7 +13,7 @@ The Windows installer is unsigned. On macOS, Finch is ad hoc signed and hasn’t
 
 If macOS says the app is damaged or will harm your Mac, stop and review [Apple’s guidance on security alerts](https://support.apple.com/en-us/102445).
 
-For updates, choose **Settings → About → Check for updates**. **View downloads** opens the [official download page](https://finch.x21labs.com/#download). Save your work and quit Finch before replacing the Mac app or running the Windows installer. The check detects newer version numbers only. If a release is rebuilt under the same version, download it manually.
+For updates, choose **Settings → About → Check for updates**. **View downloads** opens the [official download page](https://finch.x21labs.com/#download). Save your work and quit Finch before replacing the Mac app or running the Windows installer.
 
 Choose **Record** and then **Start recording**. Select **Minimize** to keep a [floating timer](features.md#record-or-import) above other apps. Choose **Stop and review**, then **Save**. You can also import audio. Set up API profiles below for transcription, AI notes or Chat.
 

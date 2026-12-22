@@ -27,7 +27,7 @@ To update the guide, edit [render.swift](../src-tauri/dmg/render.swift) and run 
 
 On `x21labs/finch`, choose **Desktop → Run workflow** on `main` and leave the publish checkbox clear. The workflow runs the release checks and saves both installers in the `finch-installers` artifact for seven days. It leaves tags and published downloads unchanged.
 
-Use a new version for routine fixes so the update checker can detect them. If a published build must be replaced in place, verify both installers against the same tested commit, preserve the download names, move the tag to that commit and update the release notes with manual reinstall instructions.
+Use a new version for routine fixes so the update checker can detect them. If a published build must be replaced in place, verify both installers against the same tested commit, preserve the download names, move the tag to that commit and keep the release notes in sync with the shipped features.
 
 ## Recovery
 
