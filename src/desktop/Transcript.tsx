@@ -81,7 +81,6 @@ export function Transcript({
   rename,
   run,
   setup,
-  analyze,
   speakers,
 }: {
   side: SideEditor
@@ -95,7 +94,6 @@ export function Transcript({
   rename: (v: string) => void
   run: () => void
   setup: () => void
-  analyze: () => void
   speakers: () => void
 }) {
   const partial = !!preview?.length
@@ -248,7 +246,6 @@ export function Transcript({
         : t("Set up speech model", "配置语音识别模型")}
     </button>
   )
-  const analyzeLabel = t("Identify speakers", "区分说话人")
   return (
     <section className="transcript">
       <header>
@@ -307,11 +304,6 @@ export function Transcript({
               }}
             >
               <ArrowDown />
-            </Icon>
-          )}
-          {!text && !partial && !!segments.length && (
-            <Icon label={analyzeLabel} disabled={busy} onClick={analyze}>
-              <RefreshCw />
             </Icon>
           )}
           {!partial && (!!text || !!segments.length) && command}
@@ -399,23 +391,14 @@ export function Transcript({
                     "连接语音 API 将录音转换为文字。",
                   )}
           </p>
-          {!busy && (
-            <>
-              <div className="row">
-                {command}
-                {prefs.diarization && (
-                  <button onClick={analyze}>
-                    <UsersRound />
-                    {analyzeLabel}
-                  </button>
-                )}
-              </div>
-              {prefs.diarization && (
-                <small>
-                  {t("Speaker analysis works offline.", "离线即可区分说话人。")}
-                </small>
+          {!busy && command}
+          {!busy && speech && prefs.diarization && (
+            <small>
+              {t(
+                "Speakers are identified automatically on this device.",
+                "转写时会自动在本机区分说话人。",
               )}
-            </>
+            </small>
           )}
         </div>
       ) : (

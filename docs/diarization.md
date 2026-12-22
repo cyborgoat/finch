@@ -1,6 +1,8 @@
 # Local speaker separation
 
-Finch groups speech by voice on this computer. **Settings → Speakers → Separate speakers on this device** is enabled by default. For a recording without a transcript, choose **Identify speakers** to see turns offline without a speech API. Play turns, filter by speaker or click a name to rename that speaker throughout the recording. [Enroll a personal voiceprint](voiceprint-profiles.md) to label your own turns.
+Choose **Transcribe** or **Save & transcribe** to get text and speaker labels together. **Settings → Speakers → Separate speakers on this device** is enabled by default. Finch groups voices locally while your selected speech service handles transcription. To keep both steps offline, [configure a local speech model](local-ollama.md).
+
+Play turns, filter by speaker or click a name to rename that speaker throughout the recording. [Enroll a personal voiceprint](voiceprint-profiles.md) to label your own turns.
 
 ## How Finch assigns text
 

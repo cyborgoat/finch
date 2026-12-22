@@ -36,6 +36,7 @@ import {
   useText,
 } from "./api"
 import { HelpTip, Modal, Picker } from "./controls"
+import { Toaster } from "sonner"
 
 export function Preferences({
   ref,
@@ -381,6 +382,17 @@ export function Preferences({
           )}
         </section>
       </div>
+      {/* The native modal sits above the workspace toaster. */}
+      <Toaster
+        id="connection-test"
+        theme={prefs.appearance.theme}
+        position="bottom-right"
+        className="connectionToasts"
+        offset={16}
+        richColors
+        hotkey={[]}
+        customAriaLabel={t("Connection test", "连接测试")}
+      />
     </Modal>
   )
 }

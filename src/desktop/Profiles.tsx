@@ -1,6 +1,6 @@
 import { Icon, Picker } from "./controls"
 import { ModelGuide } from "./ModelGuide"
-import { Progress } from "./Progress"
+import { toast } from "sonner"
 import { resolveUnsaved } from "./unsaved"
 import {
   useEffect,
@@ -15,6 +15,8 @@ import {
   AudioLines,
   Check,
   ChevronLeft,
+  CircleCheck,
+  CircleX,
   Copy,
   Eye,
   EyeOff,
@@ -22,6 +24,7 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
+  TriangleAlert,
   Trash2,
 } from "lucide-react"
 import {
@@ -133,19 +136,70 @@ function TestNotice({
   )
 }
 
-type TestResult = { ok: boolean; ms: number; at: number }
-function LastTest({ result }: { result?: TestResult }) {
+const toasterId = "connection-test"
+type TestResult = {
+  status: "success" | "failure" | "certificate"
+  ms: number
+  at: number
+  context?: number | null
+  output?: number | null
+}
+function LastTest({
+  result,
+  inline = false,
+}: {
+  result?: TestResult
+  inline?: boolean
+}) {
   const t = useText()
   if (!result) return null
+  const { status, context, output } = result
+  const [StatusIcon, label] = (
+    {
+      success: [
+        CircleCheck,
+        inline ? t("Connected", "连接成功") : t("Test passed", "测试通过"),
+      ],
+      certificate: [TriangleAlert, t("Certificate", "证书警告")],
+      failure: [CircleX, t("Test failed", "测试失败")],
+    } as const
+  )[status]
   return (
-    <small className={result.ok ? "success" : "danger"}>
-      {result.ok ? t("Test passed", "测试通过") : t("Test failed", "测试失败")}{" "}
-      · {result.ms} ms ·{" "}
-      {new Date(result.at).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })}
-    </small>
+    <>
+      <small className="testResult" data-status={status}>
+        <span>
+          <StatusIcon aria-hidden="true" />
+          {label}
+        </span>
+        <span>
+          {result.ms} ms
+          {!inline &&
+            " · " +
+              new Date(result.at).toLocaleTimeString([], {
+                hour: "2-digit",
+                minute: "2-digit",
+              })}
+        </span>
+      </small>
+      {inline && !!(context || output) && (
+        <small className="testLimits">
+          {[
+            context &&
+              t(
+                `Context ${context.toLocaleString()}`,
+                `上下文 ${context.toLocaleString()}`,
+              ),
+            output &&
+              t(
+                `Output ${output.toLocaleString()}`,
+                `输出 ${output.toLocaleString()}`,
+              ),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </small>
+      )}
+    </>
   )
 }
 
@@ -297,10 +351,9 @@ export function Connection({
   const [key, setKey] = useState<string | null>(null)
   const [busy, run] = useState("")
   const [message, show] = useState<{
-    error: boolean
     text: string
     test?: "failure" | "certificate"
-  }>({ error: false, text: "" })
+  }>()
   const original = profiles.find((p) => p.id === draft.id)
   const editing = !!original
   const title = speech
@@ -308,8 +361,19 @@ export function Connection({
     : t("Language models", "语言模型")
   const baseUrl = draft.url.trim().replace(/\/+$/, "")
   const changedUrl = original?.url !== baseUrl
-  const warning = httpWarning(draft.url, t)
-  const clear = () => show({ error: false, text: "" })
+  const transportWarning = httpWarning(draft.url, t)
+  const notification = useRef<string | number>(undefined)
+  const dismissTest = () => {
+    if (notification.current !== undefined) {
+      toast.dismiss(notification.current)
+      notification.current = undefined
+    }
+  }
+  useEffect(() => dismissTest, [])
+  const clear = () => {
+    show(undefined)
+    dismissTest()
+  }
   const navigate = (profile?: Config) => {
     openEditor(!!profile)
     reveal(false)
@@ -410,21 +474,43 @@ export function Connection({
     const testing = action === "test" || action === "continue"
     if ((testing || action === "save") && invalidLimit) return false
     const started = performance.now()
-    function finishTest(ok: boolean) {
-      const result = {
-        ok,
+    function finishTest(
+      status: TestResult["status"],
+      context?: number | null,
+      output?: number | null,
+    ) {
+      const result: TestResult = {
+        status,
+        context,
+        output,
         ms: Math.round(performance.now() - started),
         at: Date.now(),
       }
       recordTest(result)
+      const testToast = { id: notification.current, toasterId }
+      if (status === "success")
+        toast.success(
+          t("Connected successfully", "连接成功") + ` · ${result.ms} ms`,
+          testToast,
+        )
+      else if (status === "certificate")
+        toast.warning(
+          t("Certificate verification required", "需要验证证书"),
+          testToast,
+        )
+      else toast.error(t("Connection test failed", "连接测试失败"), testToast)
       if (editing && !dirty && action !== "continue")
         client.setQueryData(["last-test", kind, draft.id], result)
     }
     run(testing ? "test" : action)
     lock(true)
-    clear()
+    show(undefined)
     try {
       if (testing) {
+        notification.current = toast.loading(
+          t("Testing connection…", "正在测试连接…"),
+          { id: notification.current, toasterId },
+        )
         const config =
           action === "continue"
             ? { ...draft, unverified_tls_url: baseUrl }
@@ -453,30 +539,11 @@ export function Connection({
                 : sizes[sizes.length - 1],
           })
         }
-        finishTest(!warning)
         if (warning) {
-          show({ error: false, text: warning, test: "certificate" })
+          finishTest("certificate")
+          show({ text: warning, test: "certificate" })
         } else {
-          const connected = t("Connected", "连接成功")
-          show({
-            error: false,
-            text: speech
-              ? connected
-              : connected +
-                " · " +
-                (context_limit
-                  ? t(
-                      `${context_limit.toLocaleString()} context tokens`,
-                      `上下文上限 ${context_limit.toLocaleString()} 个令牌`,
-                    )
-                  : t("Context limit unknown", "上下文上限未知")) +
-                (output_limit
-                  ? t(
-                      ` · ${output_limit.toLocaleString()} output tokens`,
-                      ` · 输出上限 ${output_limit.toLocaleString()} 个令牌`,
-                    )
-                  : ""),
-          })
+          finishTest("success", context_limit, output_limit)
         }
         return
       }
@@ -496,9 +563,8 @@ export function Connection({
       navigate()
       return true
     } catch (e) {
-      if (testing) finishTest(false)
+      if (testing) finishTest("failure")
       show({
-        error: true,
         text: String(e),
         test: testing ? "failure" : undefined,
       })
@@ -636,7 +702,7 @@ export function Connection({
             ))}
           </ul>
         )}
-        {message.error && (
+        {message && (
           <p role="alert" className="danger">
             {providerMessage(message.text, t)}
           </p>
@@ -756,7 +822,7 @@ export function Connection({
           }
         />
       </label>
-      {warning && <small className="danger">{warning}</small>}
+      {transportWarning && <small className="danger">{transportWarning}</small>}
       {draft.unverified_tls_url && (
         <div className="row">
           <button
@@ -1014,13 +1080,7 @@ export function Connection({
         </details>
       )}
       <div className="profileActions">
-        {busy !== "test" && !message.test && !message.text && (
-          <LastTest result={tested} />
-        )}
-        {busy === "test" && (
-          <Progress label={t("Testing connection", "正在测试连接")} />
-        )}
-        {message.test ? (
+        {message?.test ? (
           <TestNotice
             error={providerMessage(message.text, t)}
             kind={kind}
@@ -1032,13 +1092,9 @@ export function Connection({
             }
           />
         ) : (
-          message.text && (
-            <span
-              role="status"
-              className={message.error ? "danger" : "success"}
-            >
+          message && (
+            <span role="alert" className="danger">
               {providerMessage(message.text, t)}
-              {tested && !message.error && ` · ${tested.ms} ms`}
             </span>
           )
         )}
@@ -1052,12 +1108,15 @@ export function Connection({
               {t("Delete", "删除")}
             </button>
           )}
+          <div className="testControl">
+            {busy !== "test" && <LastTest result={tested} inline />}
+            <button disabled={invalidLimit} onClick={() => void submit("test")}>
+              {busy === "test"
+                ? t("Testing…", "测试中…")
+                : t("Test connection", "测试连接")}
+            </button>
+          </div>
           <button onClick={() => void back()}>{t("Cancel", "取消")}</button>
-          <button disabled={invalidLimit} onClick={() => void submit("test")}>
-            {busy === "test"
-              ? t("Testing…", "测试中…")
-              : t("Test connection", "测试连接")}
-          </button>
           <button
             className="primary"
             disabled={invalidLimit}

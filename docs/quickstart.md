@@ -26,7 +26,7 @@ npm ci
 npm run tauri dev
 ```
 
-After setup, run `npm run tauri dev` from the root. The desktop shell starts Vite on port 2001. Running `npm run dev` alone starts Vite without access to the native library. You can record, import, identify speakers and write notes before adding any API profiles.
+After setup, run `npm run tauri dev` from the root. The desktop shell starts Vite on port 2001. Running `npm run dev` alone starts Vite without access to the native library. You can record, import and write notes before adding any API profiles. Set up a speech model to transcribe audio and identify speakers.
 
 For a fully local setup, follow [Run Finch offline with Ollama](local-ollama.md) to start the service and configure speech and language models.
 
@@ -96,7 +96,11 @@ To [ask a question about a recording](features.md#ask-about-a-recording), open *
 
 Prefer HTTPS. If your internal server only supports HTTP, enter the scheme explicitly, for example `http://inference.internal:8000/v1`. Finch marks unencrypted remote HTTP connections in the profile list and displays a warning beside the base URL. Anyone able to observe that traffic can read the API key and any audio, transcripts, notes or chat messages you send. Use HTTP only on a trusted network. Finch connects directly for HTTP and loopback addresses and never follows redirects. A model server on your own computer can use `http://127.0.0.1:8000/v1` and an empty key.
 
-**Test connection** sends a bundled half-second audio fixture or a short text prompt. Your provider may charge for it. Save separately to apply the configuration. Finch stores keys in Keychain on macOS or Credential Manager on Windows. After you save a key or grant access, Finch reuses it in memory for that profile and endpoint until you quit, change the key or remove the profile. Changing endpoints requires entering the key for the new destination.
+**Test connection** sends a bundled half-second audio sample or a short text prompt. Your provider may charge for it. A notification in the bottom-right corner shows the result. The status and elapsed time stay beside the button, along with any context and output limits the language model reports. Save separately to apply the configuration.
+
+**Connected** means the service responded successfully. A remote HTTP endpoint still shows an encryption warning beside its URL even when the test passes.
+
+Finch stores keys in Keychain on macOS or Credential Manager on Windows. After you save a key or grant access, Finch reuses it in memory for that profile and endpoint until you quit, change the key or remove the profile. Changing endpoints requires entering the key for the new destination.
 
 If macOS asks for permission to access a saved Finch API key, choose **Always Allow** to remember your approval across launches. **Allow Once** can prompt again after restarting Finch. See [Apple’s Keychain access guide](https://support.apple.com/guide/mac-help/kychn002/mac).
 

@@ -1749,13 +1749,6 @@ dialog:has(> .preferences) {
   margin-left: 14px;
   font-size: 12px;
 }
-.notext .row {
-  flex-wrap: wrap;
-  justify-content: center;
-}
-.notext .row > * {
-  flex: none;
-}
 @container (max-width: 590px) {
   .transcript header {
     padding-inline: 15px;
@@ -1812,13 +1805,69 @@ dialog:has(> .preferences) {
 .profileActions footer {
   margin-top: 0;
   flex-wrap: wrap;
+  align-items: flex-start;
+}
+.testControl {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+}
+.testControl button {
+  grid-area: 1 / 2;
+}
+.testControl .testResult {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 6px;
+  min-height: var(--control);
+  line-height: 16px;
+  text-align: right;
+}
+.testLimits {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+.testResult > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.testResult[data-status="success"] > span:first-child {
+  color: var(--accent);
+}
+.testResult[data-status="failure"] > span:first-child {
+  color: var(--red);
+}
+.testResult[data-status="certificate"] > span:first-child {
+  color: light-dark(#946009, #f1be6a);
+}
+.testResult svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.connectionToasts [data-sonner-toast][data-styled] {
+  width: max-content;
+  padding: 10px 14px;
+}
+/* Reserve a strip below the editor for feedback on short windows. */
+@media (max-height: 802px) {
+  dialog:has(> .preferences .connection) {
+    margin-bottom: 60px;
+  }
+  .preferences:has(.connection) {
+    height: min(624px, 100vh - 136px);
+  }
 }
 .profileActions > :not(footer) {
   display: block;
   margin-bottom: 10px;
 }
 .profileActions .testNotice {
-  max-height: 30vh;
+  max-height: min(42vh, 240px);
   overflow-y: auto;
 }
 .keyField input {

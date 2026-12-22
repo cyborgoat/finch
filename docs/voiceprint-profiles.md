@@ -6,7 +6,7 @@ Finch keeps one optional voiceprint on this computer. It works across speech pro
 
 1. Enter a name in **Settings → General → Your name** or leave it blank to use **Me**. Finch also includes your name in requests to your language model when you generate a meeting summary.
 2. Open **Settings → Speakers** and enable **Separate speakers on this device**. Choose **Record my voice** and speak alone into the microphone for 10–15 seconds. The sample stops automatically. You can also choose **Use sample** or **Cancel**.
-3. Enable labeling of matching turns. On a recording without a transcript, choose **Identify speakers** to try matching offline. Review your labeled turns by playing them back.
+3. Enable labeling of matching turns. Choose **Transcribe** on a recording to try matching. Finch compares voices locally and sends audio to the selected speech service for transcription. Review your labeled turns by playing them back.
 
 The app compares your sample with speech from each locally detected speaker. It applies your name only when the best match clears both a similarity threshold and a margin over the next candidate. Short turns, background noise and overlapping voices can cause missed or incorrect matches. Click a speaker name to correct it within the recording.
 

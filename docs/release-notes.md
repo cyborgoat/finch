@@ -1,6 +1,11 @@
-**Already installed 0.0.2?** [Download the updated installer](#downloads) and quit Finch before reinstalling. This build replaces the original 0.0.2. The update checker only detects higher version numbers.
+**Already installed 0.0.2?** [Download the updated installer](#downloads) and quit Finch before reinstalling. This build replaces earlier 0.0.2 installers. The update checker only detects higher version numbers.
 
 ## What changed in this build
+
+- **Test connection** shows a notification for speech and language models. The result, elapsed time and any reported model limits stay beside the button. HTTP warnings remain separate from the result.
+- **Transcribe** now includes speaker identification when enabled in **Settings → Speakers**. The separate speaker-only action has been removed. Existing speaker turns remain available for playback.
+
+## Other improvements in 0.0.2
 
 - Opening a new chat gives you a separate conversation. Unsent messages, attached notes and source choices stay with their tabs, even while another tab is receiving an answer.
 - Chat handles empty responses and incomplete tool calls from OpenAI-compatible gateways. Ask about a timestamp, speaker or segment such as `T12`. Finch can retry one empty answer or review batch per question, which may add a billable request.

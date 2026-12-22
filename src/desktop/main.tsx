@@ -453,11 +453,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
   )
   async function run(kind: string) {
     if (!r || (side.draft && !(await side.close()))) return
-    if (kind === "speakers") {
-      await call("process", { id: r.id, kind })
-      refresh(r.id)
-      return
-    }
     const config = activeProfile(kind === "speech" ? prefs.speech : prefs.llm)
     if (!config) {
       setup(kind === "speech" ? "speech" : "llm")
@@ -847,9 +842,13 @@ function Workspace({ prefs }: { prefs: Settings }) {
                           ? t("Cancelled", "已取消")
                           : job.error && providerMessage(job.error, t)}
                       </span>
-                      <button onClick={() => void run(job.kind).catch(report)}>
-                        {t("Retry", "重试")}
-                      </button>
+                      {job.kind !== "speakers" && (
+                        <button
+                          onClick={() => void run(job.kind).catch(report)}
+                        >
+                          {t("Retry", "重试")}
+                        </button>
+                      )}
                     </>
                   )}
                 </div>
@@ -895,7 +894,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     }
                     run={() => void run("speech").catch(report)}
                     setup={() => setup("speech")}
-                    analyze={() => void run("speakers").catch(report)}
                     speakers={() => setup("speakers")}
                   />
                 ) : (

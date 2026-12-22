@@ -20,7 +20,7 @@ Finch runs on macOS and Windows. Recording, playback, editing, manual notes and 
 | Follow a timestamp or understand a plain-text reference | [Check a citation](features.md#check-a-citation) |
 | Reopen a closed conversation | [Chat tabs and History](features.md#manage-chat-tabs) |
 | Choose Fast or Precise, interpret progress or retry a job | [Long recordings](long-audio.md) |
-| Identify speakers offline or understand estimated turn boundaries | [Speaker separation](diarization.md) |
+| Identify speakers during transcription or understand estimated turn boundaries | [Speaker separation](diarization.md) |
 | Label my own turns or remove my enrollment | [Personal voiceprint](voiceprint-profiles.md) |
 
 ## Developing Finch
