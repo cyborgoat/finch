@@ -1,30 +1,26 @@
-Finch 0.0.3 improves summaries of dense meetings and lets you correct individual transcript segments.
+Finch 0.0.4 gives you more control over meeting summaries and speeds up note generation for long recordings.
 
-## Transcript corrections
+## Choose how much detail to keep
 
-- Double-click a segment or use the pencil to edit its text while keeping the speaker and timing.
-- In Chat, try “At @00:14, the term map is actually called MAAP.” Choose the exact turn, review the proposed change and accept or reject it. Audio stays on your device.
-- Corrections appear in search, exports and future AI requests. Finch asks before replacing them when you transcribe again.
+In **Settings → Notes**, choose a **Summary style**. Finch uses it when reviewing the transcript, combining findings and writing the meeting summary.
 
-## AI notes
+- **Concise** gives you a brief overview and up to five key outcomes.
+- **Balanced** is the default. It starts with a short overview, then groups decisions, next steps, owners, dates and open questions by topic.
+- **Detailed** also explains the reasoning, alternatives, trade-offs and risks discussed in the meeting.
 
-- Finch reviews long transcripts in batches, combines related findings and writes a short overview of the main outcomes. Use Chat for exact wording, timestamps and speaker details.
-- When the model reaches a token limit or returns only reasoning, Finch splits or shortens the affected material and continues. **Resume generation** reuses completed steps after an interruption. Additional model requests may be billed.
-- If final writing still reaches a limit, Finch saves a **Condensed summary**. Choose **Refine summary** to write a new note from the saved findings. **Reduced coverage** indicates that Finch selected transcript excerpts locally for some passages.
-- All eight built-in templates use the selected **Note language** throughout generation, including when Finch requests a shorter response.
-- **Action items** asks for outstanding commitments and follow-ups, excluding workshop exercises, examples and completed work. New checklists omit internal priority markers. Saved notes stay unchanged.
-- Chat is now the single place to ask questions and request edits to a note.
+The meeting summary preview reflects your style, note language and choice of bullets or paragraphs. Other templates keep their own structure. Existing notes stay unchanged.
 
-## Long recordings
+## Faster notes for long recordings
 
-- Record or import up to six hours of audio. Imported files can be up to 8 GiB.
-- Finch checks available disk space during recording and saves long captures in smaller parts before joining them.
+- Finch can review and combine up to four batches at once on remote models across all note templates. It assembles the findings in transcript order. Models on localhost still process one request at a time.
+- If the provider rate-limits a request, Finch shows a waiting message, follows the provider’s retry interval and reduces concurrency. It retries the affected batch once if the request budget allows.
+- **Resume generation** reuses completed batches after an interruption, even when they finished out of order. Additional model requests may be billed.
 
-[Long recordings and retries](https://github.com/x21labs/finch/blob/v0.0.3/docs/long-audio.md) · [Notes and Chat](https://github.com/x21labs/finch/blob/v0.0.3/docs/features.md)
+[Long recordings and retries](https://github.com/x21labs/finch/blob/v0.0.4/docs/long-audio.md) · [Notes and Chat](https://github.com/x21labs/finch/blob/v0.0.4/docs/features.md)
 
 ## Downloads
 
-- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.3/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.3/Finch-0.0.3-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.4/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
+- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.4/Finch-0.0.4-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
