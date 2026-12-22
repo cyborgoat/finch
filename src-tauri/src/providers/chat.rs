@@ -191,7 +191,7 @@ fn context_rejection(details: &str) -> bool {
 
 const CLOSED: &str = "Connection closed before the reply finished.";
 const INTERRUPTED: &str = "The provider interrupted the reply.";
-const LIMIT: &str = "Reply reached the model output limit.";
+pub(super) const LIMIT: &str = "Reply reached the model output limit.";
 
 pub(super) fn completion(v: &Value, anthropic: bool) -> Result<bool> {
     let choice = &v["choices"][0];
@@ -395,7 +395,11 @@ impl Api {
         )
     }
 
-    async fn chat_attempt(&self, body: Value, emit: &mut impl FnMut(ChatDelta)) -> Result<bool> {
+    pub(super) async fn chat_attempt(
+        &self,
+        body: Value,
+        emit: &mut impl FnMut(ChatDelta),
+    ) -> Result<bool> {
         let mut answered = false;
         let mut forward = |delta| {
             if let ChatDelta::Answer(text) = &delta {

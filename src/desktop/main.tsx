@@ -310,9 +310,11 @@ function Workspace({ prefs }: { prefs: Settings }) {
   ) {
     const { previousIds, kind } = page.waiting
     const result =
-      r.job.kind === kind && r.job.status === "completed"
-        ? r.notes.find((n) => n.model && !previousIds.has(n.id))
-        : undefined
+      r.job.kind !== kind
+        ? undefined
+        : r.job.status === "completed"
+          ? r.notes.find((n) => n.model && !previousIds.has(n.id))
+          : r.notes.find((n) => n.id === r.job?.recovery?.note_id)
     setPage(
       result ? { mode: "note", noteId: result.id } : { mode: "notes-grid" },
     )
@@ -452,7 +454,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const visible = rows.filter((row) =>
     row.title.toLowerCase().includes(query.trim().toLowerCase()),
   )
-  async function run(kind: string) {
+  async function run(kind: string, recovery?: string) {
     if (!r || (side.draft && !(await side.close()))) return
     const config = activeProfile(kind === "speech" ? prefs.speech : prefs.llm)
     if (!config) {
@@ -460,7 +462,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       return
     }
     if (kind !== "speech" && !(await guard())) return
-    await call("process", { id: r.id, kind, profile: config.profile })
+    await call("process", { id: r.id, kind, profile: config.profile, recovery })
     if (kind !== "speech") {
       const waiting = {
         record: r.id,
@@ -547,6 +549,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const group = (x: Summary) => groupDate(x.created, prefs.language)
   const job = r?.job,
     running = job?.status === "running"
+  const recovery =
+    job?.recovery && r?.notes.find((note) => note.id === job.recovery?.note_id)
   const style = {
     "--sidebar": sidebar + "px",
   } as CSSProperties
@@ -838,16 +842,45 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     </>
                   ) : (
                     <>
-                      <span>
-                        {job.status === "cancelled"
-                          ? t("Cancelled", "已取消")
-                          : job.error && providerMessage(job.error, t)}
+                      <span
+                        title={
+                          job.error ? providerMessage(job.error, t) : undefined
+                        }
+                      >
+                        {recovery
+                          ? t(
+                              "Recovery draft saved in Notes.",
+                              "恢复草稿已保存至笔记。",
+                            )
+                          : job.status === "cancelled"
+                            ? t("Cancelled", "已取消")
+                            : job.error && providerMessage(job.error, t)}
                       </span>
+                      {recovery &&
+                        (page.mode !== "note" ||
+                          page.noteId !== recovery.id) && (
+                          <button
+                            onClick={() =>
+                              void navigate({
+                                mode: "note",
+                                noteId: recovery.id,
+                              })
+                            }
+                          >
+                            {t("Open draft", "查看草稿")}
+                          </button>
+                        )}
                       {job.kind !== "speakers" && (
                         <button
-                          onClick={() => void run(job.kind).catch(report)}
+                          onClick={() =>
+                            void run(job.kind, recovery?.id).catch(report)
+                          }
                         >
-                          {t("Retry", "重试")}
+                          {recovery
+                            ? job.kind === "meeting_summary"
+                              ? t("Retry summary", "重试摘要")
+                              : t("Retry final note", "重试撰写笔记")
+                            : t("Retry", "重试")}
                         </button>
                       )}
                     </>

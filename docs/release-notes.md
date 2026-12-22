@@ -13,6 +13,7 @@ Finch 0.0.2 brings speaker labels into transcription, adds timestamped side note
 - Resize or expand the Chat sidebar. Each tab keeps its own draft, attachments and source choices. Type `@` to reference saved notes.
 - Ask about a timestamp, speaker or segment such as `T12`. Use **Sources** to narrow the search and **Source activity** to see which excerpts Finch read. Finch uses local search when a model lacks tool support.
 - Ask for edits to a note or selection, create a cited recap or draft a side note. Review changes before applying them.
+- Summaries and templates can retry one empty response per job. If final writing fails after a long review, open the **Recovery draft** in Notes and retry the final step without repeating the review.
 - Chat handles incomplete tool calls from OpenAI-compatible gateways. If a review batch or final answer is empty, Finch can retry once per question. This may add a billable request.
 - Full reviews and AI notes can send all permitted content in batches. Check the destination and provider costs before sending.
 

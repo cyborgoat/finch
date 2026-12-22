@@ -87,7 +87,14 @@ impl Tracker {
     }
     pub(super) fn note(&self, done: usize, total: usize) {
         self.update(|s| {
+            s.job.stage = "note".into();
             s.job.parts = Some((done, total + 1));
+            (vec![], false)
+        });
+    }
+    pub(super) fn retry_note(&self) {
+        self.update(|s| {
+            s.job.stage = "retry_note".into();
             (vec![], false)
         });
     }
@@ -424,6 +431,7 @@ mod tests {
             notes: vec![],
             transcript: Transcript::default(),
             job: Some(Job {
+                recovery: None,
                 kind: "speech".into(),
                 status: "running".into(),
                 started: now(),

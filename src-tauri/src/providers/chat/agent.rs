@@ -777,6 +777,110 @@ mod tests {
         assert_eq!(handle.join().unwrap().len(), 2);
     }
 
+    fn note_recording(long: bool) -> Recording {
+        let mut r = record();
+        r.job = Some(serde_json::from_value(json!({
+            "kind":"meeting_summary","status":"running","stage":"note","progress":0,"model":"local"
+        })).unwrap());
+        if long {
+            r.transcript.segments = vec![
+                Segment {
+                    text: " apple".repeat(1300),
+                    ..Default::default()
+                },
+                Segment {
+                    text: " banana".repeat(1300),
+                    ..Default::default()
+                },
+            ];
+        }
+        r
+    }
+
+    async fn generate_note(api: &Api, r: &Recording) -> Result<Output> {
+        let tracker = pipeline::Tracker::new(r, CancellationToken::new(), |_| {});
+        review::generate(api, r, &Settings::default(), "meeting_summary", &tracker).await
+    }
+
+    #[tokio::test]
+    async fn note_retries_reasoning_only_final_and_never_partial_or_filtered_text() {
+        let r = note_recording(false);
+        let empty = json!({"choices":[{"message":{"content":null,"reasoning_content":"private"},"finish_reason":"length"}]});
+        let (api, handle) = mock(
+            "openai",
+            vec![(200, empty), reply("TITLE: Plan\nShip Friday.", false)],
+        );
+        let Output::Generated(note) = generate_note(&api, &r).await.unwrap() else {
+            panic!()
+        };
+        assert_eq!(note.body, "Ship Friday.");
+        let requests = handle.join().unwrap();
+        assert_eq!(requests[1]["stream"], true);
+        assert_eq!(requests[0]["messages"], requests[1]["messages"]);
+        for (reason, text) in [("length", "partial"), ("content_filter", "")] {
+            let (api, handle) = mock(
+                "openai",
+                vec![(
+                    200,
+                    json!({"choices":[{"message":{"content":text},"finish_reason":reason}]}),
+                )],
+            );
+            let result = generate_note(&api, &r).await;
+            assert!(matches!(result,Err(e) if e == LIMIT || e == INTERRUPTED));
+            assert_eq!(handle.join().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn note_recovers_findings_and_manual_retry_skips_review() {
+        for early_retry in [false, true] {
+            let mut r = note_recording(true);
+            let mut responses = vec![
+                reply("First finding", false),
+                reply("Second finding", false),
+            ];
+            responses.insert(
+                if early_retry { 1 } else { 2 },
+                reply("<think>private</think>", false),
+            );
+            responses.push(reply(" ", false));
+            let (api, handle) = mock("openai", responses);
+            let Output::Recovered(note, recovery, _) = generate_note(&api, &r).await.unwrap()
+            else {
+                panic!()
+            };
+            assert!(note.title.contains("Recovery draft"));
+            assert_eq!(note.body, "First finding\nSecond finding");
+            let requests = handle.join().unwrap();
+            assert_eq!(requests.len(), 4);
+            assert_eq!(requests[3]["stream"] == true, !early_retry);
+            let id = note.id.clone();
+            r.notes.insert(0, note);
+            r.job.as_mut().unwrap().recovery = Some(recovery);
+            r.job.as_mut().unwrap().status = "failed".into();
+            let mut saved: Recording = serde_json::from_value(json!(r)).unwrap();
+            let validate = |r: &Recording| {
+                review::validate_recovery(r, &Settings::default(), "meeting_summary", &id)
+            };
+            assert!(validate(&saved).is_ok());
+            let (api, handle) = mock("openai", vec![reply("TITLE: Result\nFinal summary", false)]);
+            let Output::Generated(note) = generate_note(&api, &saved).await.unwrap() else {
+                panic!()
+            };
+            assert_eq!(note.body, "Final summary");
+            let requests = handle.join().unwrap();
+            assert_eq!(requests.len(), 1);
+            let prompt = requests[0].to_string();
+            assert!(prompt.contains("First finding") && prompt.contains("Second finding"));
+            assert!(!prompt.contains("apple") && !prompt.contains("private"));
+            saved.notes[0].body.push('!');
+            assert!(validate(&saved).is_err());
+            saved.notes[0].body.pop();
+            saved.transcript.segments[0].text.push('!');
+            assert!(validate(&saved).is_err());
+        }
+    }
+
     #[tokio::test]
     async fn retry_empty_batch_without_repeating_previous_pages() {
         let (api, handle) = mock(

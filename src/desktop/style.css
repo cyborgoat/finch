@@ -1352,6 +1352,9 @@ input.noteTitle:hover {
 .job button {
   flex: none;
 }
+.job button + button {
+  margin-left: 0;
+}
 .taskLine {
   display: flex;
   min-width: 0;

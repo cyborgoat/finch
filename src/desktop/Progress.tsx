@@ -72,17 +72,21 @@ export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
   }
   const speaker = job.speaker_stage && phases[job.speaker_stage]
   const label =
-    job.stage === "align"
-      ? t("Aligning transcript", "正在对齐转写")
-      : job.stage === "note"
-        ? total > done + 1
-          ? t("Reviewing transcript", "分批阅读转写")
-          : t("Writing note", "正在撰写笔记")
-        : job.stage === "prepare"
-          ? t("Preparing audio", "正在准备音频")
-          : total && done === total
-            ? t("Transcribed", "已转写")
-            : t("Transcribing", "正在转写")
+    job.stage === "retry_note"
+      ? total > done + 1
+        ? t("Retrying empty review batch", "正在重试空白的分批结果")
+        : t("Retrying empty note", "正在重试空白笔记")
+      : job.stage === "align"
+        ? t("Aligning transcript", "正在对齐转写")
+        : job.stage === "note"
+          ? total > done + 1
+            ? t("Reviewing transcript", "分批阅读转写")
+            : t("Writing note", "正在撰写笔记")
+          : job.stage === "prepare"
+            ? t("Preparing audio", "正在准备音频")
+            : total && done === total
+              ? t("Transcribed", "已转写")
+              : t("Transcribing", "正在转写")
   const detail =
     total > 1
       ? job.stage === "turns"

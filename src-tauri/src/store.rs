@@ -79,6 +79,12 @@ pub struct Recording {
     pub job: Option<Job>,
 }
 #[derive(Serialize, Deserialize, Clone)]
+pub struct NoteRecovery {
+    pub note_id: String,
+    pub stamp: [u8; 32],
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
     pub kind: String,
     pub status: String,
@@ -97,6 +103,8 @@ pub struct Job {
     pub timings: Option<serde_json::Value>,
     pub error: Option<String>,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<NoteRecovery>,
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -652,6 +660,7 @@ mod tests {
             side_notes: vec![],
             notes: vec![],
             job: Some(Job {
+                recovery: None,
                 kind: "speech".into(),
                 status: "running".into(),
                 progress: 2,

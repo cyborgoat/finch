@@ -232,14 +232,27 @@ impl Api {
     async fn complete(&self, text: &str) -> Result<String> {
         self.complete_limited(text, None).await
     }
-    async fn complete_limited(&self, text: &str, limit: Option<usize>) -> Result<String> {
-        let anthropic = self.config.protocol == "anthropic";
+    fn completion_payload(&self, text: &str, limit: Option<usize>) -> Result<Value> {
         let mut payload =
             json!({"model":self.config.model,"messages":[{"role":"user","content":text}]});
         context::Budget::new(&self.config, text)?.apply_limit(&self.config, &mut payload, limit);
+        Ok(payload)
+    }
+    async fn complete_limited(&self, text: &str, limit: Option<usize>) -> Result<String> {
+        let anthropic = self.config.protocol == "anthropic";
+        let payload = self.completion_payload(text, limit)?;
         let _permit = self.slots.acquire().await.map_err(err)?;
         let v = self.send(self.llm_request(payload)).await?;
-        chat::completion(&v, anthropic)?;
+        if let Err(error) = chat::completion(&v, anthropic) {
+            // A reasoning model may spend the entire allowance before writing
+            // an answer. Never retry a truncated but visible answer.
+            if error == chat::LIMIT
+                && matches!(reply_text(&v, anthropic), Err(e) if e == EMPTY_REPLY)
+            {
+                return Err(EMPTY_REPLY.into());
+            }
+            return Err(error);
+        }
         reply_text(&v, anthropic)
     }
     fn llm_request(&self, mut payload: Value) -> reqwest::RequestBuilder {
@@ -277,7 +290,7 @@ fn text_block(block: &Value) -> Option<&str> {
 }
 
 fn visible_text(content: &Value) -> String {
-    if let Some(text) = content.as_str() {
+    if let Some(text) = text_block(content) {
         return text.to_owned();
     }
     content
@@ -296,6 +309,15 @@ fn reply_text(v: &Value, anthropic: bool) -> Result<String> {
     };
     if !message.is_object() {
         return Err("Invalid provider response".into());
+    }
+    if message["tool_calls"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+        || message["content"]
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "tool_use"))
+    {
+        return Err("The provider interrupted the reply.".into());
     }
     let text = visible_text(&message["content"]);
     let text = text.trim();
@@ -431,6 +453,7 @@ fn parse_note(value: &str, model: &str, output: &str) -> Result<Note> {
 enum Output {
     Text(Transcript),
     Generated(Note),
+    Recovered(Note, NoteRecovery, String),
 }
 async fn run(
     app: &AppHandle,
@@ -454,12 +477,7 @@ async fn run(
     }
     let api = api.ok_or("Missing API configuration.")?;
     api.resolve_limits(&app.state::<Store>()).await;
-    let reply = review::generate(api, r, p, kind, track).await?;
-    Ok(Output::Generated(parse_note(
-        &reply,
-        &api.config.model,
-        &p.output,
-    )?))
+    review::generate(api, r, p, kind, track).await
 }
 #[tauri::command]
 pub async fn process(
@@ -468,6 +486,7 @@ pub async fn process(
     id: String,
     kind: String,
     profile: Option<Config>,
+    recovery: Option<String>,
 ) -> Result<()> {
     let p = db.settings()?;
     let speech = kind == "speech";
@@ -497,7 +516,12 @@ pub async fn process(
         if !local_only && !speech && r.transcript.text.is_empty() {
             return Err("Transcribe first.".into());
         }
+        let recovery = recovery
+            .as_deref()
+            .map(|note_id| review::validate_recovery(r, &p, &kind, note_id))
+            .transpose()?;
         r.job = Some(Job {
+            recovery,
             kind: kind.clone(),
             status: "running".into(),
             progress: 0,
@@ -540,12 +564,22 @@ pub async fn process(
             let job = record.job.as_mut().ok_or("Missing job")?;
             *job = track.snapshot();
             job.status = "completed".into();
-            if result.is_ok() {
-                job.progress = 100;
-            }
             match result {
-                Ok(Output::Text(text)) => record.replace_transcript(text),
-                Ok(Output::Generated(note)) => record.notes.insert(0, note),
+                Ok(Output::Text(text)) => {
+                    job.progress = 100;
+                    record.replace_transcript(text)
+                }
+                Ok(Output::Generated(note)) => {
+                    job.progress = 100;
+                    job.recovery = None;
+                    record.notes.insert(0, note)
+                }
+                Ok(Output::Recovered(note, recovery, reason)) => {
+                    job.status = "failed".into();
+                    job.error = Some(reason);
+                    job.recovery = Some(recovery);
+                    record.notes.insert(0, note)
+                }
                 Err(e) => {
                     job.status = if cancelled { "cancelled" } else { "failed" }.into();
                     job.error = Some(e)

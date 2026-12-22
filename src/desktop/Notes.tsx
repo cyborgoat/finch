@@ -487,7 +487,8 @@ export function Notes({
     )
   }
 
-  const generating = busy && r.job?.stage === "note"
+  const generating =
+    busy && (r.job?.stage === "note" || r.job?.stage === "retry_note")
   const closeDialog = () => setDialog(undefined)
   function generateNote(kind: string) {
     closeDialog()

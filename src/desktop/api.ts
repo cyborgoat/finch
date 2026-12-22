@@ -27,7 +27,15 @@ export type Job = {
   error: string | null
   progress: number
   started: number
-  stage: "speakers" | "prepare" | "turns" | "chunks" | "note" | "align"
+  stage:
+    | "speakers"
+    | "prepare"
+    | "turns"
+    | "chunks"
+    | "note"
+    | "retry_note"
+    | "align"
+  recovery?: { note_id: string }
   speaker_stage: string | null
   speaker_progress: number
   parts: [number, number] | null
@@ -255,7 +263,7 @@ type Commands = {
   stop_capture: [void, AudioData]
   meter: [void, CaptureStatus]
   float_recorder: [void, boolean]
-  process: [Id & { kind: string; profile?: Config }, void]
+  process: [Id & { kind: string; profile?: Config; recovery?: string }, void]
   cancel: [Id, void]
   save_config: [Connection, Settings]
   select_profile: [Id & { kind: Category }, Settings]
@@ -406,6 +414,11 @@ export function providerMessage(
     "The model returned no findings for a review batch. Try another model or increase the output limit.":
       "模型未返回本批次的阅读结果，请切换模型或提高输出上限。",
     "No text returned by the model.": "模型未返回文本。",
+    "The model finished without writing the note. Try a larger output limit or a different model.":
+      "模型未生成笔记，请提高输出上限或切换模型。",
+    "The model returned no note body.": "模型未返回笔记正文。",
+    "The transcript, template or recovery draft changed. Generate a new note from Notes.":
+      "转写、模板或恢复草稿已更改，请在笔记中重新生成。",
     "Active profile changed. Review the destination and try again.":
       "当前模型配置已更改。请确认发送目标后重试。",
     "Request timed out. Check the server and network connection.":

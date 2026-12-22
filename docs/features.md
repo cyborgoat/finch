@@ -48,6 +48,10 @@ Choose **New note** to get started.
 
 AI notes require a transcript. Review the active language model profile before selecting **Generate note**. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. The finished note opens for reading if you stay on the grid. If you move on, you can find it later in the same recording’s grid.
 
+For summaries and templates, Finch automatically retries one empty response per job, either during review or while writing the final note. This can add one billable request. Partial answers and provider errors do not trigger this retry.
+
+If Finch finishes reviewing a long recording in batches but cannot write the final note, it saves the findings as a **Recovery draft** in Notes. While that job is the latest one for the recording, choose **Retry summary** or **Retry final note** to send the saved findings to the active language model without repeating the review. The draft stays in Notes. If you change the draft text, transcript or template, generate a new note instead.
+
 ### Make a template
 
 Choose **Settings → Notes → Manage note templates** or **Notes → New note → Choose a template**. Browse meeting summaries, action items, key decisions, follow-up emails, project updates, interview insights, study notes and open questions. You can browse and edit templates without a language model profile.

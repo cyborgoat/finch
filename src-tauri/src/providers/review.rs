@@ -1,5 +1,5 @@
 //! A complete review is a sequential pass over the permitted material. Only
-//! bounded intermediate findings reach the synthesis step. Nothing is cached.
+//! bounded intermediate findings reach the synthesis step.
 use super::*;
 
 pub(super) fn page_size(config: &Config) -> usize {
@@ -103,21 +103,121 @@ pub(super) async fn review(
     pages.pop().ok_or_else(|| "No evidence to review.".into())
 }
 
+const STALE: &str =
+    "The transcript, template or recovery draft changed. Generate a new note from Notes.";
+const NO_NOTE: &str =
+    "The model finished without writing the note. Try a larger output limit or a different model.";
+
+fn stamp(r: &Recording, prefs: &Settings, kind: &str, body: &str) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let task = prompt(kind, prefs, "[transcript evidence]")?;
+    let input = serde_json::to_vec(&(&r.audio.file, &r.transcript, task, body)).map_err(err)?;
+    Ok(Sha256::digest(input).into())
+}
+
+// Explicit retry only. A fresh generation must always start from the transcript.
+pub(super) fn validate_recovery(
+    r: &Recording,
+    prefs: &Settings,
+    kind: &str,
+    id: &str,
+) -> Result<NoteRecovery> {
+    let recovery = r
+        .job
+        .as_ref()
+        .filter(|job| job.kind == kind && matches!(job.status.as_str(), "failed" | "cancelled"))
+        .and_then(|job| job.recovery.as_ref())
+        .filter(|entry| entry.note_id == id)
+        .ok_or(STALE)?;
+    let note = r.notes.iter().find(|n| n.id == id).ok_or(STALE)?;
+    if recovery.stamp != stamp(r, prefs, kind, &note.body)? {
+        return Err(STALE.into());
+    }
+    Ok(recovery.clone())
+}
+
+// Reuse the chat transport for the one empty-answer retry. Some gateways
+// deliver the answer only as streaming deltas. Keep reasoning out of notes.
+async fn retry_final(api: &Api, request: &str) -> Result<String> {
+    let mut body = api.completion_payload(request, None)?;
+    body["stream"] = true.into();
+    let mut answer = String::new();
+    let visible = api
+        .chat_attempt(body, &mut |chunk| {
+            if let chat::ChatDelta::Answer(text) = chunk {
+                answer.push_str(&text);
+            }
+        })
+        .await?;
+    if !visible {
+        return Err(NO_NOTE.into());
+    }
+    Ok(answer)
+}
+
 pub(super) async fn generate(
     api: &Api,
     r: &Recording,
     prefs: &Settings,
     kind: &str,
     track: &pipeline::Tracker,
-) -> Result<String> {
-    let text = r.transcript.plain();
-    let pages = batches(text.lines().map(str::to_owned), page_size(&api.config));
-    let task = prompt(kind, prefs, "[transcript evidence]")?;
-    let findings = review(api, &task, pages, |progress| {
-        if let Progress::Batch(done, total) = progress {
-            track.note(done, total)
+) -> Result<Output> {
+    let recovery = r.job.as_ref().and_then(|job| job.recovery.as_ref());
+    let mut retry_available = true;
+    let mut reviewed = false;
+    let findings = if let Some(saved) = recovery {
+        track.note(0, 0);
+        r.notes
+            .iter()
+            .find(|n| n.id == saved.note_id)
+            .ok_or(STALE)?
+            .body
+            .clone()
+    } else {
+        let text = r.transcript.plain();
+        let pages = batches(text.lines().map(str::to_owned), page_size(&api.config));
+        reviewed = pages.len() > 1;
+        let task = prompt(kind, prefs, "[transcript evidence]")?;
+        review(api, &task, pages, |progress| match progress {
+            Progress::Batch(done, total) => track.note(done, total),
+            Progress::Retry => {
+                retry_available = false;
+                track.retry_note();
+            }
+        })
+        .await?
+    };
+    let request = prompt(kind, prefs, &findings)?;
+    let reply = match api.complete(&request).await {
+        Err(error) if error == EMPTY_REPLY && retry_available => {
+            track.retry_note();
+            retry_final(api, &request).await
         }
-    })
-    .await?;
-    api.complete(&prompt(kind, prefs, &findings)?).await
+        Err(error) if error == EMPTY_REPLY => Err(NO_NOTE.into()),
+        result => result,
+    };
+    match reply.and_then(|text| parse_note(&text, &api.config.model, &prefs.output)) {
+        Ok(note) => Ok(Output::Generated(note)),
+        // Save only completed, visible batch findings. A one-page input is
+        // just the raw transcript, and a manual retry already has its draft.
+        Err(reason) if reviewed => {
+            let note = Note {
+                id: uid(),
+                title: if prefs.language == "zh" {
+                    "恢复草稿 · 分批整理结果"
+                } else {
+                    "Recovery draft · Transcript findings"
+                }
+                .into(),
+                body: findings,
+                model: api.config.model.clone(),
+            };
+            let recovery = NoteRecovery {
+                note_id: note.id.clone(),
+                stamp: stamp(r, prefs, kind, &note.body)?,
+            };
+            Ok(Output::Recovered(note, recovery, reason))
+        }
+        Err(error) => Err(error),
+    }
 }
