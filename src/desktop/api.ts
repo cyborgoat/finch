@@ -11,7 +11,13 @@ export type CaptureStatus = {
   // null means the source was not selected when recording started.
   muted: Record<CaptureSource, boolean | null>
 }
-export type Note = { id: string; title: string; body: string; model: string }
+export type Note = {
+  id: string
+  title: string
+  body: string
+  model: string
+  coverage?: { kind: string; reduced: boolean; condensed: boolean }
+}
 export type SideNote = {
   id: string
   row: number | null

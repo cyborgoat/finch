@@ -72,10 +72,10 @@ export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
   }
   const speaker = job.speaker_stage && phases[job.speaker_stage]
   const labels: Record<string, string> = {
-    compact_note: t("Shortening the response to fit", "正在精简内容以适应输出上限"),
+    compact_note: t("Compressing content", "正在压缩内容"),
     retry_note: t("Retrying empty response", "正在重试空白回复"),
     extract: t("Reviewing transcript", "分批阅读转写"),
-    merge: t("Consolidating topics", "正在整理主题"),
+    merge: t("Consolidating findings", "正在整合要点"),
     compose: t("Writing note", "正在撰写笔记"),
     note: t("Preparing note", "正在准备笔记"),
     align: t("Aligning transcript", "正在对齐转写"),

@@ -75,6 +75,18 @@ impl<'a> Run<'a> {
             kind,
         })
     }
+    pub fn findings(&self, note: &str) -> Result<String> {
+        self.db
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT findings FROM note_findings WHERE recording=? AND note=?",
+                params![self.recording, note],
+                |row| row.get(0),
+            )
+            .map_err(err)
+    }
     pub fn read(&self, step: &str) -> Result<Option<String>> {
         self.db
             .db

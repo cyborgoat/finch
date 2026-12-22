@@ -203,7 +203,7 @@ fn payload(config: &Config, evidence: Value, history: &[Turn], question: &str) -
     Ok(body)
 }
 
-const CONTEXT_ERROR: &str = "The recording and conversation may exceed the model's context limit. Try a larger-context model or a new chat.";
+pub(super) const CONTEXT_ERROR: &str = "The recording and conversation may exceed the model's context limit. Try a larger-context model or a new chat.";
 
 pub(super) fn context_rejection(details: &str) -> bool {
     ["context", "too long", "too many tokens", "token limit"]
@@ -683,6 +683,7 @@ mod tests {
         };
         assert!(sources(&r, None, Scope::All).is_err());
         r.notes.push(Note {
+            coverage: None,
             id: uid(),
             title: "Next steps".into(),
             body: "Ship Friday".into(),
@@ -861,6 +862,7 @@ mod tests {
             .unwrap()
             .contains("T1200"));
         r.notes.push(Note {
+            coverage: None,
             id: uid(),
             title: "Long".into(),
             body: " meeting".repeat(35000),

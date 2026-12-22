@@ -938,7 +938,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compact_final_keeps_all_findings_and_stops_after_one_attempt() {
+    async fn compact_final_preserves_findings_and_saves_a_local_summary_at_the_limit() {
         let r = note_recording(10);
         for success in [true, false] {
             let mut responses: Vec<_> = (1..=10)
@@ -957,10 +957,11 @@ mod tests {
             let (mut api, handle) = mock("openai", responses);
             api.config.max_output_tokens = std::num::NonZeroU32::new(512);
             match generate_note(&mut api, &r).await.unwrap() {
-                Output::Generated(n) => assert!(success && n.body == "Ship Friday."),
-                Output::Recovered(n, _, e) => assert!(
-                    !success && n.body.contains("Decision 10.") && e.contains("compact response")
-                ),
+                Output::Generated(n) if success => assert_eq!(n.body, "Ship Friday."),
+                Output::Generated(n) => {
+                    assert!(n.coverage.unwrap().condensed && n.body.contains("Decision 10."));
+                    assert!(!n.body.contains("unfinished fragment"));
+                }
                 _ => panic!(),
             }
             let calls = handle.join().unwrap();
@@ -986,7 +987,7 @@ mod tests {
             let mut responses: Vec<_> = findings.iter().map(|text| reply(text, false)).collect();
             responses.insert(
                 if early_retry { parts - 1 } else { parts },
-                (200, json!({"choices":[{"message":{"content":null,"reasoning_content":"private"},"finish_reason":"stop"}]})),
+                (200, json!({"choices":[{"message":{"content":null},"finish_reason":"stop"}]})),
             );
             responses.push(reply(" ", false));
             let (mut api, handle) = mock("openai", responses);

@@ -175,7 +175,7 @@ export function Notes({
   page: NotesPage
   note?: Note
   navigate: (next: NotesPage) => Promise<void>
-  generate: (kind: string) => Promise<void>
+  generate: (kind: string, source?: string) => Promise<void>
   transcribe: () => void
   settings: () => void
   exportNote: () => void
@@ -297,6 +297,7 @@ export function Notes({
     const update = (patch: Partial<Note>) => {
       change({ record: r.id, note: { ...current, ...patch } })
     }
+    const coverage = current.coverage
     const imported = page.fromChat && !current.id
     const canSave =
       !saving && (imported || (draft && (!prefs.autosave || failed)))
@@ -396,6 +397,36 @@ export function Notes({
           </Menu>
         </header>
         <div className="noteScroll" ref={scroll}>
+          {coverage && (
+            <div className="noteCoverage">
+              <span>
+                {coverage.condensed &&
+                  t(
+                    "Condensed summary · Assembled locally",
+                    "精简摘要 · 本地整理",
+                  )}
+                {coverage.condensed && coverage.reduced && " · "}
+                {coverage.reduced &&
+                  t(
+                    "Reduced coverage · Includes selected transcript excerpts",
+                    "覆盖有限 · 部分内容取自转写原文",
+                  )}
+              </span>
+              {coverage.condensed && (
+                <button
+                  className="link"
+                  disabled={busy || saving}
+                  title={t(
+                    "Write a new note from the saved findings",
+                    "使用已保存的要点生成新笔记",
+                  )}
+                  onClick={() => void generate(coverage.kind, current.id)}
+                >
+                  {t("Refine summary", "优化摘要")}
+                </button>
+              )}
+            </div>
+          )}
           <article className="notePage editor">
             {mode !== "read" && (
               <div className="noteInput" hidden={!editing}>

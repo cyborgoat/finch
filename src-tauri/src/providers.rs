@@ -465,6 +465,7 @@ fn parse_note(value: &str, model: &str, output: &str) -> Result<Note> {
             .trim_start_matches("Subject: ")
     });
     Ok(Note {
+        coverage: None,
         id: uid(),
         title: short_title(title, output),
         body: body.into(),

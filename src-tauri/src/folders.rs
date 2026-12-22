@@ -417,6 +417,7 @@ mod tests {
             },
             side_notes: vec![],
             notes: vec![Note {
+                coverage: None,
                 id: uid(),
                 title: "Notes".into(),
                 body: "Hello".into(),

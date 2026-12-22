@@ -16,11 +16,22 @@ pub(super) fn split(text: &str, limit: usize) -> Vec<&str> {
         while context::tokens(&rest[..end]) > limit {
             end = rest.floor_char_boundary(end / 2);
         }
-        if end < rest.len() {
-            if let Some(i) = rest[..end]
-                .rfind(char::is_whitespace)
-                .filter(|&i| i > end / 2)
-            {
+        if end == 0 {
+            // Even a single Unicode scalar can exceed a tiny residual budget.
+            end = rest.chars().next().unwrap().len_utf8();
+        } else if end < rest.len() {
+            let sentence = rest[..end]
+                .rmatch_indices(['。', '！', '？', '.', '!', '?'])
+                .find(|(i, c)| {
+                    *i > end / 2
+                        && (c.len() > 1 || rest[i + c.len()..].starts_with(char::is_whitespace))
+                })
+                .map(|(i, c)| i + c.len());
+            if let Some(i) = sentence.or_else(|| {
+                rest[..end]
+                    .rfind(char::is_whitespace)
+                    .filter(|&i| i > end / 2)
+            }) {
                 end = i;
             }
         }

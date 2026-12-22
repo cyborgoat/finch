@@ -64,7 +64,18 @@ pub struct Note {
     pub title: String,
     pub body: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coverage: Option<NoteCoverage>,
 }
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct NoteCoverage {
+    pub kind: String,
+    pub reduced: bool,
+    pub condensed: bool,
+    pub stamp: [u8; 32],
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Audio {
     pub file: String,
@@ -313,6 +324,8 @@ impl Store {
    FOREIGN KEY(recording,kind) REFERENCES note_runs(recording,kind) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS prefs(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS note_findings(recording TEXT REFERENCES library(id) ON DELETE CASCADE,
+   note TEXT, findings TEXT NOT NULL, PRIMARY KEY(recording,note));
  CREATE TABLE IF NOT EXISTS analysis(recording TEXT PRIMARY KEY,stamp TEXT NOT NULL,turns TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS chunks(recording TEXT,part INTEGER,stamp TEXT NOT NULL,fragment TEXT NOT NULL,PRIMARY KEY(recording,part));
  CREATE TABLE IF NOT EXISTS history(recording TEXT,completed INTEGER,job TEXT);
@@ -529,6 +542,7 @@ impl Store {
     pub fn save_note(&self, id: &str, mut note: Note) -> Result<String> {
         let new = note.id.is_empty();
         if new {
+            note.coverage = None;
             note.id = uid()
         }
         let key = note.id.clone();
@@ -541,6 +555,7 @@ impl Store {
                     .iter_mut()
                     .find(|n| n.id == key)
                     .ok_or("Note missing")?;
+                note.coverage = existing.coverage.take();
                 *existing = note;
             }
             Ok(())
@@ -554,7 +569,23 @@ impl Store {
         let running = r.busy();
         let old_audio = r.audio.file.clone();
         let correction = r.transcript.correction.clone();
+        let previous = r
+            .notes
+            .iter()
+            .filter(|n| n.coverage.is_some())
+            .map(|n| n.id.clone())
+            .collect::<Vec<_>>();
         edit(&mut r)?;
+        for removed in previous
+            .iter()
+            .filter(|key| !r.notes.iter().any(|n| n.id == **key))
+        {
+            tx.execute(
+                "DELETE FROM note_findings WHERE recording=? AND note=?",
+                params![id, removed],
+            )
+            .map_err(err)?;
+        }
         if correction != r.transcript.correction
             || old_audio != r.audio.file
             || (running
@@ -573,6 +604,15 @@ impl Store {
         }
         if running && !r.busy() {
             if let Some(job) = r.job.as_ref().filter(|j| j.status == "completed") {
+                // Promote the full evidence atomically with its condensed note.
+                if let Some(note) = r.notes.first().filter(|n| {
+                    n.coverage
+                        .as_ref()
+                        .is_some_and(|c| c.condensed && c.kind == job.kind)
+                }) {
+                    tx.execute("INSERT INTO note_findings SELECT recording, ?, answer FROM note_steps WHERE recording=? AND kind=? AND step=?",
+                        params![note.id, id, job.kind, format!("refine/{}", note.id)]).map_err(err)?;
+                }
                 tx.execute(
                     "DELETE FROM note_runs WHERE recording=? AND kind=?",
                     params![id, job.kind],

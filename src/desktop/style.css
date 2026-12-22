@@ -1154,6 +1154,19 @@ input.noteTitle:hover {
   scroll-padding-top: 46px;
   overflow-anchor: none;
 }
+.noteCoverage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 900px;
+  margin: 8px auto;
+  color: var(--sub);
+  font-size: 12px;
+}
+.noteCoverage button {
+  flex: none;
+}
 .notePage {
   max-width: 900px;
   margin-inline: auto;

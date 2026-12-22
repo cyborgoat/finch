@@ -40,6 +40,9 @@ struct Gateway {
 
 impl Gateway {
     fn new() -> Self {
+        Self::scripted(|_, _| None)
+    }
+    fn scripted(reply: impl Fn(&str, usize) -> Option<(u16, Value)> + Send + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let config = Config {
             url: format!("http://{}", listener.local_addr().unwrap()),
@@ -82,10 +85,12 @@ impl Gateway {
                     let body: Value = serde_json::from_reader(reader.take(size)).unwrap();
                     let text = body["messages"][0]["content"].as_str().unwrap();
                     let output = body["max_completion_tokens"].as_u64().unwrap() as usize;
-                    assert!(context::tokens(text) + output + SAFETY <= 8192);
+                    assert!(context::tokens(text) + output + 32 + 8192 * 15 / 100 <= 8192);
                     let mut history = calls.lock().unwrap();
                     history.push(text.to_string());
-                    if history.len() == fail.load(Ordering::Relaxed) {
+                    if let Some(result) = reply(text, history.len()) {
+                        result
+                    } else if history.len() == fail.load(Ordering::Relaxed) {
                         (503, json!({"error":"sensitive raw error"}))
                     } else {
                         let markers = (1..=25)
@@ -501,4 +506,201 @@ async fn generated_tasks_round_trip_through_edit_save_and_export() {
         .await
         .unwrap();
     assert_eq!(std::fs::read_to_string(path).unwrap(), edited);
+}
+
+fn limit() -> (u16, Value) {
+    (
+        200,
+        json!({"choices":[{"finish_reason":"length","message":{"content":"cut-off fragment","reasoning_content":"private reasoning"}}]}),
+    )
+}
+
+fn answer(text: String) -> (u16, Value) {
+    (
+        200,
+        json!({"choices":[{"finish_reason":"stop","message":{"content":text}}]}),
+    )
+}
+
+async fn write_summary(db: &Store, gateway: &Gateway, r: &Recording) -> Note {
+    let track = pipeline::Tracker::new(r, CancellationToken::new(), |_| {});
+    let prefs = Settings {
+        llm: vec![gateway.config.clone()],
+        ..Default::default()
+    };
+    let result = generate(
+        db,
+        &mut gateway.api(),
+        r,
+        &prefs,
+        "meeting_summary",
+        &track,
+        false,
+    )
+    .await
+    .unwrap();
+    let Output::Generated(note) = result else {
+        panic!("expected a completed summary")
+    };
+    note
+}
+
+#[tokio::test]
+async fn second_merge_reasoning_then_limit_keeps_first_batch_and_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let gateway = Gateway::scripted(|_, i| match i {
+        1..=10 => Some(answer(format!(
+            "Marker-{i:02} detail. {}",
+            " evidence".repeat(208)
+        ))),
+        12 => Some((
+            200,
+            json!({"choices":[{"finish_reason":"stop","message":{"content":null,"reasoning_content":"private reasoning"}}]}),
+        )),
+        13 => Some(limit()),
+        _ => None,
+    });
+    let note = write_summary(&db, &gateway, &fixture(10)).await;
+    let history = gateway.requests.lock().unwrap();
+    assert!(history[10].starts_with("Consolidate") && history[11].starts_with("Consolidate"));
+    assert!(history[12].starts_with("Compact mode.") && history[12].len() < history[11].len());
+    assert_eq!(
+        history
+            .iter()
+            .filter(|s| s.contains("Consolidate") && s.contains("Marker-01"))
+            .count(),
+        1
+    );
+    assert!(history
+        .iter()
+        .all(|s| !s.contains("private reasoning") && !s.contains("cut-off fragment")));
+    assert!(note.body.contains("Marker-01") && note.body.contains("Marker-10"));
+    assert!(note.coverage.is_none());
+}
+
+#[tokio::test]
+async fn recursive_context_rejection_then_local_review_is_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let gateway = Gateway::scripted(|text, i| {
+        if i <= 2 {
+            return Some((413, json!({"error":"too large"})));
+        }
+        text.contains("Extract findings").then(limit)
+    });
+    let note = write_summary(&db, &gateway, &fixture(2)).await;
+    let history = gateway.requests.lock().unwrap();
+    assert!(history.len() <= 12 && history.len() >= 4);
+    assert!(history[2].len() < history[1].len() && history[1].len() < history[0].len());
+    assert!(note.coverage.unwrap().reduced);
+    assert!(note.body.contains("Marker-01") && note.body.contains("Marker-02"));
+}
+
+#[tokio::test]
+async fn condensed_note_refines_from_saved_findings_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = fixture(2);
+    let source = {
+        let db = Store::open(dir.path().into()).unwrap();
+        db.insert(&r).unwrap();
+        let gateway = Gateway::scripted(|_, i| {
+            if i <= 2 {
+                Some(answer(format!("Marker-{i:02} Mei owns the launch.")))
+            } else {
+                Some(limit())
+            }
+        });
+        let note = write_summary(&db, &gateway, &r).await;
+        assert!(note.coverage.as_ref().unwrap().condensed);
+        assert!(note.body.contains("Mei owns") && !note.body.contains("fragment"));
+        let id = note.id.clone();
+        db.change(&r.id, |r| {
+            r.job.as_mut().unwrap().status = "completed".into();
+            r.notes.push(note);
+            Ok(())
+        })
+        .unwrap();
+        id
+    };
+    let db = Store::open(dir.path().into()).unwrap();
+    let mut r = db.get(&r.id).unwrap();
+    let mut edit = r.notes[0].clone();
+    edit.body = "My edits".into();
+    edit.coverage = None;
+    db.save_note(&r.id, edit).unwrap();
+    r = db.get(&r.id).unwrap();
+    let recovery = validate_recovery(&r, &Settings::default(), "meeting_summary", &source).unwrap();
+    r.job.as_mut().unwrap().recovery = Some(recovery);
+    let gateway = Gateway::new();
+    let note = write_summary(&db, &gateway, &r).await;
+    assert_ne!(note.id, source);
+    assert!(note.body.contains("Marker-02") && note.coverage.is_none());
+    let history = gateway.requests.lock().unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(history[0].contains("Mei owns") && !history[0].contains("progress"));
+    r.transcript.segments[0].text.push('!');
+    assert!(validate_recovery(&r, &Settings::default(), "meeting_summary", &source).is_err());
+    db.change(&r.id, |r| {
+        assert_eq!(r.notes[0].body, "My edits");
+        r.notes.retain(|n| n.id != source);
+        Ok(())
+    })
+    .unwrap();
+    let run = note_runs::Run::open(
+        &db,
+        &r.id,
+        "meeting_summary",
+        &[42],
+        &mut gateway.api().config,
+        false,
+    )
+    .unwrap();
+    assert!(run.findings(&source).is_err());
+}
+
+#[tokio::test]
+async fn dense_hour_repeatedly_reduces_verbose_merges() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let mut r = fixture(0);
+    r.audio.duration = 3600.;
+    r.transcript.segments = (0..900).map(|i| Segment {
+        start: i as f64 * 4., end: (i+1) as f64 * 4.,
+        speaker: Some(format!("Speaker {}", i % 5)),
+        text: format!("项目 {i} 本周进展和客户反馈。Discuss budget, testing and delivery for order {}. {}", i+3,
+            if i == 899 {"Marker-25 更正，林负责周五交付。"} else {""}),
+        ..Default::default()
+    }).collect();
+    let gateway = Gateway::scripted(|text, i| {
+        let marker = if text.contains("Marker-25") {
+            "Marker-25 更正，林负责周五交付。"
+        } else {
+            ""
+        };
+        if text.starts_with("Extract findings") {
+            return Some(answer(format!(
+                "{marker} Group {i} {}",
+                " detail".repeat(480)
+            )));
+        }
+        if text.starts_with("Consolidate") {
+            return Some(answer(format!(
+                "{marker} Group {i} {}",
+                " verbose".repeat(1800)
+            )));
+        }
+        None
+    });
+    let note = write_summary(&db, &gateway, &r).await;
+    let history = gateway.requests.lock().unwrap();
+    assert!(
+        history
+            .iter()
+            .filter(|s| s.starts_with("Consolidate"))
+            .count()
+            > 4
+    );
+    assert!(history.len() < 80);
+    assert!(note.body.contains("Marker-25"));
 }

@@ -907,6 +907,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                           ? t("Cancelled", "已取消")
                           : job.error && providerMessage(job.error, t)}
                         {recovery &&
+                          !recovery.coverage?.condensed &&
                           t(
                             " Recovery draft saved in Notes.",
                             " 恢复草稿已保存至笔记。",
@@ -923,7 +924,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
                               })
                             }
                           >
-                            {t("Open draft", "查看草稿")}
+                            {recovery.coverage?.condensed
+                              ? t("Open summary", "查看摘要")
+                              : t("Open draft", "查看草稿")}
                           </button>
                         )}
                       {job.kind !== "speakers" && (
@@ -1002,7 +1005,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     note={selectedNote}
                     navigate={navigate}
                     settings={() => setup("llm")}
-                    generate={(kind) => run(kind).catch(report)}
+                    generate={(kind, source) => run(kind, source).catch(report)}
                     transcribe={() => void run("speech").catch(report)}
                     exportNote={() => void download("md").catch(report)}
                     editor={editor}

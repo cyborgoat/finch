@@ -64,11 +64,13 @@ Choose **Settings → Notes → Note language** to request English or Simplified
 
 **Action items** requests one checklist of outstanding commitments and agreed follow-ups. It excludes workshop exercises, examples, and work already completed or cancelled. Owners and due dates appear only when stated. If nothing remains open, the template asks for a short message saying so.
 
-Finch can retry one empty answer per job. When the provider cuts off a visible response at its output limit, Finch automatically asks for a shorter version of just that step once. Each additional request may be billed. Refusals and HTTP errors stop generation.
+Finch automatically splits or shortens material during review, consolidation and writing when a request reaches the model’s limits. Each additional request may be billed. A **Reduced coverage** label means Finch used selected transcript excerpts for some material. Check important details against the transcript.
+
+If final writing keeps reaching a limit, Finch saves an editable **Condensed summary** assembled locally. Choose **Refine summary** to create a separate note from the saved findings using the active language model. The original and your edits stay intact. Refinement uses the original findings, so edits to the summary do not change the material sent for refinement.
 
 If generation stops during review, select **Resume generation**. Finch checks for matching saved steps even after restarting. See [long recordings and recovery](long-audio.md).
 
-If Finch finishes reviewing a long recording in batches but cannot write the final note, it saves the findings as a **Recovery draft** in Notes. While that job is the latest one for the recording, choose **Retry final summary** or **Retry final note** to send the saved findings to the active language model without repeating the review. The draft stays in Notes. If you change the draft text, transcript, template or model settings, generate a new note instead.
+If a provider error interrupts writing after a multi-batch review, Finch saves the findings as a **Recovery draft** in Notes. While that job is the latest one for the recording, choose **Retry final summary** or **Retry final note** to continue from the saved findings. The draft stays in Notes. If you change the draft text, transcript, template or model settings, generate a new note instead.
 
 ### Make a template
 
