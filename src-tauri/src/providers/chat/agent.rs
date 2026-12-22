@@ -777,23 +777,18 @@ mod tests {
         assert_eq!(handle.join().unwrap().len(), 2);
     }
 
-    fn note_recording(long: bool) -> Recording {
+    fn note_recording(parts: usize) -> Recording {
         let mut r = record();
         r.job = Some(serde_json::from_value(json!({
             "kind":"meeting_summary","status":"running","stage":"note","progress":0,"model":"local"
         })).unwrap());
-        if long {
-            r.transcript.segments = vec![
-                Segment {
-                    text: " apple".repeat(1300),
-                    ..Default::default()
-                },
-                Segment {
-                    text: " banana".repeat(1300),
-                    ..Default::default()
-                },
-            ];
-        }
+        // Each turn fits a 2,048-token page but no pair fits together.
+        r.transcript.segments = (1..=parts)
+            .map(|i| Segment {
+                text: format!("Raw turn {i}:{}", " apple".repeat(1300)),
+                ..Default::default()
+            })
+            .collect();
         r
     }
 
@@ -804,7 +799,7 @@ mod tests {
 
     #[tokio::test]
     async fn note_retries_reasoning_only_final_and_never_partial_or_filtered_text() {
-        let r = note_recording(false);
+        let r = note_recording(1);
         let empty = json!({"choices":[{"message":{"content":null,"reasoning_content":"private"},"finish_reason":"length"}]});
         let (api, handle) = mock(
             "openai",
@@ -833,15 +828,15 @@ mod tests {
 
     #[tokio::test]
     async fn note_recovers_findings_and_manual_retry_skips_review() {
-        for early_retry in [false, true] {
-            let mut r = note_recording(true);
-            let mut responses = vec![
-                reply("First finding", false),
-                reply("Second finding", false),
-            ];
+        // The progress total includes final writing. Exercise both ten
+        // displayed steps and ten distinct review batches.
+        for (parts, early_retry) in [(9, false), (10, false), (10, true)] {
+            let mut r = note_recording(parts);
+            let findings: Vec<_> = (1..=parts).map(|i| format!("Finding {i}.")).collect();
+            let mut responses: Vec<_> = findings.iter().map(|text| reply(text, false)).collect();
             responses.insert(
-                if early_retry { 1 } else { 2 },
-                reply("<think>private</think>", false),
+                if early_retry { parts - 1 } else { parts },
+                (200, json!({"choices":[{"message":{"content":null,"reasoning_content":"private"},"finish_reason":"stop"}]})),
             );
             responses.push(reply(" ", false));
             let (api, handle) = mock("openai", responses);
@@ -850,10 +845,17 @@ mod tests {
                 panic!()
             };
             assert!(note.title.contains("Recovery draft"));
-            assert_eq!(note.body, "First finding\nSecond finding");
+            assert_eq!(note.body, findings.join("\n"));
             let requests = handle.join().unwrap();
-            assert_eq!(requests.len(), 4);
-            assert_eq!(requests[3]["stream"] == true, !early_retry);
+            assert_eq!(requests.len(), parts + 2);
+            assert_eq!(requests[parts + 1]["stream"] == true, !early_retry);
+            for i in 1..=parts {
+                let count = requests
+                    .iter()
+                    .filter(|req| req.to_string().contains(&format!("Raw turn {i}:")))
+                    .count();
+                assert_eq!(count, if early_retry && i == parts { 2 } else { 1 });
+            }
             let id = note.id.clone();
             r.notes.insert(0, note);
             r.job.as_mut().unwrap().recovery = Some(recovery);
@@ -871,8 +873,11 @@ mod tests {
             let requests = handle.join().unwrap();
             assert_eq!(requests.len(), 1);
             let prompt = requests[0].to_string();
-            assert!(prompt.contains("First finding") && prompt.contains("Second finding"));
+            assert!(findings.iter().all(|text| prompt.contains(text)));
             assert!(!prompt.contains("apple") && !prompt.contains("private"));
+            let mut changed = Settings::default();
+            changed.style = "detailed".into();
+            assert!(review::validate_recovery(&saved, &changed, "meeting_summary", &id).is_err());
             saved.notes[0].body.push('!');
             assert!(validate(&saved).is_err());
             saved.notes[0].body.pop();
