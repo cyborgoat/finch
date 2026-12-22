@@ -34,6 +34,7 @@ struct Gateway {
     config: Config,
     requests: Arc<std::sync::Mutex<Vec<String>>>,
     fail_at: Arc<AtomicUsize>,
+    peak: Arc<AtomicUsize>,
     stop: CancellationToken,
     thread: Option<std::thread::JoinHandle<usize>>,
 }
@@ -43,10 +44,25 @@ impl Gateway {
         Self::scripted(|_, _| None)
     }
     fn scripted(reply: impl Fn(&str, usize) -> Option<(u16, Value)> + Send + 'static) -> Self {
+        Self::with_window(8192, reply)
+    }
+    fn with_window(
+        window: usize,
+        reply: impl Fn(&str, usize) -> Option<(u16, Value)> + Send + 'static,
+    ) -> Self {
+        Self::delayed(window, reply, |_| Duration::ZERO)
+    }
+    fn delayed(
+        window: usize,
+        reply: impl Fn(&str, usize) -> Option<(u16, Value)> + Send + 'static,
+        delay: impl Fn(usize) -> Duration + Send + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let config = Config {
             url: format!("http://{}", listener.local_addr().unwrap()),
             model: "mock".into(),
+            model_context_limit: (window != 8192)
+                .then(|| std::num::NonZeroU32::new(window as u32).unwrap()),
             mode: Mode::Precise,
             protocol: "openai".into(),
             ..Default::default()
@@ -57,16 +73,22 @@ impl Gateway {
         let calls = requests.clone();
         let fail_at = Arc::new(AtomicUsize::new(0));
         let fail = fail_at.clone();
+        let peak = Arc::new(AtomicUsize::new(0));
+        let maximum = peak.clone();
         let thread = std::thread::spawn(move || {
+            let mut workers = vec![];
+            let active = Arc::new(AtomicUsize::new(0));
             let mut uploads = 0;
-            while let Ok((mut socket, _)) = listener.accept() {
+            'accept: while let Ok((mut socket, _)) = listener.accept() {
                 if cancel.is_cancelled() {
                     break;
                 }
                 let mut reader = BufReader::new(&socket);
                 let mut header = String::new();
                 while !header.ends_with("\r\n\r\n") {
-                    assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+                    if !matches!(reader.read_line(&mut header), Ok(1..)) {
+                        continue 'accept;
+                    }
                 }
                 let size: u64 = header
                     .to_lowercase()
@@ -85,7 +107,10 @@ impl Gateway {
                     let body: Value = serde_json::from_reader(reader.take(size)).unwrap();
                     let text = body["messages"][0]["content"].as_str().unwrap();
                     let output = body["max_completion_tokens"].as_u64().unwrap() as usize;
-                    assert!(context::tokens(text) + output + 32 + 8192 * 15 / 100 <= 8192);
+                    assert!(
+                        context::tokens(text) + output + 32 + (window * 15 / 100).max(256)
+                            <= window
+                    );
                     let mut history = calls.lock().unwrap();
                     history.push(text.to_string());
                     if let Some(result) = reply(text, history.len()) {
@@ -112,7 +137,31 @@ impl Gateway {
                     }
                 };
                 let data = response.to_string();
-                write!(socket,"HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len()).unwrap();
+                let pause = delay(calls.lock().unwrap().len());
+                let active = active.clone();
+                maximum.fetch_max(
+                    active.fetch_add(1, Ordering::Relaxed) + 1,
+                    Ordering::Relaxed,
+                );
+                let mut respond = move || {
+                    std::thread::sleep(pause);
+                    active.fetch_sub(1, Ordering::Relaxed);
+                    let retry = if status == 429 {
+                        "Retry-After: 1\r\n"
+                    } else {
+                        ""
+                    };
+                    // Cancellation can close the socket before the mock replies.
+                    let _ = write!(socket,"HTTP/1.1 {status} Mock\r\n{retry}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",data.len());
+                };
+                if pause.is_zero() {
+                    respond();
+                } else {
+                    workers.push(std::thread::spawn(respond));
+                }
+            }
+            for worker in workers {
+                worker.join().unwrap();
             }
             uploads
         });
@@ -120,12 +169,19 @@ impl Gateway {
             config,
             requests,
             fail_at,
+            peak,
             stop,
             thread: Some(thread),
         }
     }
     fn api(&self) -> Api {
         Api::new(&Default::default(), "llm", self.config.clone(), None).unwrap()
+    }
+    fn remote(&self, slots: &'static Semaphore) -> Api {
+        let mut api = self.api();
+        api.parallelism.store(4, Ordering::Relaxed);
+        api.slots = slots;
+        api
     }
     fn finish(&mut self) -> usize {
         self.stop.cancel();
@@ -215,7 +271,7 @@ async fn resume_tenth_batch_after_restart_and_reject_changed_sources() {
         .iter()
         .all(|s| !s.contains("720.0s]") && !s.contains("[T1 ")));
     let outcomes = history.last().unwrap();
-    assert!(outcomes.contains("## Key Outcomes") && outcomes.contains("at most five"));
+    assert!(outcomes.contains("each main topic") && !outcomes.contains("at most five"));
     assert_eq!(
         history
             .iter()
@@ -274,18 +330,29 @@ async fn five_hour_import_transcription_and_all_templates() {
     .unwrap();
     assert_eq!(r.transcript.segments.len(), 25);
     assert_eq!(r.transcript.segments.last().unwrap().end, 18000.);
-    let mut templates = crate::templates::built_in_templates(prefs.output.clone());
+    let mut templates = crate::templates::built_in_templates(
+        prefs.output.clone(),
+        prefs.style.clone(),
+        prefs.format.clone(),
+    );
     templates.extend(prefs.templates.clone());
+    static SLOTS: Semaphore = Semaphore::const_new(4);
     for template in templates {
         let kind = serde_json::to_value(template).unwrap()["id"]
             .as_str()
             .unwrap()
             .to_owned();
-        let Output::Generated(note) =
-            generate(&db, &mut gateway.api(), &r, &prefs, &kind, &track, false)
-                .await
-                .unwrap()
-        else {
+        let Output::Generated(note) = generate(
+            &db,
+            &mut gateway.remote(&SLOTS),
+            &r,
+            &prefs,
+            &kind,
+            &track,
+            false,
+        )
+        .await
+        .unwrap() else {
             panic!("{kind}")
         };
         for i in 1..=25 {
@@ -298,9 +365,13 @@ async fn five_hour_import_transcription_and_all_templates() {
     assert_eq!(gateway.finish(), 25);
     let history = gateway.requests.lock().unwrap();
     assert!(history.iter().any(|s| s.starts_with("Consolidate")));
-    assert!(history
-        .iter()
-        .any(|s| s.contains("Outcomes follow separately")));
+    assert_eq!(
+        history
+            .iter()
+            .filter(|s| s.contains("Start with TITLE:"))
+            .count(),
+        9
+    );
     assert_eq!(
         history
             .iter()
@@ -311,7 +382,7 @@ async fn five_hour_import_transcription_and_all_templates() {
 }
 
 #[tokio::test]
-async fn partial_composition_recovers_only_unfinished_sections() {
+async fn failed_composition_retries_only_the_single_final_request() {
     let dir = tempfile::tempdir().unwrap();
     let db = Store::open(dir.path().into()).unwrap();
     let mut gateway = Gateway::new();
@@ -324,7 +395,7 @@ async fn partial_composition_recovers_only_unfinished_sections() {
     let fail = gateway.fail_at.clone();
     let history = gateway.requests.clone();
     let track = pipeline::Tracker::new(&r, CancellationToken::new(), move |update| {
-        if update.job.stage == "compose" && update.job.parts.unwrap().0 == 1 {
+        if update.job.stage == "compose" && update.job.parts == Some((0, 1)) {
             fail.store(history.lock().unwrap().len() + 1, Ordering::Relaxed);
         }
     });
@@ -363,9 +434,8 @@ async fn partial_composition_recovers_only_unfinished_sections() {
     gateway.finish();
     let requests = gateway.requests.lock().unwrap();
     assert_eq!(requests[before - 1], requests[before]);
-    assert!(requests[before..]
-        .iter()
-        .all(|r| r.contains("Write only the key outcomes section")));
+    assert_eq!(requests.len(), before + 1);
+    assert!(requests[before].contains("each main topic"));
     db.change(&r.id, |r| {
         r.job.as_mut().unwrap().status = "completed".into();
         r.notes.push(note);
@@ -399,7 +469,11 @@ fn verbose_merges_and_unbroken_chinese_stay_bounded() {
         "Introduction\n{}\nMei owns the launch\nEnd",
         " word".repeat(5000)
     );
-    let compact = digest(&verbose, 400);
+    let compact = digest(
+        NotePlan::new("meeting_summary", &Settings::default()),
+        &verbose,
+        400,
+    );
     assert!(context::tokens(&compact) <= 400);
     assert!(compact.contains("Mei owns") && compact.ends_with("End"));
 }
@@ -437,7 +511,11 @@ fn note_language_overrides_interface_and_speech_in_every_template() {
             transcript_language: speech,
             ..Default::default()
         };
-        for item in crate::templates::built_in_templates(output.into()) {
+        for item in crate::templates::built_in_templates(
+            output.into(),
+            prefs.style.clone(),
+            prefs.format.clone(),
+        ) {
             let value = serde_json::to_value(item).unwrap();
             let kind = value["id"].as_str().unwrap();
             let goal = goal(kind, &prefs).unwrap();
@@ -552,7 +630,7 @@ async fn second_merge_reasoning_then_limit_keeps_first_batch_and_finishes() {
     let gateway = Gateway::scripted(|_, i| match i {
         1..=10 => Some(answer(format!(
             "Marker-{i:02} detail. {}",
-            " evidence".repeat(208)
+            " evidence".repeat(360)
         ))),
         12 => Some((
             200,
@@ -681,7 +759,7 @@ async fn dense_hour_repeatedly_reduces_verbose_merges() {
         if text.starts_with("Extract findings") {
             return Some(answer(format!(
                 "{marker} Group {i} {}",
-                " detail".repeat(480)
+                " detail".repeat(1000)
             )));
         }
         if text.starts_with("Consolidate") {
@@ -703,4 +781,416 @@ async fn dense_hour_repeatedly_reduces_verbose_merges() {
     );
     assert!(history.len() < 80);
     assert!(note.body.contains("Marker-25"));
+}
+
+#[tokio::test]
+async fn summary_styles_set_review_depth_and_use_one_final_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let r = fixture(12);
+    let mut sizes = vec![];
+    for (style, extract, merge, evidence, cue) in [
+        ("concise", 180, 240, 1536, "high-level view"),
+        ("balanced", 400, 600, 4096, "context needed"),
+        ("detailed", 800, 1200, 8192, "trade-offs"),
+    ] {
+        let gateway = Gateway::with_window(32768, move |text, i| {
+            if text.starts_with("Extract findings") {
+                return Some(answer(format!(
+                    "Topic {i} {}",
+                    " background".repeat(extract - 10)
+                )));
+            }
+            if text.starts_with("Consolidate") {
+                let reason = if text.contains("trade-offs") {
+                    "We chose rail because roads were closed."
+                } else {
+                    ""
+                };
+                return Some(answer(format!(
+                    "Topic {i} {reason} {}",
+                    " context".repeat(merge - 20)
+                )));
+            }
+            Some(answer(
+                "TITLE: Travel\n# Summary\n\nTravel planning.".into(),
+            ))
+        });
+        let prefs = Settings {
+            style: style.into(),
+            llm: vec![gateway.config.clone()],
+            ..Default::default()
+        };
+        let plan = NotePlan::new("meeting_summary", &prefs);
+        assert_eq!(plan.evidence, evidence);
+        let track = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+        let Output::Generated(note) = generate(
+            &db,
+            &mut gateway.api(),
+            &r,
+            &prefs,
+            "meeting_summary",
+            &track,
+            false,
+        )
+        .await
+        .unwrap() else {
+            panic!("{style}")
+        };
+        assert_eq!(note.title, "Travel");
+        let history = gateway.requests.lock().unwrap();
+        assert!(history.iter().all(|p| p.contains(cue)));
+        for (prefix, budget) in [("Extract findings", extract), ("Consolidate", merge)] {
+            let calls: Vec<_> = history.iter().filter(|p| p.starts_with(prefix)).collect();
+            assert!(!calls.is_empty());
+            assert!(calls
+                .iter()
+                .all(|p| p.contains(&format!("under {budget} tokens"))));
+        }
+        assert_eq!(
+            history
+                .iter()
+                .filter(|p| p.contains("Start with TITLE:"))
+                .count(),
+            1
+        );
+        let request = history.last().unwrap();
+        assert_eq!(request.contains("at most five"), style == "concise");
+        let facts = request.split_once("Transcript:\n\n").unwrap().1;
+        assert_eq!(
+            facts.contains("because roads were closed"),
+            style == "detailed"
+        );
+        let size = context::tokens(facts);
+        assert!(size <= evidence);
+        sizes.push(size);
+    }
+    assert!(sizes[0] < sizes[1] && sizes[1] < sizes[2], "{sizes:?}");
+}
+
+#[tokio::test]
+async fn detailed_short_meeting_and_constrained_fallback_preserve_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let mut r = fixture(1);
+    r.transcript.segments[0].text =
+        "Mei chose rail because roads were closed. Kai will book tickets.".into();
+    let gateway = Gateway::with_window(2048, |_, _| Some(limit()));
+    let prefs = Settings {
+        llm: vec![gateway.config.clone()],
+        style: "detailed".into(),
+        format: "paragraphs".into(),
+        ..Default::default()
+    };
+    let track = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+    let Output::Generated(note) = generate(
+        &db,
+        &mut gateway.api(),
+        &r,
+        &prefs,
+        "meeting_summary",
+        &track,
+        false,
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    let history = gateway.requests.lock().unwrap();
+    assert_eq!(history.len(), 2);
+    assert!(history[1].starts_with("Compact mode."));
+    assert!(history.iter().all(|p| p.contains("trade-offs")
+        && p.contains("prose paragraphs")
+        && !p.contains("at most five")));
+    assert!(note.coverage.unwrap().condensed);
+    assert!(note.body.contains("because roads were closed") && !note.body.contains("\n- "));
+}
+
+#[tokio::test]
+async fn parallel_passes_preserve_order_and_one_final_request() {
+    static SLOTS: Semaphore = Semaphore::const_new(4);
+    let r = fixture(10);
+    let mut sequential = None;
+    for concurrency in [1, 4] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        let gateway = Gateway::delayed(
+            8192,
+            |_, _| None,
+            |i| Duration::from_millis(if i == 1 || i == 11 { 150 } else { 50 }),
+        );
+        let mut api = if concurrency == 1 {
+            gateway.api()
+        } else {
+            gateway.remote(&SLOTS)
+        };
+        let prefs = Settings {
+            style: "concise".into(),
+            llm: vec![gateway.config.clone()],
+            ..Default::default()
+        };
+        let track = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+        let start = std::time::Instant::now();
+        let Output::Generated(note) =
+            generate(&db, &mut api, &r, &prefs, "meeting_summary", &track, false)
+                .await
+                .unwrap()
+        else {
+            panic!()
+        };
+        let history = gateway.requests.lock().unwrap();
+        println!(
+            "{concurrency} slot(s), {} calls in {:?}",
+            history.len(),
+            start.elapsed()
+        );
+        assert_eq!(gateway.peak.load(Ordering::Relaxed), concurrency);
+        assert!(
+            history
+                .iter()
+                .filter(|p| p.starts_with("Consolidate"))
+                .count()
+                >= 2
+        );
+        assert_eq!(
+            history
+                .iter()
+                .filter(|p| p.contains("Start with TITLE:"))
+                .count(),
+            1
+        );
+        let prompt = history.last().unwrap();
+        let mut rest = prompt.as_str();
+        for i in 1..=10 {
+            rest = rest.split_once(&format!("Marker-{i:02}")).unwrap().1;
+        }
+        let result = (prompt.clone(), note.body);
+        if let Some(expected) = &sequential {
+            assert_eq!(&result, expected);
+        }
+        sequential = Some(result);
+    }
+}
+
+#[tokio::test]
+async fn cancelled_parallel_review_resumes_out_of_order_checkpoint() {
+    static SLOTS: Semaphore = Semaphore::const_new(4);
+    let dir = tempfile::tempdir().unwrap();
+    let r = fixture(8);
+    let gateway = Gateway::delayed(
+        8192,
+        |_, _| None,
+        |i| {
+            Duration::from_millis(match i {
+                1 | 3 | 4 => 200,
+                _ => 30,
+            })
+        },
+    );
+    let prefs = Settings {
+        llm: vec![gateway.config.clone()],
+        ..Default::default()
+    };
+    let cancel = CancellationToken::new();
+    let track = pipeline::Tracker::new(&r, cancel.clone(), move |update| {
+        if update.job.stage == "extract" && update.job.parts == Some((1, 8)) {
+            cancel.cancel();
+        }
+    });
+    let db = Store::open(dir.path().into()).unwrap();
+    db.insert(&r).unwrap();
+    let result = generate(
+        &db,
+        &mut gateway.remote(&SLOTS),
+        &r,
+        &prefs,
+        "meeting_summary",
+        &track,
+        false,
+    )
+    .await;
+    assert!(matches!(result,Err(e) if e == "Cancelled"));
+    assert_eq!(SLOTS.available_permits(), 4);
+    drop(db);
+    let db = Store::open(dir.path().into()).unwrap();
+    let completed = {
+        let history = gateway.requests.lock().unwrap();
+        assert_eq!(history.len(), 4);
+        history[1].clone()
+    };
+    let track = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+    let Output::Generated(note) = generate(
+        &db,
+        &mut gateway.remote(&SLOTS),
+        &r,
+        &prefs,
+        "meeting_summary",
+        &track,
+        true,
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert!(note.body.contains("Marker-08"));
+    let history = gateway.requests.lock().unwrap();
+    assert_eq!(history.iter().filter(|p| **p == completed).count(), 1);
+    assert_eq!(
+        history
+            .iter()
+            .filter(|p| p.starts_with("Extract findings"))
+            .count(),
+        11
+    );
+}
+
+#[tokio::test]
+async fn rate_limit_pauses_queue_then_retries_only_the_affected_batch() {
+    static SLOTS: Semaphore = Semaphore::const_new(4);
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let r = fixture(10);
+    let arrivals = Arc::new(std::sync::Mutex::new(vec![]));
+    let times = arrivals.clone();
+    let gateway = Gateway::delayed(
+        8192,
+        move |_, i| {
+            times.lock().unwrap().push(std::time::Instant::now());
+            (i == 1).then(|| (429, json!({})))
+        },
+        |i| {
+            Duration::from_millis(match i {
+                1 => 80,
+                2..=4 => 150,
+                _ => 50,
+            })
+        },
+    );
+    let prefs = Settings {
+        llm: vec![gateway.config.clone()],
+        ..Default::default()
+    };
+    let waiting = Arc::new(AtomicBool::new(false));
+    let seen = waiting.clone();
+    let track = pipeline::Tracker::new(&r, CancellationToken::new(), move |update| {
+        if update.job.stage == "rate_limit" {
+            seen.store(true, Ordering::Relaxed);
+        }
+    });
+    let Output::Generated(_) = generate(
+        &db,
+        &mut gateway.remote(&SLOTS),
+        &r,
+        &prefs,
+        "meeting_summary",
+        &track,
+        false,
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert!(waiting.load(Ordering::Relaxed));
+    let history = gateway.requests.lock().unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|p| p.starts_with("Extract findings"))
+            .count(),
+        11
+    );
+    assert_eq!(history.iter().filter(|p| **p == history[0]).count(), 2);
+    let times = arrivals.lock().unwrap();
+    assert!(times[4].duration_since(times[0]) >= Duration::from_secs(1));
+    assert!(times[6].duration_since(times[4]) >= Duration::from_millis(50));
+}
+
+#[tokio::test]
+async fn repeated_rate_limit_stops_after_one_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let r = fixture(2);
+    let gateway = Gateway::scripted(|_, _| Some((429, json!({}))));
+    let prefs = Settings {
+        llm: vec![gateway.config.clone()],
+        ..Default::default()
+    };
+    let track = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+    let result = generate(
+        &db,
+        &mut gateway.api(),
+        &r,
+        &prefs,
+        "meeting_summary",
+        &track,
+        false,
+    )
+    .await;
+    assert!(matches!(result,Err(e) if e.contains("429") && e.contains("Resume")));
+    assert_eq!(gateway.requests.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn parallel_limit_recovery_stays_bounded_and_resumes_completed_splits() {
+    static SLOTS: Semaphore = Semaphore::const_new(4);
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let r = fixture(4);
+    let gateway = Gateway::delayed(
+        8192,
+        |text, i| {
+            if text.starts_with("Extract findings") {
+                return Some(limit());
+            }
+            if text.starts_with("Compact mode.") {
+                let (status, mut result) =
+                    answer(format!("Decision {i}: Friday launch confirmed."));
+                result["usage"] = json!({"prompt_tokens":context::tokens(text) * 2});
+                return Some((status, result));
+            }
+            None
+        },
+        |_| Duration::from_millis(25),
+    );
+    let prefs = Settings {
+        llm: vec![gateway.config.clone()],
+        ..Default::default()
+    };
+    let cancel = CancellationToken::new();
+    let track = pipeline::Tracker::new(&r, cancel.clone(), move |update| {
+        if update.job.stage == "extract" && update.job.parts == Some((4, 4)) {
+            cancel.cancel();
+        }
+    });
+    let result = generate(
+        &db,
+        &mut gateway.remote(&SLOTS),
+        &r,
+        &prefs,
+        "meeting_summary",
+        &track,
+        false,
+    )
+    .await;
+    assert!(matches!(result,Err(e) if e.contains("Cancelled")));
+    let completed = gateway.requests.lock().unwrap().len();
+    assert!((8..=20).contains(&completed));
+    assert_eq!(gateway.peak.load(Ordering::Relaxed), 4);
+    let track = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+    let Output::Generated(_) = generate(
+        &db,
+        &mut gateway.remote(&SLOTS),
+        &r,
+        &prefs,
+        "meeting_summary",
+        &track,
+        true,
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    let history = gateway.requests.lock().unwrap();
+    assert_eq!(history.len(), completed + 1);
+    assert!(history.last().unwrap().contains("Start with TITLE:"));
 }

@@ -362,6 +362,22 @@ export function Preferences({
                     ["balanced", t("Balanced", "均衡")],
                     ["detailed", t("Detailed", "详细")],
                   ])}
+                  <p>
+                    {prefs.style === "concise"
+                      ? t(
+                          "A brief overview and up to five key outcomes.",
+                          "简短概述和至多五项主要结论。",
+                        )
+                      : prefs.style === "detailed"
+                        ? t(
+                            "Explore each topic in depth, including alternatives, trade-offs and reasons for decisions.",
+                            "按议题深入梳理备选方案、权衡和决策依据。",
+                          )
+                        : t(
+                            "A short overview, then decisions, owners, dates and open questions by topic.",
+                            "简要概述后，按议题整理决定、负责人、日期和未决问题。",
+                          )}
+                  </p>
                   {select("format", t("Summary format", "摘要格式"), [
                     ["bullets", t("Bullets", "项目列表")],
                     ["paragraphs", t("Paragraphs", "段落")],

@@ -73,6 +73,10 @@ export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
   const speaker = job.speaker_stage && phases[job.speaker_stage]
   const labels: Record<string, string> = {
     compact_note: t("Compressing content", "正在压缩内容"),
+    rate_limit: t(
+      "Waiting for the model’s rate limit to reset",
+      "正在等待模型解除请求频率限制",
+    ),
     retry_note: t("Retrying empty response", "正在重试空白回复"),
     extract: t("Reviewing transcript", "分批阅读转写"),
     merge: t("Consolidating findings", "正在整合要点"),

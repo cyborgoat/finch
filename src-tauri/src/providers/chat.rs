@@ -417,9 +417,20 @@ impl Api {
         )
     }
 
-    pub(super) async fn chat_attempt(
+    async fn chat_attempt(&self, body: Value, emit: &mut impl FnMut(ChatDelta)) -> Result<bool> {
+        let _permit = self.slots.acquire().await.map_err(err)?;
+        let response = self
+            .request(self.llm_request(body))
+            .await
+            .map_err(network_error)?;
+        self.chat_response(response, emit).await
+    }
+
+    // Notes handles rate limiting before handing a streaming reply to the
+    // same decoder. The caller holds the shared permit until decoding ends.
+    pub(super) async fn chat_response(
         &self,
-        body: Value,
+        response: reqwest::Response,
         emit: &mut impl FnMut(ChatDelta),
     ) -> Result<bool> {
         let mut answered = false;
@@ -431,7 +442,7 @@ impl Api {
         };
         let mut content = Content::default();
         let result = self
-            .read_chat(body, |delta| match delta {
+            .read_chat(response, |delta| match delta {
                 ChatDelta::Answer(text) => content.push(text, &mut forward),
                 other => forward(other),
             })
@@ -444,11 +455,12 @@ impl Api {
         result.map(|_| answered)
     }
 
-    async fn read_chat(&self, body: Value, mut emit: impl FnMut(ChatDelta)) -> Result<()> {
-        let _permit = self.slots.acquire().await.map_err(err)?;
+    async fn read_chat(
+        &self,
+        mut response: reqwest::Response,
+        mut emit: impl FnMut(ChatDelta),
+    ) -> Result<()> {
         let anthropic = self.config.protocol == "anthropic";
-        let request = self.llm_request(body);
-        let mut response = self.request(request).await.map_err(network_error)?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
             if status == 413 {

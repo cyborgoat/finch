@@ -44,9 +44,14 @@ export function Templates({
 }) {
   const t = useText()
   const llm = activeProfile(prefs.llm)?.profile
+  const options = {
+    output: prefs.output,
+    style: prefs.style,
+    format: prefs.format,
+  }
   const { data: builtins = [], error } = useQuery({
-    queryKey: ["built-in-templates", prefs.output],
-    queryFn: () => call("built_in_templates", { output: prefs.output }),
+    queryKey: ["built-in-templates", options],
+    queryFn: () => call("built_in_templates", options),
     staleTime: Infinity,
   })
   const [selected, select] = useState("meeting_summary")

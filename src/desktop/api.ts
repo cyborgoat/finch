@@ -44,6 +44,7 @@ export type Job = {
     | "compose"
     | "compact_note"
     | "retry_note"
+    | "rate_limit"
     | "align"
   recovery?: { note_id: string }
   speaker_stage: string | null
@@ -235,7 +236,10 @@ type Commands = {
   ]
   stop_chat: [Id & { request: string }, void]
   settings: [void, Settings]
-  built_in_templates: [{ output: string }, Template[]]
+  built_in_templates: [
+    Pick<Settings, "output" | "style" | "format">,
+    Template[],
+  ]
   save_template: [{ item: Template }, Settings]
   delete_template: [Id, Settings]
   preferences: [{ prefs: Settings }, Settings]
@@ -497,6 +501,8 @@ export function providerMessage(
       "转写、模板或模型设置已更改，请在笔记中重新生成。",
     "Input exceeds the gateway context limit. Check the model context setting or shorten the template.":
       "输入超出网关上下文限制。请检查模型上下文设置或缩短模板。",
+    "Rate limit reached. Resume generation when the gateway allows requests again.":
+      "已达到请求频率限制，请在网关恢复后继续生成。",
     "Provider unavailable. Check the gateway status and resume later.":
       "服务不可用，请检查网关状态，稍后继续生成。",
     "Check model ID, token parameters and gateway compatibility.":

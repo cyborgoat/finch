@@ -1,0 +1,3 @@
+Keep the purpose of the meeting and the context needed to understand each main topic. Connect decisions, next steps and open questions to their topics. Keep explicit owners and dates. Honor later corrections. Omit quotes, timestamps, speaker-by-speaker accounts and minor details.
+
+Start with # Summary and a short overview. Then use a descriptive ## heading for each main topic. Under each heading, explain the context and include the decisions, next steps, owners, dates and open questions supported by the discussion. Combine related points. Skip empty sections and keep brief meetings brief. If the material has no substantive content, write “No substantive discussion was recorded.”

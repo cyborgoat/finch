@@ -30,7 +30,7 @@ pub(super) struct Tracker {
     id: String,
     state: Mutex<State>,
     emit: Box<dyn Fn(Update) + Send + Sync>,
-    cancel: CancellationToken,
+    pub(super) cancel: CancellationToken,
 }
 impl Tracker {
     pub fn new(
@@ -79,7 +79,7 @@ impl Tracker {
                 "extract" => asr * 65 / 100,
                 "merge" => job.progress.max(65 + asr / 5),
                 "compose" if job.progress > 0 || asr > 0 => 85 + asr * 14 / 100,
-                "retry_note" | "compact_note" => job.progress,
+                "retry_note" | "compact_note" | "rate_limit" => job.progress,
                 _ => asr,
             },
         }
@@ -98,14 +98,9 @@ impl Tracker {
             (vec![], false)
         });
     }
-    pub(super) fn retry_note(&self, compact: bool) {
+    pub(super) fn note_activity(&self, stage: &str) {
         self.update(|s| {
-            s.job.stage = if compact {
-                "compact_note"
-            } else {
-                "retry_note"
-            }
-            .into();
+            s.job.stage = stage.into();
             (vec![], false)
         });
     }

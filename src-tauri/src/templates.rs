@@ -27,8 +27,10 @@ macro_rules! builtin {
     };
 }
 
+const SUMMARY: Builtin = builtin!("meeting_summary", "Meeting summary");
+
 const BUILTINS: &[Builtin] = &[
-    builtin!("meeting_summary", "Meeting summary"),
+    SUMMARY,
     builtin!("action_items", "Action items"),
     builtin!("key_decisions", "Key decisions"),
     builtin!("follow_up_email", "Follow-up email"),
@@ -38,7 +40,51 @@ const BUILTINS: &[Builtin] = &[
     builtin!("open_questions", "Open questions"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SummaryStyle {
+    Concise,
+    Balanced,
+    Detailed,
+}
+
+impl SummaryStyle {
+    pub fn for_note(kind: &str, style: &str) -> Option<Self> {
+        (kind == "meeting_summary").then_some(match style {
+            "concise" => Self::Concise,
+            "detailed" => Self::Detailed,
+            _ => Self::Balanced,
+        })
+    }
+
+    fn instructions(self, output: &str, format: &str) -> String {
+        let template = match self {
+            Self::Concise => SUMMARY,
+            Self::Balanced => builtin!("meeting_summary_balanced", ""),
+            Self::Detailed => builtin!("meeting_summary_detailed", ""),
+        };
+        let layout = match (output == "zh", format == "paragraphs") {
+            (true, true) => "概述之后的内容使用连贯段落，不使用列表。",
+            (true, false) => "概述之后的内容使用无序列表。",
+            (false, true) => "After the overview, use prose paragraphs without lists.",
+            (false, false) => "After the overview, use bullet points.",
+        };
+        let brevity = match (self, output == "zh") {
+            (Self::Concise, true) => " 内容很少时，一句话即可，无需凑足句数。",
+            (Self::Concise, false) => " For a very brief discussion, a single sentence is enough.",
+            _ => "",
+        };
+        format!("{} {layout}{brevity}", template.instructions(output))
+    }
+}
+
 impl Builtin {
+    fn body(&self, output: &str, style: &str, format: &str) -> String {
+        match SummaryStyle::for_note(self.id, style) {
+            Some(style) => style.instructions(output, format),
+            None => self.instructions(output).into(),
+        }
+    }
+
     fn instructions(&self, output: &str) -> &'static str {
         if output == "zh" { self.zh } else { self.en }.trim()
     }
@@ -64,14 +110,21 @@ fn with_source(body: &str, output: &str) -> String {
     format!("{body}\n\n{label}\n\n{}", "{{TRANSCRIPT}}")
 }
 
+// Recovery signatures predate style-specific instructions. The old template
+// remains the Concise template and is used only as the stable identity here.
+pub fn summary_identity(output: &str) -> String {
+    with_source(SUMMARY.instructions(output), output)
+        .replace("{{TRANSCRIPT}}", "[transcript evidence]")
+}
+
 #[tauri::command]
-pub fn built_in_templates(output: String) -> Vec<Template> {
+pub fn built_in_templates(output: String, style: String, format: String) -> Vec<Template> {
     BUILTINS
         .iter()
         .map(|item| Template {
             id: item.id.into(),
             name: item.name.into(),
-            body: with_source(item.instructions(&output), &output),
+            body: with_source(&item.body(&output, &style, &format), &output),
         })
         .collect()
 }
@@ -123,15 +176,15 @@ pub fn delete_template(db: State<'_, Store>, id: String) -> Result<Settings> {
     })
 }
 
-fn instructions<'a>(id: &str, prefs: &'a Settings) -> Result<&'a str> {
+fn instructions(id: &str, prefs: &Settings) -> Result<String> {
     if let Some(item) = BUILTINS.iter().find(|item| item.id == id) {
-        return Ok(item.instructions(&prefs.output));
+        return Ok(item.body(&prefs.output, &prefs.style, &prefs.format));
     }
     prefs
         .templates
         .iter()
         .find(|t| t.id == id)
-        .map(|t| t.body.as_str())
+        .map(|t| t.body.clone())
         .ok_or_else(|| "Template unavailable. Choose a template in Notes.".into())
 }
 
@@ -151,12 +204,70 @@ pub fn goal(id: &str, prefs: &Settings) -> Result<String> {
 
 pub fn render(id: &str, prefs: &Settings, transcript: &str) -> Result<String> {
     let body = instructions(id, prefs)?;
-    Ok(with_source(body, &prefs.output).replace("{{TRANSCRIPT}}", transcript))
+    Ok(with_source(&body, &prefs.output).replace("{{TRANSCRIPT}}", transcript))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn summary_preview_tracks_depth_and_format_in_both_languages() {
+        for output in ["en", "zh"] {
+            let zh = output == "zh";
+            let baseline = built_in_templates(output.into(), "balanced".into(), "bullets".into());
+            for style in ["concise", "balanced", "detailed"] {
+                for format in ["bullets", "paragraphs"] {
+                    let prefs = Settings {
+                        output: output.into(),
+                        style: style.into(),
+                        format: format.into(),
+                        ..Default::default()
+                    };
+                    let templates = built_in_templates(output.into(), style.into(), format.into());
+                    for (preview, original) in templates.iter().zip(&baseline) {
+                        assert_eq!(
+                            preview.body,
+                            render(&preview.id, &prefs, "{{TRANSCRIPT}}").unwrap()
+                        );
+                        if preview.id != "meeting_summary" {
+                            assert_eq!(preview.body, original.body);
+                            continue;
+                        }
+                        let body = &preview.body;
+                        assert_eq!(
+                            body.contains(if zh { "至多五" } else { "at most five" }),
+                            style == "concise"
+                        );
+                        assert_eq!(
+                            body.contains(if zh {
+                                "二级标题"
+                            } else {
+                                "descriptive ## heading"
+                            }),
+                            style != "concise"
+                        );
+                        assert_eq!(
+                            body.contains(if zh { "权衡" } else { "trade-offs" }),
+                            style == "detailed"
+                        );
+                        assert_eq!(
+                            body.contains(if zh {
+                                "连贯段落"
+                            } else {
+                                "prose paragraphs"
+                            }),
+                            format == "paragraphs"
+                        );
+                        assert_eq!(
+                            body.contains(if zh { "无序列表" } else { "bullet points" }),
+                            format == "bullets"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn preview_and_generation_use_the_same_instructions() {
@@ -167,7 +278,8 @@ mod tests {
                 output: output.into(),
                 ..Default::default()
             };
-            let items = built_in_templates(output.into());
+            let items =
+                built_in_templates(output.into(), prefs.style.clone(), prefs.format.clone());
             assert_eq!(items.len(), 8);
             for item in items {
                 assert_eq!(item.body.matches("{{TRANSCRIPT}}").count(), 1);

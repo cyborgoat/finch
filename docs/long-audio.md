@@ -24,7 +24,7 @@ Choose **Fast** for an early preview. It includes silence and looks for quiet cu
 
 ## Cancel and retry
 
-Finch permits one active job per recording. Across recordings, it allows up to four remote speech requests and one loopback speech request at a time. It retries connection failures and HTTP 429, 500, 502, 503 and 504 responses up to twice. Rate limiting reduces concurrency for that job. A numeric `Retry-After` longer than 60 seconds ends the attempt.
+Finch permits one active job per recording. Transcription shares four remote request slots and one loopback slot with Chat and note generation across recordings. For transcription, Finch retries connection failures and HTTP 429, 500, 502, 503 and 504 responses up to twice. Rate limiting reduces concurrency for that job. A numeric `Retry-After` longer than 60 seconds ends the attempt.
 
 **Cancel** stops new uploads. The provider may still bill received requests, and a native speaker pass already in progress may finish locally. After an interruption or failure, start transcription again with the same profile to reuse matching completed parts. Finch checks the audio, profile ID, model, endpoint, format, mode, transcript language, local labeling and part boundaries. Changing these can require new requests.
 
@@ -34,12 +34,15 @@ See [connection troubleshooting](quickstart.md#troubleshoot-a-connection) and [m
 
 ## Generate notes from a long meeting
 
-Choose **Generate note** after transcription finishes. Short transcripts can fit one request. For longer meetings, Finch reviews the transcript in order, consolidates findings and writes the note. Finch filters out repetition, greetings and incidental dialogue. Large meeting summaries use the same condensed findings for a brief overview and up to five outcome bullets. Use Chat to look up specific details. The requested template and response language apply throughout. Each model request may be billed.
+Choose **Generate note** after transcription finishes. Short transcripts can fit one request. For longer meetings, Finch reviews batches in parallel, puts the findings in transcript order and consolidates them before writing the note. Finch filters out repetition, greetings and incidental dialogue. For meeting summaries, [Summary style](features.md) controls how much context Finch keeps at each step. Detailed can use more tokens during review. Each style plans one final writing request, even for long meetings. If the findings exceed the available space, Finch condenses them first. Small model limits can reduce detail. Use Chat to look up specific details. The requested template and response language apply throughout. Each model request may be billed.
+
+Remote models can process up to four batches at once during review and consolidation. Loopback models process one at a time. The progress count includes all completed batches, even if an earlier batch is still running.
 
 - **Resume generation** reuses completed steps after a cancellation, interruption or failure. Generating the same template also checks for matching work. Keep the transcript, model profile and template unchanged to reuse it.
 - **Retry final summary** or **Retry final note** resumes writing from saved findings. A recovery draft remains available in Notes if the final writing stage failed after a multi-batch review.
-- Finch checks the space available for each request. When the gateway rejects the input size, reasoning uses up the reply, or an answer is cut off, Finch splits or shortens the affected material and continues. Each original batch or writing section allows up to four additional requests. A plain empty answer can trigger one streaming retry per job.
+- Finch checks the space available for each request. When the gateway rejects the input size, reasoning uses up the reply, or an answer is cut off, Finch splits or shortens the affected material and continues. Each original batch and the final writing step allow up to four additional requests for recovery. A plain empty answer can trigger one streaming retry per job.
 - **Reduced coverage** means Finch selected transcript excerpts locally for some passages. These may remain in the original language. Review the transcript for exact wording and attribution.
 - If size limits persist during final writing, Finch saves a **Condensed summary** from available findings. **Refine summary** uses the saved findings to write a new note. You can switch models first. After changing the transcript, template or writing preferences, generate a fresh note instead.
-- Refusals, outages, rate limits and invalid credentials stop generation. Check the model and step shown in the error before resuming.
+- If the gateway rate-limits a request (HTTP 429), Finch pauses new requests for that note and waits for the gateway’s `Retry-After` interval, or two seconds if none is given. It reduces concurrency and retries the affected batch once if its request budget allows.
+- Repeated rate limits on the same batch, refusals, outages and invalid credentials stop generation. Check the model and step shown in the error before resuming.
 - The app saves completed work locally. An unavailable speech or language service must be restored before the affected step can finish. Review decisions, dates and assignments against the transcript.

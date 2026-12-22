@@ -60,9 +60,19 @@ AI notes require a transcript. Review the active language model profile before s
 
 Choose **Settings → Notes → Note language** to request English or Simplified Chinese. The eight built-in template previews follow this setting independently of the interface and transcript languages. Finch requests the same language throughout review and writing. If a model answers in another language, Finch keeps that response without a translation request. Existing notes stay unchanged.
 
-**Meeting summary** gives a short overview of the main themes, decisions, next steps and unresolved questions. Names and dates appear when they clarify commitments. For exact wording, individual speakers or playback timestamps, ask in **Chat**. Other templates keep their own goals and formats.
+Choose **Settings → Notes → Summary style** to control how much detail Finch keeps when reviewing a transcript and writing a **Meeting summary**.
+
+| Style | What to expect |
+|---|---|
+| Concise | A brief overview and up to five key outcomes. |
+| Balanced (default) | A short overview and sections by topic covering context, decisions, next steps, owners, dates and open questions. |
+| Detailed | Topic sections that also cover supporting evidence, alternatives, trade-offs, risks and the reasons given for decisions. |
+
+**Summary format** controls whether the material after the overview appears as bullets or paragraphs. The meeting summary preview reflects your style, format and note language. These preferences apply to new summaries. Other templates keep their own structure. For exact wording, individual speakers or playback timestamps, ask in **Chat**.
 
 **Action items** requests one checklist of outstanding commitments and agreed follow-ups. It excludes workshop exercises, examples, and work already completed or cancelled. Owners and due dates appear only when stated. If nothing remains open, the template asks for a short message saying so.
+
+For long recordings, Finch can review and consolidate up to four batches at a time on remote models. It keeps the findings in transcript order. If the gateway rate-limits a request, Finch shows a waiting message and slows down for the rest of that note.
 
 Finch automatically splits or shortens material during review, consolidation and writing when a request reaches the model’s limits. Each additional request may be billed. A **Reduced coverage** label means Finch used selected transcript excerpts for some material. Check important details against the transcript.
 
