@@ -4,6 +4,8 @@ Choose **Transcribe** or **Save & transcribe** to get text and speaker labels to
 
 Play turns, filter by speaker or click a name to rename that speaker throughout the recording. [Enroll a personal voiceprint](voiceprint-profiles.md) to label your own turns.
 
+On long recordings, Finch analyzes 15 minutes at a time. It uses overlapping audio at the boundaries and compares voice samples across windows. A short or ambiguous sample can receive a new speaker number. Review names before relying on attributions.
+
 ## How Finch assigns text
 
 **Fast** runs the speech API and local detection together. Text appears in recording order. If the speaker pass finishes later, Finch updates the preview with speaker labels.

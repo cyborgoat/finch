@@ -33,6 +33,10 @@ export function Capture({
   busyChanged: (v: boolean) => void
 }) {
   const t = useText()
+  const [limits, setLimits] = useState<[number, number]>()
+  useEffect(() => {
+    void call("media_limits").then(setLimits).catch(report)
+  }, [])
   const speech = activeProfile(prefs.speech)?.profile
   const warning = speech && connectionWarning(speech, t)
   const [microphone, setMicrophone] = useState(true),
@@ -127,7 +131,7 @@ export function Capture({
             update(status)
             if (!status.paused)
               level((history) => [...history.slice(-63), status.peak])
-            if (status.elapsed >= 7200) autoStop()
+            if (limits && status.elapsed >= limits[0]) autoStop()
           })
           .catch((e) => {
             if (live) {
@@ -141,7 +145,7 @@ export function Capture({
       live = false
       clearInterval(tick)
     }
-  }, [active, disabled, update])
+  }, [active, disabled, update, limits])
   async function minimize() {
     if (!active || disabled || stopping.current) return
     setAction("record")
@@ -336,8 +340,14 @@ export function Capture({
                   {t("Choose an audio file", "选择音频文件")}
                 </button>
                 <p>
-                  WAV, MP3, M4A, WebM, OGG, FLAC · 500 MB ·{" "}
-                  {t("2 hours", "2 小时")}
+                  WAV, MP3, M4A, WebM, OGG, FLAC
+                  {limits && (
+                    <>
+                      {" "}
+                      · {limits[1] / 1024 ** 3} GiB · {limits[0] / 3600}{" "}
+                      {t("hours", "小时")}
+                    </>
+                  )}
                 </p>
               </>
             ) : active ? (

@@ -34,7 +34,7 @@ fn tools(anthropic: bool) -> Value {
         ),
         (
             "read_focus",
-            "Read the current note, selection, draft or segment.",
+            "Read the current note, draft or segment.",
             json!({}),
             vec![],
         ),
@@ -536,13 +536,13 @@ mod tests {
         assert!(!l.can_replace_focus(first["items"].as_array().unwrap()));
         let draft = Library::new(
             &r,
-            sources(&r, Some(Focus::Selection("private".into())), Scope::Focus).unwrap(),
+            sources(&r, Some(Focus::Draft("private".into())), Scope::Focus).unwrap(),
             &[],
             2048,
         );
         assert!(!draft.metadata.to_string().contains("private"));
         let focus = draft.read("read_focus", &json!({})).unwrap();
-        assert_eq!(focus["items"][0]["focus"]["selection"], "private");
+        assert_eq!(focus["items"][0]["focus"]["draft"], "private");
         assert!(draft.can_replace_focus(focus["items"].as_array().unwrap()));
         assert!(context::tokens(&first.to_string()) < 2048);
         assert_eq!(
@@ -792,37 +792,132 @@ mod tests {
         r
     }
 
-    async fn generate_note(api: &Api, r: &Recording) -> Result<Output> {
+    async fn generate_note(api: &mut Api, r: &Recording) -> Result<Output> {
         let tracker = pipeline::Tracker::new(r, CancellationToken::new(), |_| {});
-        review::generate(api, r, &Settings::default(), "meeting_summary", &tracker).await
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().to_owned()).unwrap();
+        notes::generate(
+            &db,
+            api,
+            r,
+            &Settings::default(),
+            "meeting_summary",
+            &tracker,
+            false,
+        )
+        .await
     }
 
     #[tokio::test]
-    async fn note_retries_reasoning_only_final_and_never_partial_or_filtered_text() {
-        let r = note_recording(1);
-        let empty = json!({"choices":[{"message":{"content":null,"reasoning_content":"private"},"finish_reason":"length"}]});
-        let (api, handle) = mock(
+    async fn note_language_survives_compaction_without_a_correction_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        let r = note_recording(2);
+        let tracker = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+        let prefs = Settings {
+            output: "zh".into(),
+            language: "en".into(),
+            ..Default::default()
+        };
+        let (mut api, handle) = mock(
             "openai",
-            vec![(200, empty), reply("TITLE: Plan\nShip Friday.", false)],
+            vec![
+                reply("[!] Mei will send feedback.", false),
+                reply("\\[!] Due Friday.", false),
+                (
+                    200,
+                    json!({"choices":[{"message":{"content":"fragment"},"finish_reason":"length"}]}),
+                ),
+                reply(
+                    "TITLE: Feedback\n# Action Items\n## Tasks\n* [ ] \\[!] Send feedback.",
+                    false,
+                ),
+            ],
         );
-        let Output::Generated(note) = generate_note(&api, &r).await.unwrap() else {
+        let Output::Generated(note) =
+            notes::generate(&db, &mut api, &r, &prefs, "action_items", &tracker, false)
+                .await
+                .unwrap()
+        else {
             panic!()
         };
-        assert_eq!(note.body, "Ship Friday.");
-        let requests = handle.join().unwrap();
-        assert_eq!(requests[1]["stream"], true);
-        assert_eq!(requests[0]["messages"], requests[1]["messages"]);
-        for (reason, text) in [("length", "partial"), ("content_filter", "")] {
-            let (api, handle) = mock(
+        assert_eq!(note.body, "# Action Items\n\n- [ ] Send feedback.");
+        let history = handle.join().unwrap();
+        assert_eq!(history.len(), 4);
+        for (i, call) in history.iter().enumerate() {
+            let prompt = call["messages"][0]["content"].as_str().unwrap();
+            assert!(prompt.contains("简体中文") && !prompt.contains("[!]"));
+            assert_eq!(prompt.contains("# 行动事项"), i >= 2);
+            assert_eq!(prompt.contains("精简模式"), i == 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn note_compacts_output_limits_but_never_retries_filtered_text() {
+        let r = note_recording(1);
+        for content in [Value::Null, json!("cut off ...")] {
+            let limited = json!({"choices":[{"message":{"content":content,"reasoning_content":"private"},"finish_reason":"length"}]});
+            let (mut api, handle) = mock(
                 "openai",
-                vec![(
-                    200,
-                    json!({"choices":[{"message":{"content":text},"finish_reason":reason}]}),
-                )],
+                vec![(200, limited), reply("TITLE: Plan\nShip Friday.", false)],
             );
-            let result = generate_note(&api, &r).await;
-            assert!(matches!(result,Err(e) if e == LIMIT || e == INTERRUPTED));
-            assert_eq!(handle.join().unwrap().len(), 1);
+            let Output::Generated(note) = generate_note(&mut api, &r).await.unwrap() else {
+                panic!()
+            };
+            assert_eq!(note.body, "Ship Friday.");
+            let requests = handle.join().unwrap();
+            assert_eq!(requests[1]["stream"] == true, content.is_null());
+            let compact = requests[1]["messages"][0]["content"].as_str().unwrap();
+            assert!(compact.starts_with("Compact mode.") && compact.contains("Raw turn 1:"));
+            assert!(!compact.contains("cut off") && !compact.contains("private"));
+        }
+        let (mut api, handle) = mock(
+            "openai",
+            vec![(
+                200,
+                json!({"choices":[{"message":{"content":""},"finish_reason":"content_filter"}]}),
+            )],
+        );
+        assert!(matches!(generate_note(&mut api,&r).await, Err(e) if e.contains(INTERRUPTED)));
+        assert_eq!(handle.join().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn compact_final_keeps_all_findings_and_stops_after_one_attempt() {
+        let r = note_recording(10);
+        for success in [true, false] {
+            let mut responses: Vec<_> = (1..=10)
+                .map(|i| reply(&format!("Decision {i}. {}", "detail ".repeat(58)), false))
+                .collect();
+            let limited = (
+                200,
+                json!({"choices":[{"message":{"content":"unfinished fragment"},"finish_reason":"length"}]}),
+            );
+            responses.push(limited.clone());
+            responses.push(if success {
+                reply("TITLE: Launch\nShip Friday.", false)
+            } else {
+                limited
+            });
+            let (mut api, handle) = mock("openai", responses);
+            api.config.max_output_tokens = std::num::NonZeroU32::new(512);
+            match generate_note(&mut api, &r).await.unwrap() {
+                Output::Generated(n) => assert!(success && n.body == "Ship Friday."),
+                Output::Recovered(n, _, e) => assert!(
+                    !success && n.body.contains("Decision 10.") && e.contains("compact response")
+                ),
+                _ => panic!(),
+            }
+            let calls = handle.join().unwrap();
+            assert_eq!(calls.len(), 12);
+            let compact = calls[11]["messages"][0]["content"].as_str().unwrap();
+            assert!(compact.starts_with("Compact mode."));
+            for i in 1..=10 {
+                assert!(compact.contains(&format!("Decision {i}.")));
+            }
+            assert!(!compact.contains("Raw turn") && !compact.contains("unfinished fragment"));
+            assert!(compact.len() < calls[10]["messages"][0]["content"].as_str().unwrap().len());
+            assert_eq!(calls[11]["max_completion_tokens"], 512);
         }
     }
 
@@ -839,8 +934,8 @@ mod tests {
                 (200, json!({"choices":[{"message":{"content":null,"reasoning_content":"private"},"finish_reason":"stop"}]})),
             );
             responses.push(reply(" ", false));
-            let (api, handle) = mock("openai", responses);
-            let Output::Recovered(note, recovery, _) = generate_note(&api, &r).await.unwrap()
+            let (mut api, handle) = mock("openai", responses);
+            let Output::Recovered(note, recovery, _) = generate_note(&mut api, &r).await.unwrap()
             else {
                 panic!()
             };
@@ -862,11 +957,12 @@ mod tests {
             r.job.as_mut().unwrap().status = "failed".into();
             let mut saved: Recording = serde_json::from_value(json!(r)).unwrap();
             let validate = |r: &Recording| {
-                review::validate_recovery(r, &Settings::default(), "meeting_summary", &id)
+                notes::validate_recovery(r, &Settings::default(), "meeting_summary", &id)
             };
             assert!(validate(&saved).is_ok());
-            let (api, handle) = mock("openai", vec![reply("TITLE: Result\nFinal summary", false)]);
-            let Output::Generated(note) = generate_note(&api, &saved).await.unwrap() else {
+            let (mut api, handle) =
+                mock("openai", vec![reply("TITLE: Result\nFinal summary", false)]);
+            let Output::Generated(note) = generate_note(&mut api, &saved).await.unwrap() else {
                 panic!()
             };
             assert_eq!(note.body, "Final summary");
@@ -877,7 +973,7 @@ mod tests {
             assert!(!prompt.contains("apple") && !prompt.contains("private"));
             let mut changed = Settings::default();
             changed.style = "detailed".into();
-            assert!(review::validate_recovery(&saved, &changed, "meeting_summary", &id).is_err());
+            assert!(notes::validate_recovery(&saved, &changed, "meeting_summary", &id).is_err());
             saved.notes[0].body.push('!');
             assert!(validate(&saved).is_err());
             saved.notes[0].body.pop();

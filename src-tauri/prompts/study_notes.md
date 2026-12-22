@@ -1,7 +1,3 @@
-Turn the discussion into study notes. Start with a one-paragraph overview. Define key terms in plain language, pair each major idea with an example from the conversation and flag unresolved points. Finish with up to five review questions and a separate answer key based on the discussion.
+Explain the central ideas, key terms and unresolved points in plain language. Use examples only from the discussion. Focus on what a learner needs to remember.
 
-Use only facts from the transcript. Do not invent names, quotes, owners or deadlines. Return Markdown only. Begin with TITLE: followed by a specific title of 3–6 English words (max 48 characters) or up to 14 Chinese characters.
-
-Transcript:
-
-{{TRANSCRIPT}}
+Start with # Study Notes and a brief overview. Use ## Key Concepts for short definitions. Add up to five numbered questions under ## Review Questions and matching answers under ## Answer Key. Skip unsupported sections. If empty, write “No study material was discussed.”

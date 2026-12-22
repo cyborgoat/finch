@@ -522,7 +522,6 @@ main {
 }
 .entryButton > span:first-child,
 .heading h1,
-.job > span:not(.taskProgress),
 .taskLabel,
 .taskDetail {
   overflow: hidden;
@@ -880,6 +879,8 @@ main {
   scroll-padding: 12px;
 }
 .turns article {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 76px;
   display: flex;
   border-left: 3px solid transparent;
   align-items: flex-start;
@@ -1344,6 +1345,12 @@ input.noteTitle:hover {
   font-size: 13px;
   color: var(--accent);
   font-variant-numeric: tabular-nums;
+}
+.job > span:not(.taskProgress) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 8em;
+  overflow-y: auto;
 }
 .job .taskProgress {
   flex: 1;

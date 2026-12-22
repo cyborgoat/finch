@@ -9,57 +9,69 @@ pub struct Template {
     body: String,
 }
 
-const BUILTINS: &[(&str, &str, &str)] = &[
-    (
-        "meeting_summary",
-        "Meeting summary",
-        include_str!("../prompts/meeting_summary.md"),
-    ),
-    (
-        "action_items",
-        "Action items",
-        include_str!("../prompts/action_items.md"),
-    ),
-    (
-        "key_decisions",
-        "Key decisions",
-        include_str!("../prompts/key_decisions.md"),
-    ),
-    (
-        "follow_up_email",
-        "Follow-up email",
-        include_str!("../prompts/follow_up_email.md"),
-    ),
-    (
-        "project_update",
-        "Project update",
-        include_str!("../prompts/project_update.md"),
-    ),
-    (
-        "interview",
-        "Interview insights",
-        include_str!("../prompts/interview.md"),
-    ),
-    (
-        "study_notes",
-        "Study notes",
-        include_str!("../prompts/study_notes.md"),
-    ),
-    (
-        "open_questions",
-        "Open questions",
-        include_str!("../prompts/open_questions.md"),
-    ),
+struct Builtin {
+    id: &'static str,
+    name: &'static str,
+    en: &'static str,
+    zh: &'static str,
+}
+
+macro_rules! builtin {
+    ($id:literal, $name:literal) => {
+        Builtin {
+            id: $id,
+            name: $name,
+            en: include_str!(concat!("../prompts/", $id, ".md")),
+            zh: include_str!(concat!("../prompts/zh/", $id, ".md")),
+        }
+    };
+}
+
+const BUILTINS: &[Builtin] = &[
+    builtin!("meeting_summary", "Meeting summary"),
+    builtin!("action_items", "Action items"),
+    builtin!("key_decisions", "Key decisions"),
+    builtin!("follow_up_email", "Follow-up email"),
+    builtin!("project_update", "Project update"),
+    builtin!("interview", "Interview insights"),
+    builtin!("study_notes", "Study notes"),
+    builtin!("open_questions", "Open questions"),
 ];
 
+impl Builtin {
+    fn instructions(&self, output: &str) -> &'static str {
+        if output == "zh" { self.zh } else { self.en }.trim()
+    }
+}
+
+pub fn language_rule(output: &str) -> &'static str {
+    if output == "zh" {
+        "无论输入或模板使用什么语言，标题、标签和全部正文均使用简体中文。保留专有名词。"
+    } else {
+        "Write in English throughout, including titles, headings and labels, regardless of input or template language. Preserve proper names."
+    }
+}
+
+fn with_source(body: &str, output: &str) -> String {
+    if body.contains("{{TRANSCRIPT}}") {
+        return body.into();
+    }
+    let label = if output == "zh" {
+        "材料："
+    } else {
+        "Transcript:"
+    };
+    format!("{body}\n\n{label}\n\n{}", "{{TRANSCRIPT}}")
+}
+
 #[tauri::command]
-pub fn built_in_templates() -> Vec<Template> {
+pub fn built_in_templates(output: String) -> Vec<Template> {
     BUILTINS
         .iter()
-        .map(|&(id, name, body)| Template {
-            id: id.into(),
-            name: name.into(),
-            body: body.trim().into(),
+        .map(|item| Template {
+            id: item.id.into(),
+            name: item.name.into(),
+            body: with_source(item.instructions(&output), &output),
         })
         .collect()
 }
@@ -79,7 +91,7 @@ fn save(db: &Store, mut item: Template) -> Result<Settings> {
             .templates
             .iter()
             .any(|t| t.id != item.id && t.name.to_lowercase() == name)
-            || BUILTINS.iter().any(|(_, n, _)| n.to_lowercase() == name)
+            || BUILTINS.iter().any(|t| t.name.to_lowercase() == name)
         {
             return Err("Choose a different template name.".into());
         }
@@ -111,22 +123,35 @@ pub fn delete_template(db: State<'_, Store>, id: String) -> Result<Settings> {
     })
 }
 
-pub fn render(id: &str, prefs: &Settings, transcript: &str) -> Result<String> {
-    if let Some((_, _, body)) = BUILTINS.iter().find(|(key, _, _)| *key == id) {
-        return Ok(body.replace("{{TRANSCRIPT}}", transcript));
+fn instructions<'a>(id: &str, prefs: &'a Settings) -> Result<&'a str> {
+    if let Some(item) = BUILTINS.iter().find(|item| item.id == id) {
+        return Ok(item.instructions(&prefs.output));
     }
-    let template = prefs
+    prefs
         .templates
         .iter()
         .find(|t| t.id == id)
-        .ok_or("Template unavailable. Choose a template in Notes.")?;
-    let body = &template.body;
-    let prompt = if body.contains("{{TRANSCRIPT}}") {
-        body.replace("{{TRANSCRIPT}}", transcript)
-    } else {
-        format!("{body}\n\nTranscript:\n\n{transcript}")
-    };
-    Ok(format!("Return Markdown with a topic-specific first line in the form TITLE: <title>. Use 3–6 English words (max 48 characters) or up to 14 Chinese characters for the title. Use only facts supported by the transcript.\n\n{prompt}"))
+        .map(|t| t.body.as_str())
+        .ok_or_else(|| "Template unavailable. Choose a template in Notes.".into())
+}
+
+// The first paragraph of each built-in describes what to retain. Layout
+// belongs to the final writer, never to individual transcript batches.
+pub fn goal(id: &str, prefs: &Settings) -> Result<String> {
+    let body = instructions(id, prefs)?;
+    if BUILTINS.iter().any(|item| item.id == id) {
+        return Ok(body
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" "));
+    }
+    Ok(body.replace("{{TRANSCRIPT}}", ""))
+}
+
+pub fn render(id: &str, prefs: &Settings, transcript: &str) -> Result<String> {
+    let body = instructions(id, prefs)?;
+    Ok(with_source(body, &prefs.output).replace("{{TRANSCRIPT}}", transcript))
 }
 
 #[cfg(test)]
@@ -137,14 +162,26 @@ mod tests {
     fn preview_and_generation_use_the_same_instructions() {
         let dir = tempfile::tempdir().unwrap();
         let db = Store::open(dir.path().into()).unwrap();
-        for item in built_in_templates() {
-            assert_eq!(item.body.matches("{{TRANSCRIPT}}").count(), 1);
-            assert_eq!(
-                render(&item.id, &db.settings().unwrap(), "test")
-                    .unwrap()
-                    .trim(),
-                item.body.replace("{{TRANSCRIPT}}", "test")
-            );
+        for output in ["en", "zh"] {
+            let prefs = Settings {
+                output: output.into(),
+                ..Default::default()
+            };
+            let items = built_in_templates(output.into());
+            assert_eq!(items.len(), 8);
+            for item in items {
+                assert_eq!(item.body.matches("{{TRANSCRIPT}}").count(), 1);
+                assert_eq!(
+                    render(&item.id, &prefs, "test").unwrap(),
+                    item.body.replace("{{TRANSCRIPT}}", "test")
+                );
+                let goal = goal(&item.id, &prefs).unwrap();
+                assert!(item.body.starts_with(&goal) && !goal.contains('#'));
+                assert!(item.body.contains("# "));
+                assert_eq!(item.body.contains("Transcript:"), output == "en");
+                assert_eq!(item.body.contains("材料："), output == "zh");
+                assert!(!item.body.contains("[!]"));
+            }
         }
         let prefs = save(
             &db,

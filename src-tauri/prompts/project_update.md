@@ -1,7 +1,3 @@
-Write a project update for a teammate who missed the meeting. Start with the most important change. Organize the rest under Progress, Blockers and Next milestones. For each blocker, include the owner and request for help when stated. Distinguish completed work from proposals and keep dates as spoken.
+Report the most important project change, progress, blockers and next milestones. Distinguish completed work from proposals. Include dates, responsibility and requests for help only when stated.
 
-Use only facts from the transcript. Do not invent names, quotes, owners or deadlines. Return Markdown only. Begin with TITLE: followed by a specific title of 3–6 English words (max 48 characters) or up to 14 Chinese characters.
-
-Transcript:
-
-{{TRANSCRIPT}}
+Start with # Project Update and one sentence about the main change. Use brief bullets under ## Progress, ## Blockers and ## Next Milestones. Skip empty sections. If none apply, write “No project updates were reported.”

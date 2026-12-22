@@ -236,14 +236,12 @@ export function useChats(id: string, updated: number) {
           delete drafts[source]
           drafts[target] = remaining
           // Retain only the request context for retry. Full snapshots are for edit reviews.
-          const { scope, note, row, segment, selection, recap, explicitFocus } =
-            origin
+          const { scope, note, row, segment, recap, explicitFocus } = origin
           const context = {
             scope,
             note,
             row,
             segment,
-            selection,
             recap,
             explicitFocus,
           }

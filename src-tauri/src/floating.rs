@@ -103,7 +103,7 @@ async fn control(
                     return Ok(false);
                 }
                 let status = meter(rec.clone())?;
-                if status.elapsed >= 7200. {
+                if status.elapsed >= crate::media::MAX_SECONDS as f64 {
                     return Ok(true);
                 }
                 panel.emit_to("recorder", "recorder-time", status).map_err(err)?;

@@ -81,7 +81,6 @@ export type TranscriptTarget = { row: number } | { at: number }
 
 export function Transcript({
   side,
-  recap,
   reveal,
   preview,
   r,
@@ -94,7 +93,6 @@ export function Transcript({
   speakers,
 }: {
   side: SideEditor
-  recap: () => void
   reveal?: TranscriptTarget
   preview?: Segment[]
   r: RecordingData
@@ -261,29 +259,19 @@ export function Transcript({
         </h2>
         <div className="row">
           {!partial && r.side_notes.length > 0 && (
-            <>
-              <button
-                className={"plain" + (annotated ? " active" : "")}
-                aria-pressed={annotated}
-                title={t("Show only side notes", "仅显示旁注")}
-                onClick={() => {
-                  showNotes(!annotated)
-                  only(undefined)
-                  setFollow(false)
-                }}
-              >
-                <StickyNote />
-                {t("Side notes", "旁注")} · {r.side_notes.length}
-              </button>
-              {annotated && (
-                <Icon
-                  label={t("Create cited recap", "生成带引用的回顾")}
-                  onClick={recap}
-                >
-                  {t("Recap", "回顾")}
-                </Icon>
-              )}
-            </>
+            <button
+              className={"plain" + (annotated ? " active" : "")}
+              aria-pressed={annotated}
+              title={t("Show only side notes", "仅显示旁注")}
+              onClick={() => {
+                showNotes(!annotated)
+                only(undefined)
+                setFollow(false)
+              }}
+            >
+              <StickyNote />
+              {t("Side notes", "旁注")} · {r.side_notes.length}
+            </button>
           )}
           {canFind && (
             <button

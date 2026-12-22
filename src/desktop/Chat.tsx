@@ -1,7 +1,7 @@
 import type { Assistant } from "./Assistant"
 import { ChangeReview } from "./ChangeReview"
-import { proposals, sameNote } from "./proposals"
-import { useLayoutEffect, useRef, useState } from "react"
+import { proposals, sameNote, type Intent } from "./proposals"
+import { useRef, useState } from "react"
 import {
   ArrowDown,
   X,
@@ -374,24 +374,19 @@ export default function Chat({
     !!r.side_notes.length ||
     !!target ||
     row !== undefined
-  // Consume external Ask actions once the recording's active tab is known.
-  useLayoutEffect(() => {
-    if (!assistant.intent || chat.initializing) return
-    chat.edit({ intent: assistant.intent })
-    assistant.clear()
+  function attach(next: Intent) {
+    chat.edit({ intent: next })
     input.current?.focus()
-  }, [assistant, chat])
+  }
   const contextLabel =
     row !== undefined
       ? t("Segment · ", "片段 · ") +
         clock(r.transcript.segments[row]?.start ?? 0)
       : intent?.recap
         ? t("Cited recap", "引用回顾")
-        : intent?.selection
-          ? t("Selected text", "所选文字")
-          : intent?.note
-            ? t("Current note including draft", "当前笔记及草稿")
-            : undefined
+        : intent?.note
+          ? t("Current note including draft", "当前笔记及草稿")
+          : undefined
   const scopes: Partial<Record<ChatScope, string>> = {
     all: t("Sources", "来源"),
   }
@@ -404,9 +399,7 @@ export default function Chat({
     scopes.focus =
       row !== undefined
         ? t("This segment and its side note", "仅此片段及其旁注")
-        : intent?.selection
-          ? t("Selected text only", "仅选区")
-          : t("Current note only", "仅当前笔记")
+        : t("Current note only", "仅当前笔记")
   }
   const scope: ChatScope = scopes[chat.scope] ? chat.scope : "all"
   const sourceActions = (
@@ -611,7 +604,6 @@ export default function Chat({
                 <div>
                   <strong>{contextLabel}</strong>{" "}
                   {intent.prompt ||
-                    intent.selection?.slice(0, 100) ||
                     target?.title ||
                     r.transcript.segments[row ?? -1]?.text}
                 </div>
@@ -625,14 +617,14 @@ export default function Chat({
             ) : (
               <>
                 {focused && (
-                  <button onClick={() => assistant.ask({ note: focused })}>
+                  <button onClick={() => attach({ note: focused })}>
                     {t("Edit current note", "编辑当前笔记")}
                   </button>
                 )}
                 {ready && (
                   <button
                     onClick={() =>
-                      assistant.ask({
+                      attach({
                         prompt: t(
                           "Create a new note from this recording.",
                           "根据本录音新建笔记。",
@@ -644,7 +636,17 @@ export default function Chat({
                   </button>
                 )}
                 {!!r.side_notes.length && (
-                  <button onClick={assistant.recap}>
+                  <button
+                    onClick={() =>
+                      attach({
+                        recap: true,
+                        prompt: t(
+                          "Create a new cited recap note from my side notes and related segments. Cite decisions, tasks, owners and open questions.",
+                          "根据旁注与相关片段创建带引用的回顾笔记。为决策、任务、负责人和待解决问题逐条标明来源。",
+                        ),
+                      })
+                    }
+                  >
                     {t("Recap", "回顾")}
                   </button>
                 )}

@@ -1,7 +1,3 @@
-Find questions that were still unresolved at the end of the conversation. Exclude questions answered later. For each open question, explain why it matters, what information is missing and who agreed to follow up, if anyone. Separate dependencies from decisions still needed. If all questions were resolved, say so.
+Keep only questions still unresolved at the end. Drop rhetorical questions, exercises and questions answered later. Include what is missing and who agreed to follow up only when supported.
 
-Use only facts from the transcript. Do not invent names, quotes, owners or deadlines. Return Markdown only. Begin with TITLE: followed by a specific title of 3–6 English words (max 48 characters) or up to 14 Chinese characters.
-
-Transcript:
-
-{{TRANSCRIPT}}
+Start with # Open Questions. Give each question one bullet with a brief explanation of what remains unresolved. If none remain, write “No questions remain open.”

@@ -82,9 +82,9 @@ In **Settings → Language models**, Finch defaults to OpenAI Chat Completions a
 
 New language profiles use **Auto** for **Context window (tokens)**, **Max output tokens** and **Thinking effort**. To change these, select **Edit** and expand **Advanced settings** below the API key and privacy notice. Select **Reset to Auto** and **Save changes** to restore all three defaults. Finch checks for missing limits on first use. **Test connection** checks immediately and shows available limits. Save changes to keep those values.
 
-Auto uses the full detected context window, including sizes above 262,144 tokens. When the limit is unknown, Finch estimates a 262,144-token budget. This does not change your server configuration. For local models, check [Ollama context settings](local-ollama.md#optional-longer-context-for-notes-and-chat).
+Auto uses the full detected context window, including sizes above 262,144 tokens. When the limit is unknown, Chat estimates 262,144 tokens and AI notes use a conservative 8,192-token window. This does not change your server configuration. For local models, check [Ollama context settings](local-ollama.md#optional-longer-context-for-notes-and-chat).
 
-For Chat and AI notes, Auto uses the reported maximum output that fits after input. If the server does not publish a maximum, OpenAI-compatible servers choose the reply limit and Anthropic Messages uses a fallback of 4,096 tokens. Set a smaller ceiling to control cost or enter a custom limit if your provider's default cuts replies short. Internal tool selection and intermediate summaries use smaller budgets.
+For Chat, Auto uses the reported maximum output that fits after input. If the server does not publish a maximum, OpenAI-compatible servers choose the reply limit and Anthropic Messages uses a fallback of 4,096 tokens. Set a smaller ceiling to control cost or enter a custom limit if your provider's default cuts replies short. AI notes budget output separately for each step, allowing up to half the window or 8,192 tokens initially. An empty-answer retry can use spare context up to 16,384 tokens. Explicit and reported ceilings still apply.
 
 **Thinking effort** leaves reasoning up to the model by default. Select **Low**, **Medium** or **High** only when supported by your model and gateway. Thinking can use part of the reply budget.
 

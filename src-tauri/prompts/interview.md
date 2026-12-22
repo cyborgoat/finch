@@ -1,7 +1,3 @@
-Summarize the interviewee's perspective for a research team. Group observations by theme. For each theme, describe the situation, the person's goal and any friction they experienced. Include brief supporting quotes only when the wording and speaker are clear. Keep interviewer suggestions separate from participant experiences. End with unanswered follow-up questions.
+Summarize the interviewee’s experiences, goals and difficulties by theme. Distinguish participant observations from interviewer suggestions. Keep important unanswered follow-ups.
 
-Use only facts from the transcript. Do not invent names, quotes, owners or deadlines. Return Markdown only. Begin with TITLE: followed by a specific title of 3–6 English words (max 48 characters) or up to 14 Chinese characters.
-
-Transcript:
-
-{{TRANSCRIPT}}
+Start with # Interview Insights. Give each main theme a short second-level heading and a concise paragraph. Include ## Open Questions only if needed. If no experiences were shared, write “No participant insights were recorded.”

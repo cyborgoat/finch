@@ -8,7 +8,7 @@ Use the microphone and speaker buttons in the recorder, compact bar, or floating
 
 Choose **Minimize** while recording or paused to keep a small timer above other apps. Drag the timer to move it. Finch remembers its position. You can pause or resume from the timer, or select **Restore Finch** to return to the full recorder without interrupting the session. **Stop and review** brings Finch back so you can listen, name the recording and decide whether to save or discard it.
 
-**Import** accepts WAV, MP3, M4A, WebM, OGG and FLAC files up to 500 MB and two hours. You can also drop a file into the library. Finch works with a normalized 16 kHz mono WAV copy and leaves the source file in place.
+**Import** accepts WAV, MP3, M4A, WebM, OGG and FLAC files up to 8 GiB and six hours. You can also drop a file into the library. Finch works with a normalized 16 kHz mono WAV copy and leaves the source file in place.
 
 Choose **Save** to keep the recording local. **Save & transcribe** saves it and sends audio to the selected speech API. You can also choose **Transcribe** later. Set up or switch connections in [API profiles](quickstart.md#manage-api-profiles).
 
@@ -48,9 +48,17 @@ Choose **New note** to get started.
 
 AI notes require a transcript. Review the active language model profile before selecting **Generate note**. Finch sends the saved transcript, template instructions and relevant writing preferences to that model. The finished note opens for reading if you stay on the grid. If you move on, you can find it later in the same recording’s grid.
 
-For summaries and templates, Finch automatically retries one empty response per job, either during review or while writing the final note. This can add one billable request. Partial answers and provider errors do not trigger this retry.
+Choose **Settings → Notes → Note language** to request English or Simplified Chinese. The eight built-in template previews follow this setting independently of the interface and transcript languages. Finch requests the same language throughout review and writing. If a model answers in another language, Finch keeps that response without a translation request. Existing notes stay unchanged.
 
-If Finch finishes reviewing a long recording in batches but cannot write the final note, it saves the findings as a **Recovery draft** in Notes. While that job is the latest one for the recording, choose **Retry summary** or **Retry final note** to send the saved findings to the active language model without repeating the review. The draft stays in Notes. If you change the draft text, transcript or template, generate a new note instead.
+**Meeting summary** gives a short overview of the main themes, decisions, next steps and unresolved questions. Names and dates appear when they clarify commitments. For exact wording, individual speakers or playback timestamps, ask in **Chat**. Other templates keep their own goals and formats.
+
+**Action items** requests one checklist of outstanding commitments and agreed follow-ups. It excludes workshop exercises, examples, and work already completed or cancelled. Owners and due dates appear only when stated. If nothing remains open, the template asks for a short message saying so.
+
+Finch can retry one empty answer per job. When the provider cuts off a visible response at its output limit, Finch automatically asks for a shorter version of just that step once. Each additional request may be billed. Refusals and HTTP errors stop generation.
+
+If generation stops during review, select **Resume generation**. Finch checks for matching saved steps even after restarting. See [long recordings and recovery](long-audio.md).
+
+If Finch finishes reviewing a long recording in batches but cannot write the final note, it saves the findings as a **Recovery draft** in Notes. While that job is the latest one for the recording, choose **Retry final summary** or **Retry final note** to send the saved findings to the active language model without repeating the review. The draft stays in Notes. If you change the draft text, transcript, template or model settings, generate a new note instead.
 
 ### Make a template
 
@@ -78,9 +86,9 @@ Open **Chat** and type a question or pick a suggestion to edit. Press Enter to s
 
 Type `@` to find a saved note from this recording. Filter by title, use the arrow keys and press Enter to attach the note. Press Escape to dismiss the picker. You can attach several notes or remove one with ×. A mention prioritizes that note and leaves other sources in scope. To edit a note, focus it and use the edit action.
 
-Check **What Finch sends** in **Settings → Language models**. Chat starts with your question, source metadata and recent completed exchanges from the same source revision. The model can request relevant transcript passages, notes and annotations through local read-only tools. Explicitly targeting a draft or selection includes its text. Chat excludes audio and other conversations. Switching providers can send recent history to the new provider.
+Check **What Finch sends** in **Settings → Language models**. Chat starts with your question, source metadata and recent completed exchanges from the same source revision. The model can request relevant transcript passages, notes and annotations through local read-only tools. Explicitly targeting a draft includes its text. Chat excludes audio and other conversations. Switching providers can send recent history to the new provider.
 
-When more than one source option is available, use **Sources** below the message to choose **Transcript only**, **Notes only** (including side notes and their quotes), or just the current note or selection. To ask about a particular moment, include a timestamp, speaker name or segment ID such as `T12` in your question. Narrowing the scope excludes history. Remove note references before switching to a restricted scope that excludes them.
+When more than one source option is available, use **Sources** below the message to choose **Transcript only**, **Notes only** (including side notes and their quotes), or just the current note. To ask about a particular moment, include a timestamp, speaker name or segment ID such as `T12` in your question. Narrowing the scope excludes history. Remove note references before switching to a restricted scope that excludes them.
 
 Expand **Source activity** to see reads during this session. **Local retrieval** means Finch selected excerpts locally for the configured model. This can miss related passages that use different words. Complete reviews and AI notes can send all permitted content in batches. Multiple requests can increase processing time and cost. **Stop** cancels remaining work.
 
@@ -94,7 +102,9 @@ Select **Create note** under a completed reply to open a draft with the question
 
 ### Review AI edits
 
-Use the **Ask AI** menu in a note to rewrite, expand, shorten, reorganize or proofread it. Highlight text first to work on a passage. For precise replacement, select a unique passage that matches the underlying Markdown. You can also translate, explain or convert a passage to a table. Review the attached context in Chat and add instructions before sending.
+
+
+Open a note and choose **Edit current note** in Chat to attach the note, including any unsaved draft. Describe the changes you want, then review the proposal before applying it.
 
 Choose **New note** in Chat to draft a document. Choose **Recap** to turn annotated moments into a note with citations for decisions, tasks, owners and open questions. You can ask for several side notes in one message, for example “Add a side note at each mention of a launch deadline.”
 

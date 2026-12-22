@@ -66,26 +66,8 @@ fn delete_recording(db: State<Store>, id: String) -> Result<()> {
     db.delete(&id)
 }
 #[tauri::command]
-fn save_note(db: State<Store>, id: String, mut note: Note) -> Result<String> {
-    let new = note.id.is_empty();
-    if new {
-        note.id = uid()
-    }
-    let key = note.id.clone();
-    db.change(&id, |r| {
-        if new {
-            r.notes.insert(0, note)
-        } else {
-            let existing = r
-                .notes
-                .iter_mut()
-                .find(|n| n.id == key)
-                .ok_or("Note missing")?;
-            *existing = note;
-        }
-        Ok(())
-    })?;
-    Ok(key)
+fn save_note(db: State<Store>, id: String, note: Note) -> Result<String> {
+    db.save_note(&id, note)
 }
 #[tauri::command]
 fn delete_note(db: State<Store>, id: String, note: String) -> Result<()> {
@@ -129,6 +111,7 @@ fn main() {
             save_note,
             store::side_notes::edit_side_note,
             delete_note,
+            media::media_limits,
             media::import_audio,
             media::save_audio,
             media::discard_audio,

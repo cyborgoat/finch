@@ -232,8 +232,22 @@ function Workspace({ prefs }: { prefs: Settings }) {
     writing: true,
   })
   const playerMode = page.mode === "transcript" ? "transcript" : "writing"
+  // The player owns fractional time. Only re-render the transcript on a
+  // turn boundary, even when it contains thousands of rows.
+  const turns = current?.segments.length
+    ? current.segments
+    : r?.transcript.segments
   const [time, setTime] = useState(0),
     [seek, jump] = useState<PlaybackRequest>()
+  const updateTime = useCallback(
+    (at: number) => {
+      setTime((last) => {
+        const previous = turns?.find((s) => s.start <= last && last < s.end)
+        return previous && previous.start <= at && at < previous.end ? last : at
+      })
+    },
+    [turns],
+  )
   const onCreated = useCallback((noteId: string) => {
     setPage((active) =>
       active.mode === "note" && !active.noteId ? { ...active, noteId } : active,
@@ -323,7 +337,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
     if (next !== id) {
       side.change()
       setReveal(undefined)
-      dock.set(undefined)
       select(next)
       jump(undefined)
       setTime(0)
@@ -332,7 +345,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
   }
   async function navigate(next: Page) {
     if (!(await guard())) return
-    dock.set(undefined)
     setPage((active) => {
       // The first save can assign an ID while navigation is waiting.
       const sameDraft =
@@ -454,7 +466,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const visible = rows.filter((row) =>
     row.title.toLowerCase().includes(query.trim().toLowerCase()),
   )
-  async function run(kind: string, recovery?: string) {
+  async function run(kind: string, recovery?: string, resume = false) {
     if (!r || (side.draft && !(await side.close()))) return
     const config = activeProfile(kind === "speech" ? prefs.speech : prefs.llm)
     if (!config) {
@@ -462,7 +474,13 @@ function Workspace({ prefs }: { prefs: Settings }) {
       return
     }
     if (kind !== "speech" && !(await guard())) return
-    await call("process", { id: r.id, kind, profile: config.profile, recovery })
+    await call("process", {
+      id: r.id,
+      kind,
+      profile: config.profile,
+      recovery,
+      resume,
+    })
     if (kind !== "speech") {
       const waiting = {
         record: r.id,
@@ -847,14 +865,14 @@ function Workspace({ prefs }: { prefs: Settings }) {
                           job.error ? providerMessage(job.error, t) : undefined
                         }
                       >
-                        {recovery
-                          ? t(
-                              "Recovery draft saved in Notes.",
-                              "恢复草稿已保存至笔记。",
-                            )
-                          : job.status === "cancelled"
-                            ? t("Cancelled", "已取消")
-                            : job.error && providerMessage(job.error, t)}
+                        {job.status === "cancelled"
+                          ? t("Cancelled", "已取消")
+                          : job.error && providerMessage(job.error, t)}
+                        {recovery &&
+                          t(
+                            " Recovery draft saved in Notes.",
+                            " 恢复草稿已保存至笔记。",
+                          )}
                       </span>
                       {recovery &&
                         (page.mode !== "note" ||
@@ -873,14 +891,20 @@ function Workspace({ prefs }: { prefs: Settings }) {
                       {job.kind !== "speakers" && (
                         <button
                           onClick={() =>
-                            void run(job.kind, recovery?.id).catch(report)
+                            void run(
+                              job.kind,
+                              recovery?.id,
+                              job.kind !== "speech",
+                            ).catch(report)
                           }
                         >
                           {recovery
                             ? job.kind === "meeting_summary"
-                              ? t("Retry summary", "重试摘要")
+                              ? t("Retry final summary", "重试生成最终摘要")
                               : t("Retry final note", "重试撰写笔记")
-                            : t("Retry", "重试")}
+                            : job.kind === "speech"
+                              ? t("Retry", "重试")
+                              : t("Resume generation", "继续生成")}
                         </button>
                       )}
                     </>
@@ -890,7 +914,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
               <Player
                 key={r.audio.file}
                 audio={r.audio}
-                update={setTime}
+                update={updateTime}
                 onSeek={followSeek}
                 seek={seek}
                 edit={() =>
@@ -918,7 +942,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   <Transcript
                     side={side}
                     reveal={reveal}
-                    recap={assistant.recap}
                     preview={current?.segments}
                     r={r}
                     prefs={prefs}
@@ -946,7 +969,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     editor={editor}
                     saveCurrent={saveCurrentNote}
                     backToChat={() => {
-                      dock.ask()
+                      dock.show(true)
                       void navigate({ mode: "notes-grid" })
                     }}
                   />

@@ -3,13 +3,7 @@ import { toast } from "sonner"
 import { Maximize2, Minimize2, X } from "lucide-react"
 import { Divider, Icon } from "./controls"
 import { useText, report, type Note, type RecordingData } from "./api"
-import {
-  replaceSelection,
-  sameNote,
-  type Intent,
-  type Origin,
-  type Proposal,
-} from "./proposals"
+import { sameNote, type Origin, type Proposal } from "./proposals"
 import type { NotesPage, useDraft } from "./Notes"
 import { writeSideNote, type SideEditor } from "./SideNotes"
 
@@ -27,7 +21,6 @@ export function useDock() {
   const [width, size] = useState(() =>
     Math.min(640, Math.max(330, Number(readLayout("width")) || 380)),
   )
-  const [intent, set] = useState<Intent>()
   useEffect(() => {
     try {
       localStorage.setItem("finch.chat.open", open ? "1" : "0")
@@ -36,21 +29,16 @@ export function useDock() {
       /* In-memory layout still works. */
     }
   }, [open, width])
-  function ask(next?: Intent) {
-    set(next)
-    show(true)
-  }
   function toggle() {
     show(!open)
     expand(false)
-    if (open) set(undefined)
   }
   function reveal() {
     expand(false)
     if ((document.querySelector(".workArea")?.clientWidth ?? 0) < 820)
       show(false)
   }
-  return { open, full, width, expand, size, intent, set, ask, toggle, reveal }
+  return { open, full, width, expand, size, show, toggle, reveal }
 }
 
 export function DockHeader({ dock }: { dock: ReturnType<typeof useDock> }) {
@@ -169,17 +157,7 @@ export function useAssistant(
     } else if (c.target === "note") {
       const note = origin.note
       if (!note) throw new Error(conflict)
-      const body = origin.selection
-        ? replaceSelection(note.body, origin.selection, c.body)
-        : c.body
-      if (body === undefined)
-        throw new Error(
-          t(
-            "Select a unique Markdown passage and try again.",
-            "请选择唯一的 Markdown 片段后重试。",
-          ),
-        )
-      replace(note, body)
+      replace(note, c.body)
     } else {
       const row = Number(c.target.slice(1)) - 1
       const previous = origin.record.side_notes.find((n) => n.row === row)
@@ -239,22 +217,5 @@ export function useAssistant(
     append,
     insert,
     reveal,
-    intent: dock.intent,
-    clear: () =>
-      dock.set((current) => (current === dock.intent ? undefined : current)),
-    ask: (i: Intent) =>
-      dock.ask(
-        i.row === undefined
-          ? i
-          : { ...i, segment: record?.transcript.segments[i.row] },
-      ),
-    recap: () =>
-      dock.ask({
-        recap: true,
-        prompt: t(
-          "Create a new cited recap note from my side notes and related segments. Cite decisions, tasks, owners and open questions.",
-          "根据旁注与相关片段创建带引用的回顾笔记。为决策、任务、负责人和待解决问题逐条标明来源。",
-        ),
-      }),
   }
 }

@@ -1,6 +1,8 @@
 # Long recordings and retries
 
-Finch handles up to two hours of audio. Imported files also have a 500 MB limit. Finch saves a local 16 kHz mono WAV before transcription. Confirm the active speech profile before sending audio.
+Finch handles up to six hours of audio. Imported files also have an 8 GiB limit. Finch saves a local 16 kHz mono WAV before transcription. Confirm the active speech profile before sending audio.
+
+A five-hour normalized recording takes about 576 MB. Allow additional space for the original capture tracks and processing. Finch writes each selected source in consecutive half-hour WAV files, checks available space during capture and joins the parts when you stop. If processing fails, the error gives the location of the retained files. Keep them until you have recovered your audio.
 
 ## Choose a processing mode
 
@@ -29,3 +31,12 @@ Finch permits one active job per recording. Across recordings, it allows up to f
 A successful transcription clears partial results. Transcribing again after success sends audio again, even if Finch can reuse local speaker analysis. Replacing the audio or deleting the recording clears both caches.
 
 See [connection troubleshooting](quickstart.md#troubleshoot-a-connection) and [measured performance](performance.md).
+
+## Generate notes from a long meeting
+
+Choose **Generate note** after transcription finishes. Short transcripts can fit one request. For longer meetings, Finch reviews the transcript in order, consolidates findings and writes the note. Finch filters out repetition, greetings and incidental dialogue. Large meeting summaries use the same condensed findings for a brief overview and up to five outcome bullets. Use Chat to look up specific details. The requested template and response language apply throughout. Each model request may be billed.
+
+- **Resume generation** reuses completed steps after a cancellation, interruption or failure. Generating the same template also checks for matching work. Keep the transcript, model profile and template unchanged to reuse it.
+- **Retry final summary** or **Retry final note** resumes writing from saved findings. A recovery draft remains available in Notes if the final writing stage failed after a multi-batch review.
+- An empty answer may trigger one automatic streaming retry per job. When the model reports an output limit with a partial answer, Finch discards the fragment and makes one shorter request for that step. HTTP failures and refusals stop the job. The error identifies the affected step and model. If reasoning consumes all available output, check **Settings → Language models → Advanced settings**. A changed profile requires a new generation.
+- The app saves completed work locally. An unavailable speech or language service must be restored before the affected step can finish. Review decisions, dates and assignments against the transcript.

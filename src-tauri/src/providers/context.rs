@@ -10,7 +10,7 @@ pub(super) fn tokens(text: &str) -> usize {
 const TOO_LARGE: &str = "The input and reply budget exceed the selected context window.";
 const DEFAULT_REPLY: usize = 4096;
 
-fn output_limit(config: &Config) -> Option<usize> {
+pub(super) fn output_limit(config: &Config) -> Option<usize> {
     match (config.max_output_tokens, config.model_output_limit) {
         (Some(requested), Some(model)) => Some(requested.min(model)),
         (requested, model) => requested.or(model),

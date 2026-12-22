@@ -75,7 +75,13 @@ impl Tracker {
         job.progress = match (&job.speaker_stage, job.kind.as_str()) {
             (Some(_), "speakers") => job.speaker_progress,
             (Some(_), _) => (asr * 2 + job.speaker_progress) / 3,
-            _ => asr,
+            _ => match job.stage.as_str() {
+                "extract" => asr * 65 / 100,
+                "merge" => job.progress.max(65 + asr / 5),
+                "compose" if job.progress > 0 || asr > 0 => 85 + asr * 14 / 100,
+                "retry_note" | "compact_note" => job.progress,
+                _ => asr,
+            },
         }
         .min(99);
         (self.emit)(Update {
@@ -85,16 +91,21 @@ impl Tracker {
             replace,
         });
     }
-    pub(super) fn note(&self, done: usize, total: usize) {
+    pub(super) fn note(&self, stage: &str, done: usize, total: usize) {
         self.update(|s| {
-            s.job.stage = "note".into();
-            s.job.parts = Some((done, total + 1));
+            s.job.stage = stage.into();
+            s.job.parts = Some((done, total));
             (vec![], false)
         });
     }
-    pub(super) fn retry_note(&self) {
+    pub(super) fn retry_note(&self, compact: bool) {
         self.update(|s| {
-            s.job.stage = "retry_note".into();
+            s.job.stage = if compact {
+                "compact_note"
+            } else {
+                "retry_note"
+            }
+            .into();
             (vec![], false)
         });
     }
@@ -125,6 +136,7 @@ impl Tracker {
 }
 fn analysis_stamp(r: &Recording, p: &Settings, shift: f32) -> String {
     json!([
+        "windowed-v1",
         r.audio.file,
         include_str!("../../models/manifest.json"),
         shift,

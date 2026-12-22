@@ -71,27 +71,31 @@ export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
     ready: t("Speakers identified", "已区分说话人"),
   }
   const speaker = job.speaker_stage && phases[job.speaker_stage]
+  const labels: Record<string, string> = {
+    compact_note: t("Shortening the response to fit", "正在精简内容以适应输出上限"),
+    retry_note: t("Retrying empty response", "正在重试空白回复"),
+    extract: t("Reviewing transcript", "分批阅读转写"),
+    merge: t("Consolidating topics", "正在整理主题"),
+    compose: t("Writing note", "正在撰写笔记"),
+    note: t("Preparing note", "正在准备笔记"),
+    align: t("Aligning transcript", "正在对齐转写"),
+    prepare: t("Preparing audio", "正在准备音频"),
+  }
   const label =
-    job.stage === "retry_note"
-      ? total > done + 1
-        ? t("Retrying empty review batch", "正在重试空白的分批结果")
-        : t("Retrying empty note", "正在重试空白笔记")
-      : job.stage === "align"
-        ? t("Aligning transcript", "正在对齐转写")
-        : job.stage === "note"
-          ? total > done + 1
-            ? t("Reviewing transcript", "分批阅读转写")
-            : t("Writing note", "正在撰写笔记")
-          : job.stage === "prepare"
-            ? t("Preparing audio", "正在准备音频")
-            : total && done === total
-              ? t("Transcribed", "已转写")
-              : t("Transcribing", "正在转写")
+    labels[job.stage] ??
+    (total && done === total
+      ? t("Transcribed", "已转写")
+      : t("Transcribing", "正在转写"))
   const detail =
     total > 1
-      ? job.stage === "turns"
-        ? t(`${done} of ${total} turns`, `已完成 ${done}/${total} 个发言片段`)
-        : t(`${done} of ${total} parts`, `已完成 ${done}/${total} 段`)
+      ? job.stage === "compose"
+        ? t(
+            done + " of " + total + " sections",
+            "已完成 " + done + "/" + total + " 个章节",
+          )
+        : job.stage === "turns"
+          ? t(`${done} of ${total} turns`, `已完成 ${done}/${total} 个发言片段`)
+          : t(`${done} of ${total} parts`, `已完成 ${done}/${total} 段`)
       : undefined
   const onlySpeakers = job.kind === "speakers"
   if (compact || !speaker || onlySpeakers) {

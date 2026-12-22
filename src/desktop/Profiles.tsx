@@ -321,8 +321,8 @@ function PrivacyNotice({ kind }: { kind: Category }) {
             </p>
             <p>
               {t(
-                "Chat sends your question, source metadata and recent history, then reads relevant excerpts within your chosen scope. Narrowing sources excludes history. Mentions prioritize saved notes. Targeting a draft or selection includes its text. Full reviews can send all allowed content over multiple requests. Switching providers sends future requests to the new provider.",
-                "对话会发送问题、来源概况和近期历史，再按需读取所选范围内的片段。缩小范围后不发送历史。@ 引用的已保存笔记优先读取。指定草稿或选区也会发送其内容。完整回顾可能分多次发送全部允许的内容。切换服务后，后续请求将发送给新服务。",
+                "Chat sends your question, source metadata and recent history, then reads relevant excerpts within your chosen scope. Narrowing sources excludes history. Mentions prioritize saved notes. Targeting a draft includes its text. Full reviews can send all allowed content over multiple requests. Switching providers sends future requests to the new provider.",
+                "对话会发送问题、来源概况和近期历史，再按需读取所选范围内的片段。缩小范围后不发送历史。@ 引用的已保存笔记优先读取。指定草稿也会发送其内容。完整回顾可能分多次发送全部允许的内容。切换服务后，后续请求将发送给新服务。",
               )}
             </p>
           </>
@@ -907,8 +907,8 @@ export function Connection({
                 title={
                   draft.context_window === "auto" && !draft.model_context_limit
                     ? t(
-                        "If the model limit is unknown, Finch budgets 262,144 tokens.",
-                        "若无法检测模型上限，上下文按 262,144 个令牌估算。",
+                        "Unknown context limit. Notes use 8,192 tokens and Chat uses 262,144.",
+                        "无法检测上下文上限时，笔记按 8,192 个令牌估算，对话按 262,144 个令牌估算。",
                       )
                     : undefined
                 }
@@ -936,8 +936,8 @@ export function Connection({
                           "若无法检测输出上限，Finch 最多请求 4,096 个令牌。",
                         )
                       : t(
-                          "If the limit is unknown, the server decides.",
-                          "若无法检测输出上限，由服务商决定。",
+                          "If the limit is unknown, the server decides for Chat. Notes reserve space for each step.",
+                          "若无法检测输出上限，对话由服务商决定，笔记按步骤预留输出空间。",
                         )
                     : undefined
                 }

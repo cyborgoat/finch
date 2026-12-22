@@ -6,7 +6,7 @@ Finch runs the speaker models itself. Ollama runs the speech and language models
 
 ## Supported audio formats
 
-Import **WAV, MP3, M4A, WebM, OGG or FLAC** directly into Finch. The import limits are 500 MB and two hours. Finch uses bundled FFmpeg to convert a copy to 16 kHz mono WAV on your computer. The original stays unchanged. Ollama receives WAV audio regardless of the input format.
+Import **WAV, MP3, M4A, WebM, OGG or FLAC** directly into Finch. The import limits are 8 GiB and six hours. Finch uses bundled FFmpeg to convert a copy to 16 kHz mono WAV on your computer. The original stays unchanged. Ollama receives WAV audio regardless of the input format.
 
 The developer benchmark takes an already converted WAV because it skips the import step. Audio export is WAV only. You can also export transcripts as TXT and notes as Markdown.
 

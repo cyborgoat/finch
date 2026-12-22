@@ -7,6 +7,100 @@ use std::{
 use tauri::State;
 use tokio::process::Command;
 
+pub const MAX_SECONDS: u32 = 6 * 3600;
+const MAX_IMPORT: u64 = 8 * 1024 * 1024 * 1024;
+const NORMALIZED_BYTES: u64 = MAX_SECONDS as u64 * 32000;
+
+#[tauri::command]
+pub fn media_limits() -> (u32, u64) {
+    (MAX_SECONDS, MAX_IMPORT)
+}
+
+#[cfg(unix)]
+fn available(dir: &Path) -> std::io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    let mut stat = std::mem::MaybeUninit::uninit();
+    // SAFETY: path is NUL-terminated and statvfs initializes stat on success.
+    if unsafe { libc::statvfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let stat = unsafe { stat.assume_init() };
+    Ok(stat.f_bavail as u64 * stat.f_frsize as u64)
+}
+#[cfg(windows)]
+fn available(dir: &Path) -> std::io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<_> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0;
+    // SAFETY: the wide path and output remain valid for this synchronous call.
+    if unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(free)
+}
+pub fn check_space(dir: &Path, copies: u64) -> Result<()> {
+    let needed = copies * NORMALIZED_BYTES + 64 * 1024 * 1024;
+    if available(dir).map_err(err)? < needed {
+        return Err(format!(
+            "Low disk space. Free at least {} MiB for audio processing.",
+            needed.div_ceil(1024 * 1024)
+        ));
+    }
+    Ok(())
+}
+
+// The bundled FFmpeg has no concat demuxer. Normalize each part separately
+// and stream just its PCM payload into a single seekable WAV per source.
+pub async fn join_parts(parts: Vec<PathBuf>) -> Result<PathBuf> {
+    use std::io::{Read, Seek, Write};
+    if parts.len() == 1 {
+        return Ok(parts[0].clone());
+    }
+    let output = parts[0].with_extension("joined.wav");
+    let scratch = parts[0].with_extension("scratch.wav");
+    let mut dest = fs::File::create(&output).map_err(err)?;
+    let mut header = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    }
+    .into_header_for_infinite_file();
+    dest.write_all(&header).map_err(err)?;
+    let mut size = 0u32;
+    for part in parts {
+        ffmpeg(
+            &[&part],
+            &["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"],
+            &scratch,
+        )
+        .await?;
+        let reader = hound::WavReader::open(&scratch).map_err(err)?;
+        let bytes = reader.duration() * 2;
+        let mut input = reader.into_inner().take(bytes as u64);
+        if std::io::copy(&mut input, &mut dest).map_err(err)? != bytes as u64 {
+            return Err("Incomplete recording part.".into());
+        }
+        size = size.checked_add(bytes).ok_or("Recording is too long.")?;
+    }
+    let len = header.len();
+    header[4..8].copy_from_slice(&(size + len as u32 - 8).to_le_bytes());
+    header[len - 4..].copy_from_slice(&size.to_le_bytes());
+    dest.rewind().map_err(err)?;
+    dest.write_all(&header).map_err(err)?;
+    Ok(output)
+}
+
 // Called with the library lock held. Leave legacy previews untouched because
 // older Finch versions can still be using them without holding that lock.
 pub(crate) fn clean_previews(dir: &Path) -> std::io::Result<()> {
@@ -35,6 +129,16 @@ async fn ffmpeg(inputs: &[&Path], args: &[&str], output: &Path) -> Result<()> {
         } else {
             "ffmpeg"
         });
+    #[cfg(test)]
+    let exe = if exe.exists() {
+        exe
+    } else {
+        exe.parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join(exe.file_name().unwrap())
+    };
     let mut cmd = Command::new(exe);
     #[cfg(windows)]
     cmd.creation_flags(0x08000000);
@@ -54,16 +158,35 @@ async fn ffmpeg(inputs: &[&Path], args: &[&str], output: &Path) -> Result<()> {
     Ok(())
 }
 pub(crate) fn inspect(file: PathBuf) -> Result<Audio> {
-    let mut reader = hound::WavReader::open(&file).map_err(err)?;
+    use std::io::Read;
+    let reader = hound::WavReader::open(&file).map_err(err)?;
+    if reader.spec().channels != 1
+        || reader.spec().bits_per_sample != 16
+        || reader.spec().sample_rate != 16000
+    {
+        return Err("Invalid normalized audio.".into());
+    }
     let samples = reader.duration() as usize;
     let duration = samples as f64 / 16000.;
-    if !(0.1..=7200.).contains(&duration) {
-        return Err("Audio must be between 0.1 seconds and 2 hours.".into());
+    if !(0.1..=MAX_SECONDS as f64).contains(&duration) {
+        return Err("Audio must be between 0.1 seconds and 6 hours.".into());
     }
     let mut peaks = vec![0f32; 1024];
-    for (i, sample) in reader.samples::<i16>().enumerate() {
-        let p = &mut peaks[i * 1024 / samples];
-        *p = p.max(sample.map_err(err)?.unsigned_abs() as f32 / 32768.);
+    let mut pcm = reader.into_inner();
+    let mut buffer = [0u8; 32768];
+    let mut start = 0;
+    for (index, peak) in peaks.iter_mut().enumerate() {
+        let end = ((index + 1) * samples).div_ceil(1024);
+        let mut max = 0;
+        while start < end {
+            let n = (end - start).min(buffer.len() / 2);
+            pcm.read_exact(&mut buffer[..2 * n]).map_err(err)?;
+            for pair in buffer[..2 * n].chunks_exact(2) {
+                max = max.max(i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs());
+            }
+            start += n;
+        }
+        *peak = max as f32 / 32768.;
     }
     Ok(Audio {
         file: file.to_string_lossy().into_owned(),
@@ -73,6 +196,10 @@ pub(crate) fn inspect(file: PathBuf) -> Result<Audio> {
 }
 pub async fn prepare(db: &Store, inputs: &[&Path], filter: Option<&str>) -> Result<Audio> {
     let file = db.staging.join(format!("finch-preview-{}.wav", uid()));
+    // Decode one extra second for imports so an over-limit file is rejected.
+    let cutoff = (MAX_SECONDS + 1).to_string();
+    let mix =
+        format!("amix=inputs=2:duration=longest:dropout_transition=0,atrim=end={MAX_SECONDS}");
     let mut args = vec![
         "-vn",
         "-ac",
@@ -80,15 +207,12 @@ pub async fn prepare(db: &Store, inputs: &[&Path], filter: Option<&str>) -> Resu
         "-ar",
         "16000",
         "-t",
-        "7201",
+        &cutoff,
         "-c:a",
         "pcm_s16le",
     ];
     if inputs.len() > 1 {
-        args.extend([
-            "-filter_complex",
-            "amix=inputs=2:duration=longest:dropout_transition=0,atrim=end=7200",
-        ])
+        args.extend(["-filter_complex", &mix])
     } else if let Some(f) = filter {
         args.extend(["-af", f])
     }
@@ -107,6 +231,9 @@ pub async fn prepare(db: &Store, inputs: &[&Path], filter: Option<&str>) -> Resu
 }
 #[tauri::command]
 pub async fn import_audio(db: State<'_, Store>, path: PathBuf) -> Result<Audio> {
+    import_path(&db, path).await
+}
+pub(crate) async fn import_path(db: &Store, path: PathBuf) -> Result<Audio> {
     let ext = path
         .extension()
         .unwrap_or_default()
@@ -115,10 +242,11 @@ pub async fn import_audio(db: State<'_, Store>, path: PathBuf) -> Result<Audio> 
     if !["wav", "webm", "mp3", "m4a", "ogg", "flac"].contains(&ext.as_str()) {
         return Err("Unsupported audio format.".into());
     }
-    if !path.is_file() || path.metadata().map_err(err)?.len() > 500 * 1024 * 1024 {
-        return Err("Select an audio file up to 500 MB.".into());
+    if !path.is_file() || path.metadata().map_err(err)?.len() > MAX_IMPORT {
+        return Err("Select an audio file up to 8 GiB.".into());
     }
-    prepare(&db, &[&path], None).await
+    check_space(&db.staging, 1)?;
+    prepare(db, &[&path], None).await
 }
 pub(crate) fn stage(db: &Store, file: &str) -> Result<PathBuf> {
     let path = PathBuf::from(file);
@@ -242,22 +370,53 @@ pub async fn export_file(
         "txt" => tokio::fs::write(path, r.transcript.plain())
             .await
             .map_err(err)?,
-        _ => {
-            let note = r
-                .notes
-                .iter()
-                .find(|n| n.id == kind)
-                .ok_or("Note missing")?;
-            tokio::fs::write(path, &note.body).await.map_err(err)?;
-        }
+        _ => export_note(&r, &kind, path).await?,
     }
     Ok(())
+}
+
+pub(crate) async fn export_note(r: &Recording, id: &str, path: PathBuf) -> Result<()> {
+    let note = r.notes.iter().find(|n| n.id == id).ok_or("Note missing")?;
+    tokio::fs::write(path, &note.body).await.map_err(err)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "requires bundled FFmpeg"]
+    async fn join_preserves_pcm_order_and_duration() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut parts = vec![];
+        for (i, rate) in [48000, 16000].into_iter().enumerate() {
+            let path = dir.path().join(format!("{i}.wav"));
+            let mut out = hound::WavWriter::create(
+                &path,
+                hound::WavSpec {
+                    channels: 1,
+                    sample_rate: rate,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for _ in 0..rate {
+                out.write_sample(if i == 0 { 1000i16 } else { -1000i16 })
+                    .unwrap();
+            }
+            out.finalize().unwrap();
+            parts.push(path);
+        }
+        let path = join_parts(parts).await.unwrap();
+        assert_eq!(inspect(path.clone()).unwrap().duration, 2.);
+        let samples = hound::WavReader::open(path)
+            .unwrap()
+            .into_samples::<i16>()
+            .map(|v| v.unwrap())
+            .collect::<Vec<_>>();
+        assert!(samples[123] > 0 && samples[16123] < 0);
+    }
     #[test]
     fn reclaim_only_abandoned_previews() {
         let root = tempfile::tempdir().unwrap();

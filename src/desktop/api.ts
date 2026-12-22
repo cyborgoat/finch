@@ -33,6 +33,10 @@ export type Job = {
     | "turns"
     | "chunks"
     | "note"
+    | "extract"
+    | "merge"
+    | "compose"
+    | "compact_note"
     | "retry_note"
     | "align"
   recovery?: { note_id: string }
@@ -203,7 +207,6 @@ type Commands = {
           row?: string
           note?: string
           draft?: string
-          selection?: string
         }
         profile: Config
       }
@@ -213,7 +216,7 @@ type Commands = {
   ]
   stop_chat: [Id & { request: string }, void]
   settings: [void, Settings]
-  built_in_templates: [void, Template[]]
+  built_in_templates: [{ output: string }, Template[]]
   save_template: [{ item: Template }, Settings]
   delete_template: [Id, Settings]
   preferences: [{ prefs: Settings }, Settings]
@@ -235,6 +238,7 @@ type Commands = {
     SideNote | null,
   ]
   delete_note: [Id & { note: string }, void]
+  media_limits: [void, [number, number]]
   import_audio: [{ path: string }, AudioData]
   save_audio: [{ file: string; title: string }, string]
   discard_audio: [{ file: string }, void]
@@ -263,7 +267,15 @@ type Commands = {
   stop_capture: [void, AudioData]
   meter: [void, CaptureStatus]
   float_recorder: [void, boolean]
-  process: [Id & { kind: string; profile?: Config; recovery?: string }, void]
+  process: [
+    Id & {
+      kind: string
+      profile?: Config
+      recovery?: string
+      resume?: boolean
+    },
+    void,
+  ]
   cancel: [Id, void]
   save_config: [Connection, Settings]
   select_profile: [Id & { kind: Category }, Settings]
@@ -343,7 +355,45 @@ export function providerMessage(
   message: string,
   t: ReturnType<typeof useText>,
 ): string {
+  const noteStep =
+    /^(.+) · (Reviewing transcript|Consolidating findings|Writing note) · (\d+\/\d+) complete · (.+)$/.exec(
+      message,
+    )
+  if (noteStep) {
+    const [, model, stage, progress, reason] = noteStep
+    const label =
+      stage === "Reviewing transcript"
+        ? "分批阅读转写"
+        : stage === "Consolidating findings"
+          ? "整理要点"
+          : "撰写笔记"
+    return t(
+      message,
+      model +
+        " · " +
+        label +
+        " · 已完成 " +
+        progress +
+        " · " +
+        providerMessage(reason, t),
+    )
+  }
+  const http = /^(HTTP \d+ · )(.+)$/.exec(message)
+  if (http) return http[1] + providerMessage(http[2], t)
   const stages = [
+    [
+      "Output limit reached before any answer (length). Increase the output limit or reduce reasoning effort.",
+      "输出令牌用尽，模型未生成正文。请提高输出上限或降低推理强度。",
+    ],
+    [
+      "The model returned reasoning only. Check reasoning effort and output limits.",
+      "模型只返回了推理内容。请检查推理强度与输出上限。",
+    ],
+    [
+      "Empty response. Check the gateway's answer format and model availability.",
+      "回复为空。请检查网关的响应格式及模型是否可用。",
+    ],
+    [" Retry failed. ", " 重试失败。"],
     ["Source selection failed. ", "选择来源失败。"],
     ["Recording review failed. ", "分批阅读失败。"],
     ["Final answer failed. ", "生成最终回答失败。"],
@@ -413,6 +463,18 @@ export function providerMessage(
       "模型未生成回答，请切换模型或提高输出上限。",
     "The model returned no findings for a review batch. Try another model or increase the output limit.":
       "模型未返回本批次的阅读结果，请切换模型或提高输出上限。",
+    "The transcript, template or model settings changed. Generate a new note from Notes.":
+      "转写、模板或模型设置已更改，请在笔记中重新生成。",
+    "Input exceeds the gateway context limit. Check the model context setting or shorten the template.":
+      "输入超出网关上下文限制。请检查模型上下文设置或缩短模板。",
+    "Provider unavailable. Check the gateway status and resume later.":
+      "服务不可用，请检查网关状态，稍后继续生成。",
+    "Check model ID, token parameters and gateway compatibility.":
+      "请检查模型 ID、令牌参数及网关兼容性。",
+    " The automatic retry was already used.": " 已用完本次任务的自动重试机会。",
+    " Retry also returned no answer.": " 重试后仍未收到正文。",
+    "The compact response also ran out of space or was empty. Increase the output limit or reduce reasoning effort.":
+      "精简后仍超出上限或未返回正文，请提高输出上限或降低推理强度。",
     "No text returned by the model.": "模型未返回文本。",
     "The model finished without writing the note. Try a larger output limit or a different model.":
       "模型未生成笔记，请提高输出上限或切换模型。",

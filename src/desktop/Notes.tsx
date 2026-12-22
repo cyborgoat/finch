@@ -297,16 +297,6 @@ export function Notes({
     const update = (patch: Partial<Note>) => {
       change({ record: r.id, note: { ...current, ...patch } })
     }
-    function request(prompt?: string) {
-      const range = selection.current
-      const selected =
-        editing &&
-        range?.commonAncestorContainer.isConnected &&
-        !range.collapsed
-          ? mdx.current?.getSelectionMarkdown() || range.toString()
-          : undefined
-      assistant.ask({ note: current, selection: selected, prompt })
-    }
     const imported = page.fromChat && !current.id
     const canSave =
       !saving && (imported || (draft && (!prefs.autosave || failed)))
@@ -387,47 +377,6 @@ export function Notes({
               {t("View", "阅读")}
             </button>
           </div>
-          <Menu
-            label={t(
-              "Ask AI about this note or selection",
-              "向 AI 询问此笔记或选区",
-            )}
-            icon={t("Ask AI", "问 AI")}
-          >
-            <button onClick={() => request()}>
-              {t("Ask about note or selection", "询问笔记或选区")}
-            </button>
-            {[
-              t("Rewrite for clarity", "改写得更清晰"),
-              t("Expand", "扩写"),
-              t("Shorten", "缩写"),
-              t("Reorganize with headings", "按标题整理"),
-              t("Proofread", "校对"),
-              t("Translate", "翻译"),
-              t("Convert to a table", "转换为表格"),
-            ].map((action) => (
-              <button
-                key={action}
-                onClick={() =>
-                  request(
-                    t(
-                      "Edit the focused note or selection. ",
-                      "编辑当前笔记或选区。",
-                    ) + action,
-                  )
-                }
-              >
-                {action}
-              </button>
-            ))}
-            <button
-              onClick={() =>
-                request(t("Explain the focused passage.", "解释当前选区内容。"))
-              }
-            >
-              {t("Explain", "解释")}
-            </button>
-          </Menu>
           <Menu label={t("Note actions", "笔记操作")} icon={<Ellipsis />}>
             <button
               disabled={!current.id || !!draft || saving}
@@ -488,7 +437,7 @@ export function Notes({
   }
 
   const generating =
-    busy && (r.job?.stage === "note" || r.job?.stage === "retry_note")
+    busy && r.job?.kind !== "speech" && r.job?.kind !== "speakers"
   const closeDialog = () => setDialog(undefined)
   function generateNote(kind: string) {
     closeDialog()

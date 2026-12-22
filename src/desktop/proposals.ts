@@ -5,7 +5,6 @@ export type Intent = {
   row?: number
   segment?: RecordingData["transcript"]["segments"][number]
   note?: Note
-  selection?: string
   recap?: boolean
 }
 
@@ -20,10 +19,9 @@ export type Proposal = {
   title?: string
 }
 
-export function focusFor({ record, row, note, selection }: Origin) {
+export function focusFor({ record, row, note }: Origin) {
   if (row !== undefined) return { row: "T" + (row + 1) }
   if (!note) return
-  if (selection) return { selection }
   const index = record.notes.findIndex(
     (n) => n.id === note.id && n.body === note.body && n.title === note.title,
   )
@@ -116,19 +114,4 @@ export function validTargets(changes: Proposal[], origin: Origin) {
 
 export function sameNote(a?: Note, b?: Note) {
   return !!a && !!b && a.id === b.id && a.body === b.body && a.title === b.title
-}
-
-export function replaceSelection(
-  body: string,
-  selection: string,
-  replacement: string,
-) {
-  const position = body.indexOf(selection)
-  if (!selection || position < 0 || position !== body.lastIndexOf(selection))
-    return
-  return (
-    body.slice(0, position) +
-    replacement +
-    body.slice(position + selection.length)
-  )
 }

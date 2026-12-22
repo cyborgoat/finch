@@ -132,11 +132,7 @@ impl Library {
             let text = if item.is_array() {
                 item[3].take()
             } else if id == "F" {
-                if item["focus"]["draft"].is_string() {
-                    item["focus"]["draft"].take()
-                } else {
-                    item["focus"]["selection"].take()
-                }
+                item["focus"]["draft"].take()
             } else {
                 item["text"].take()
             };
@@ -167,12 +163,7 @@ impl Library {
                 if item.is_array() {
                     data[3] = chunk.into();
                 } else if id == "F" {
-                    let key = if item["focus"].get("draft").is_some() {
-                        "draft"
-                    } else {
-                        "selection"
-                    };
-                    data["focus"][key] = chunk.into();
+                    data["focus"]["draft"] = chunk.into();
                 } else {
                     data["text"] = chunk.into();
                 }

@@ -97,14 +97,19 @@ pub fn remove_voice(db: State<Store>) -> Result<()> {
     }
 }
 fn read_wave(path: &Path, rate: i32) -> Result<Vec<f32>> {
-    let reader = hound::WavReader::open(path).map_err(err)?;
+    read_window(path, rate, 0, u32::MAX)
+}
+fn read_window(path: &Path, rate: i32, start: u32, end: u32) -> Result<Vec<f32>> {
+    let mut reader = hound::WavReader::open(path).map_err(err)?;
     let spec = reader.spec();
     if spec.channels != 1 || spec.sample_rate != rate as u32 || spec.bits_per_sample != 16 {
         return Err("Incompatible speaker model sample rate.".into());
     }
-    let mut samples = Vec::with_capacity(reader.duration() as usize);
+    let frames = end.min(reader.duration()).saturating_sub(start) as usize;
+    reader.seek(start).map_err(err)?;
+    let mut samples = Vec::with_capacity(frames);
     let mut bytes = [0u8; 32768];
-    let mut remaining = reader.duration() as usize * 2;
+    let mut remaining = frames * 2;
     let mut input = reader.into_inner();
     while remaining > 0 {
         let len = remaining.min(bytes.len());
@@ -205,9 +210,6 @@ fn detect(
             })
         }
     }
-    if turns.is_empty() {
-        return Err("No voices detected. Check the audio or turn off speaker separation.".into());
-    }
     Ok(turns)
 }
 fn voice_sample(turns: &[Turn], id: i32, wave: &[f32], rate: usize) -> Vec<f32> {
@@ -253,17 +255,77 @@ fn identify(
         };
         scores.insert(t.id, score);
     }
-    let mut ranked: Vec<_> = scores.into_iter().collect();
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-    Ok(ranked
-        .first()
-        .filter(|(_, score)| {
-            *score >= m.match_threshold
-                && *score - ranked.get(1).map_or(-1., |v| v.1) >= m.match_margin
-        })
-        .map(|v| v.0))
+    Ok(confident_match(m, scores.into_iter().collect()).map(|(id, _)| id))
 }
-// Keep one inference job active at a time to bound memory even for two-hour files.
+
+fn confident_match(m: &Bundle, mut scores: Vec<(i32, f32)>) -> Option<(i32, f32)> {
+    scores.sort_by(|a, b| b.1.total_cmp(&a.1));
+    scores.first().copied().filter(|(_, score)| {
+        *score >= m.match_threshold && *score - scores.get(1).map_or(-1., |v| v.1) >= m.match_margin
+    })
+}
+
+// Local speaker numbers reset in every window. Match only confident,
+// unambiguous embeddings and never merge two local speakers in one pass.
+#[derive(Default)]
+struct Voices {
+    next: i32,
+    centers: BTreeMap<i32, Vec<f32>>,
+}
+impl Voices {
+    fn matches(&self, m: &Bundle, sample: &[f32]) -> Option<(i32, f32)> {
+        let scores = self
+            .centers
+            .iter()
+            .filter(|(_, center)| center.len() == sample.len())
+            .map(|(&id, center)| (id, sample.iter().zip(center).map(|(a, b)| a * b).sum()))
+            .collect();
+        confident_match(m, scores)
+    }
+
+    fn assign(
+        &mut self,
+        m: &Bundle,
+        samples: BTreeMap<i32, Option<Vec<f32>>>,
+    ) -> BTreeMap<i32, i32> {
+        let mut candidates = vec![];
+        for (&local, sample) in &samples {
+            let Some(sample) = sample else {
+                continue;
+            };
+            if let Some((id, score)) = self.matches(m, sample) {
+                candidates.push((score, local, id));
+            }
+        }
+        candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut used = std::collections::BTreeSet::new();
+        let mut map = BTreeMap::new();
+        for (_, local, id) in candidates {
+            if used.insert(id) {
+                map.insert(local, id);
+            }
+        }
+        for (local, sample) in samples {
+            let id = *map.entry(local).or_insert_with(|| {
+                self.next += 1;
+                self.next
+            });
+            if let Some(mut v) = sample {
+                if let Some(center) = self.centers.get(&id) {
+                    for (x, y) in v.iter_mut().zip(center) {
+                        *x += y;
+                    }
+                }
+                if let Some(center) = unit(v) {
+                    self.centers.insert(id, center);
+                }
+            }
+        }
+        map
+    }
+}
+
+// Keep one inference job active at a time to bound memory.
 #[derive(Default)]
 struct Engines {
     diarizer: Option<(f32, OfflineSpeakerDiarization)>,
@@ -328,10 +390,14 @@ pub async fn enroll_voice(app: AppHandle, db: State<'_, Store>, file: String) ->
         let samples = samples?;
         with_engines(|engines| {
             let turns = detect(engines.diarizer(&dir, &m, 0.1)?, &m, &samples, |_, _| {})?;
-            if turns.iter().any(|s| s.id != turns[0].id) {
+            let speaker = turns
+                .first()
+                .ok_or("No voice detected. Record at least four seconds of clear speech.")?
+                .id;
+            if turns.iter().any(|s| s.id != speaker) {
                 return Err("More than one voice detected. Record just your own voice.".into());
             }
-            let sample = voice_sample(&turns, turns[0].id, &samples, m.sample_rate as usize);
+            let sample = voice_sample(&turns, speaker, &samples, m.sample_rate as usize);
             if sample.len() < 4 * m.sample_rate as usize {
                 return Err("Record at least four seconds of clear speech.".into());
             }
@@ -363,42 +429,112 @@ pub async fn analyze(
             }
             let m = bundle();
             update("loading", 0);
-            let engine = engines.diarizer(&dir, &m, shift)?;
-            update("reading", 0);
-            let audio = read_wave(&path, m.sample_rate)?;
+            let rate = m.sample_rate as u32;
+            let duration = hound::WavReader::open(&path).map_err(err)?.duration();
+            let window = 900 * rate;
+            let overlap = 10 * rate;
+            let mut voices = Voices::default();
+            let mut turns = vec![];
+            let mut mine = None;
             let mut previous = 0;
-            update("segmenting", 0);
-            // sherpa calls back only while computing embeddings. No fabricated
-            // percentage during the initial segmentation pass.
-            let turns = detect(engine, &m, &audio, |done, total| {
-                let percent = (95. * done as f32 / total.max(1) as f32) as u32;
-                if !token.is_cancelled() && (done == 1 || percent >= previous + 2 || done == total)
-                {
-                    previous = percent;
-                    update(
-                        if done == total {
-                            "clustering"
-                        } else {
-                            "embedding"
-                        },
-                        percent.min(95),
-                    )
-                }
-            })?;
-            if token.is_cancelled() {
-                return Err("Cancelled".into());
-            }
             let reference = if prefs.match_voice {
                 load_profile()?.and_then(|v| profile(&v, &m.embedding))
             } else {
                 None
             };
-            let mine = if let Some(reference) = reference {
-                update("matching", 97);
-                identify(engines.extractor(&dir, &m)?, &m, &audio, &turns, &reference)?
-            } else {
-                None
-            };
+            for start in (0..duration).step_by(window as usize) {
+                if token.is_cancelled() {
+                    return Err("Cancelled".into());
+                }
+                let end = (start + window).min(duration);
+                let from = start.saturating_sub(overlap);
+                update("reading", previous);
+                let audio = read_window(&path, m.sample_rate, from, end + overlap)?;
+                if audio.iter().all(|&sample| sample == 0.) {
+                    previous = (95u64 * end as u64 / duration as u64) as u32;
+                    update("segmenting", previous);
+                    continue;
+                }
+                let engine = engines.diarizer(&dir, &m, shift)?;
+                update("segmenting", previous);
+                let local = detect(engine, &m, &audio, |done, total| {
+                    let position =
+                        start as f64 + (end - start) as f64 * done as f64 / total.max(1) as f64;
+                    let percent = (95. * position / duration as f64) as u32;
+                    if !token.is_cancelled()
+                        && (done == 1 || percent >= previous + 2 || done == total)
+                    {
+                        previous = percent.min(95);
+                        update(
+                            if done == total {
+                                "clustering"
+                            } else {
+                                "embedding"
+                            },
+                            previous,
+                        );
+                    }
+                })?;
+                if token.is_cancelled() {
+                    return Err("Cancelled".into());
+                }
+                if local.is_empty() {
+                    continue;
+                }
+                if duration <= window {
+                    if let Some(reference) = &reference {
+                        update("matching", 97);
+                        mine =
+                            identify(engines.extractor(&dir, &m)?, &m, &audio, &local, reference)?;
+                    }
+                    turns = local;
+                    break;
+                }
+                let extractor = engines.extractor(&dir, &m)?;
+                let mut samples = BTreeMap::new();
+                for t in &local {
+                    samples.entry(t.id).or_insert_with(|| {
+                        let sample = voice_sample(&local, t.id, &audio, rate as usize);
+                        if sample.len() < 2 * rate as usize {
+                            None
+                        } else {
+                            embed(extractor, m.sample_rate, &sample)
+                        }
+                    });
+                }
+                let mapping = voices.assign(&m, samples);
+                // Overlap is inference context only. Each time belongs to one window.
+                for t in local {
+                    let a = (t.start + from as f64 / rate as f64).max(start as f64 / rate as f64);
+                    let b = (t.end + from as f64 / rate as f64).min(end as f64 / rate as f64);
+                    if b <= a {
+                        continue;
+                    }
+                    let id = mapping[&t.id];
+                    if let Some(last) = turns.last_mut() {
+                        if last.id == id && a - last.end <= 1.2 && b - last.start <= 720. {
+                            last.end = b;
+                            continue;
+                        }
+                    }
+                    turns.push(Turn {
+                        start: a,
+                        end: b,
+                        id,
+                    });
+                }
+            }
+            if turns.is_empty() {
+                return Err(
+                    "No voices detected. Check the audio or turn off speaker separation.".into(),
+                );
+            }
+            if duration > window {
+                if let Some(reference) = reference {
+                    update("matching", 97);
+                    mine = voices.matches(&m, &reference).map(|(id, _)| id);
+                }
+            }
             let zh = prefs.language == "zh";
             let mut labels = BTreeMap::new();
             let mut segments = vec![];
@@ -466,6 +602,18 @@ pub fn clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn voices_survive_window_number_changes() {
+        let m = bundle();
+        let mut v = Voices::default();
+        let a = Some(vec![1., 0.]);
+        let b = Some(vec![0., 1.]);
+        let first = v.assign(&m, BTreeMap::from([(0, a.clone()), (1, b.clone())]));
+        let next = v.assign(&m, BTreeMap::from([(0, b), (1, a), (2, None)]));
+        assert_eq!(first[&0], next[&1]);
+        assert_eq!(first[&1], next[&0]);
+        assert!(!first.values().any(|id| *id == next[&2]));
+    }
     #[test]
     fn model_smoke() {
         let m = bundle();

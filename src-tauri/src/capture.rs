@@ -41,6 +41,9 @@ pub struct CaptureStatus {
 struct Track {
     path: PathBuf,
     writer: Option<Writer>,
+    parts: Vec<PathBuf>,
+    written: u64,
+    rate: u32,
     peak: f32,
     muted: bool,
     start: Instant,
@@ -54,30 +57,49 @@ impl Track {
             bits_per_sample: 16,
             sample_format: hound::SampleFormat::Int,
         };
-        self.writer = Some(hound::WavWriter::create(&self.path, spec)?);
+        let path = if self.parts.is_empty() {
+            self.path.clone()
+        } else {
+            self.path
+                .with_extension(format!("{:04}.wav", self.parts.len()))
+        };
+        self.writer = Some(hound::WavWriter::create(&path, spec)?);
+        self.parts.push(path);
+        self.rate = rate;
         Ok(())
     }
 
-    fn finish(&mut self, system_only: bool, end: Instant) -> hound::Result<Option<PathBuf>> {
-        // A silent loopback device can stop delivering buffers, even for the entire session.
+    fn write(&mut self, sample: i16) -> hound::Result<()> {
+        if self.written >= self.rate as u64 * media::MAX_SECONDS as u64 {
+            return Ok(());
+        }
+        let cap = self.rate.saturating_mul(1800).min(1 << 29);
+        if self.writer.as_ref().unwrap().duration() >= cap {
+            self.writer.take().unwrap().finalize()?;
+            self.open(self.rate)?;
+        }
+        self.writer.as_mut().unwrap().write_sample(sample)?;
+        self.written += 1;
+        Ok(())
+    }
+    fn finish(&mut self, system_only: bool, end: Instant) -> hound::Result<Vec<PathBuf>> {
         if system_only && self.writer.is_none() && self.error.is_none() {
             self.open(16000)?;
         }
-        let Some(mut writer) = self.writer.take() else {
-            return Ok(None);
-        };
-        if system_only {
+        if system_only && self.error.is_none() {
             let seconds = end
                 .saturating_duration_since(self.start)
                 .as_secs_f64()
-                .min(7200.);
-            let frames = (seconds * writer.spec().sample_rate as f64).round() as u32;
-            for _ in writer.duration()..frames {
-                writer.write_sample(0i16)?;
+                .min(media::MAX_SECONDS as f64);
+            let frames = (seconds * self.rate as f64).round() as u64;
+            for _ in self.written..frames {
+                self.write(0)?;
             }
         }
-        writer.finalize()?;
-        Ok(Some(self.path.clone()))
+        if let Some(writer) = self.writer.take() {
+            writer.finalize()?;
+        }
+        Ok(std::mem::take(&mut self.parts))
     }
 }
 #[derive(Clone)]
@@ -97,6 +119,9 @@ impl Sink {
             track: Arc::new(Mutex::new(Track {
                 path,
                 writer: None,
+                parts: vec![],
+                written: 0,
+                rate: 0,
                 peak: 0.,
                 muted: false,
                 start: Instant::now(),
@@ -127,24 +152,33 @@ impl Sink {
             if t.writer.is_none() {
                 t.open(rate)?;
             }
-            let writer = t.writer.as_mut().unwrap();
+            if rate != t.rate {
+                return Err(hound::Error::FormatError(
+                    "Audio device sample rate changed.",
+                ));
+            }
             // WASAPI loopback may deliver no buffers while other apps are silent.
-            let expected = (t.start.elapsed().as_secs_f64() * rate as f64) as usize;
-            let gap = expected.saturating_sub(writer.duration() as usize + data.len() / channels);
+            let expected = (t
+                .start
+                .elapsed()
+                .as_secs_f64()
+                .min(media::MAX_SECONDS as f64)
+                * rate as f64) as usize;
+            let gap = expected.saturating_sub(t.written as usize + data.len() / channels);
             if gap > rate as usize / 10 {
                 for _ in 0..gap {
-                    writer.write_sample(0i16)?
+                    t.write(0)?
                 }
             }
             for frame in data.chunks_exact(channels) {
                 if t.muted {
-                    writer.write_sample(0i16)?;
+                    t.write(0)?;
                     continue;
                 }
                 let sample =
                     frame.iter().map(|v| v.to_sample::<f32>()).sum::<f32>() / channels as f32;
                 t.peak = t.peak.max(sample.abs());
-                writer.write_sample((sample * 32767.) as i16)?;
+                t.write((sample * 32767.) as i16)?;
             }
             Ok(())
         };
@@ -251,9 +285,14 @@ struct Session {
     sinks: Vec<Sink>,
     dir: tempfile::TempDir,
     paused_at: Option<Instant>,
+    checked: Instant,
 }
 impl Session {
-    fn status(&self) -> Result<CaptureStatus> {
+    fn status(&mut self) -> Result<CaptureStatus> {
+        if self.checked.elapsed() >= Duration::from_secs(30) {
+            media::check_space(self.dir.path(), self.sinks.len() as u64 + 2)?;
+            self.checked = Instant::now();
+        }
         let end = self.paused_at.unwrap_or_else(Instant::now);
         let mut status = CaptureStatus {
             paused: self.paused_at.is_some(),
@@ -284,6 +323,7 @@ impl Recorder {
 }
 #[tauri::command]
 pub async fn start_capture(
+    db: State<'_, Store>,
     rec: State<'_, Recorder>,
     microphone: bool,
     system: bool,
@@ -291,6 +331,8 @@ pub async fn start_capture(
     if !microphone && !system {
         return Err("Select at least one audio source.".into());
     }
+    media::check_space(&db.staging, u64::from(microphone) + u64::from(system) + 2)?;
+    let staging = db.staging.clone();
     let (ready, rx) = tokio::sync::oneshot::channel();
     let (stop, wait) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
@@ -299,7 +341,10 @@ pub async fn start_capture(
             if microphone && unsafe { mac::finch_mic_permission() } == 0 {
                 return Err("Microphone access denied. Enable Finch in Privacy & Security.".into());
             }
-            let dir = tempfile::tempdir().map_err(err)?;
+            let dir = tempfile::Builder::new()
+                .prefix("capture-")
+                .tempdir_in(staging)
+                .map_err(err)?;
             let paused = Arc::new(AtomicBool::new(true));
             let mut sinks = Vec::new();
             let mic = if microphone {
@@ -340,12 +385,13 @@ pub async fn start_capture(
         }
     });
     let (sinks, dir) = rx.await.map_err(err)??;
-    let session = Session {
+    let mut session = Session {
         stop,
         thread,
         sinks,
         dir,
         paused_at: None,
+        checked: Instant::now(),
     };
     let mut current = rec.0.lock().unwrap();
     if current.is_some() {
@@ -361,8 +407,8 @@ pub fn set_capture_muted(
     source: Source,
     muted: bool,
 ) -> Result<CaptureStatus> {
-    let guard = rec.0.lock().unwrap();
-    let session = guard.as_ref().ok_or("No recording")?;
+    let mut guard = rec.0.lock().unwrap();
+    let session = guard.as_mut().ok_or("No recording")?;
     let sink = session
         .sinks
         .iter()
@@ -391,8 +437,8 @@ pub fn pause_capture(rec: State<Recorder>, paused: bool) -> Result<CaptureStatus
 }
 #[tauri::command]
 pub fn meter(rec: State<Recorder>) -> Result<CaptureStatus> {
-    let guard = rec.0.lock().unwrap();
-    guard.as_ref().ok_or("No recording")?.status()
+    let mut guard = rec.0.lock().unwrap();
+    guard.as_mut().ok_or("No recording")?.status()
 }
 #[tauri::command]
 pub async fn stop_capture(rec: State<'_, Recorder>, db: State<'_, Store>) -> Result<Audio> {
@@ -400,21 +446,41 @@ pub async fn stop_capture(rec: State<'_, Recorder>, db: State<'_, Store>) -> Res
     let end = session.paused_at.unwrap_or_else(Instant::now);
     let _ = session.stop.send(());
     let _ = session.thread.join();
-    let mut paths = vec![];
     let system_only = session.sinks.len() == 1 && session.sinks[0].source == Source::System;
-    for sink in session.sinks {
-        let mut t = sink.track.lock().unwrap();
-        if let Some(path) = t.finish(system_only, end).map_err(err)? {
-            paths.push(path)
+    let dir = session.dir;
+    let result = async {
+        let mut paths = vec![];
+        for sink in session.sinks {
+            let parts = {
+                let mut t = sink.track.lock().unwrap();
+                let parts = t.finish(system_only, end).map_err(err)?;
+                if let Some(error) = &t.error {
+                    return Err(error.clone());
+                }
+                parts
+            };
+            if !parts.is_empty() {
+                paths.push(media::join_parts(parts).await?);
+            }
         }
+        if paths.is_empty() {
+            return Err("No audio captured. Check audio devices and permissions.".into());
+        }
+        let files = paths.iter().map(|p| p.as_path()).collect::<Vec<_>>();
+        media::prepare(
+            &db,
+            &files,
+            Some(&format!("atrim=end={}", media::MAX_SECONDS)),
+        )
+        .await
     }
-    if paths.is_empty() {
-        return Err("No audio captured. Check audio devices and permissions.".into());
-    }
-    let files = paths.iter().map(|p| p.as_path()).collect::<Vec<_>>();
-    let res = media::prepare(&db, &files, Some("atrim=end=7200")).await;
-    drop(session.dir);
-    res
+    .await;
+    result.map_err(|error| {
+        format!(
+            "{error} Recording files retained in {}",
+            dir.keep().display()
+        )
+    })
 }
 
 #[cfg(test)]
@@ -429,6 +495,21 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn six_hour_rollover_preserves_elapsed_and_limits_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = Sink::new(dir.path(), Source::System, Arc::new(AtomicBool::new(false)));
+        // A low sample rate exercises every rollover without a six-hour wait.
+        sink.push(&[1f32], 1, 10);
+        let mut track = sink.track.lock().unwrap();
+        let end = track.start + Duration::from_secs(21605);
+        let parts = track.finish(true, end).unwrap();
+        assert_eq!(parts.len(), 12);
+        assert_eq!(
+            parts.into_iter().map(|p| samples(p).len()).sum::<usize>(),
+            216000
+        );
+    }
     #[test]
     fn mute_silences_only_the_selected_source_and_preserves_frame_count() {
         let dir = tempfile::tempdir().unwrap();
@@ -461,7 +542,7 @@ mod tests {
                     .unwrap()
                     .finish(false, Instant::now())
                     .unwrap()
-                    .unwrap(),
+                    .remove(0),
             )
         };
         assert_eq!(finish(mic), [32767, 0, 0, 32767, 32767]);
@@ -479,7 +560,7 @@ mod tests {
             sink.set_muted(true);
             let mut track = sink.track.lock().unwrap();
             let end = track.start + Duration::from_millis(250);
-            let frames = samples(track.finish(true, end).unwrap().unwrap());
+            let frames = samples(track.finish(true, end).unwrap().remove(0));
             assert_eq!(frames.len(), if has_audio { 12000 } else { 4000 });
             assert!(frames[if has_audio { 48 } else { 0 }..]
                 .iter()

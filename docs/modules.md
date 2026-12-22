@@ -28,7 +28,9 @@ Paths are relative to the repository root. Start with the [architecture](archite
 | [profiles.rs](../src-tauri/src/profiles.rs) | Profile validation, selection, migration and credential management |
 | [providers.rs](../src-tauri/src/providers.rs) | HTTP formats, limits, retries, connection tests, job lifecycle and [note prompts](../src-tauri/prompts/) |
 | [providers/context.rs](../src-tauri/src/providers/context.rs) | Model limit discovery and request token budgets |
-| [providers/review.rs](../src-tauri/src/providers/review.rs) | Batch review and note synthesis |
+| [providers/review.rs](../src-tauri/src/providers/review.rs) | Chat review and shared transcript splitting |
+| [providers/notes.rs](../src-tauri/src/providers/notes.rs) | Template-aware extraction, bounded consolidation, section writing and recovery |
+| [store/note_runs.rs](../src-tauri/src/store/note_runs.rs) | SQLite checkpoints for interrupted note jobs |
 | [providers/pipeline.rs](../src-tauri/src/providers/pipeline.rs) | Chunk planning, orchestration, ordered previews, checkpoint reuse and timings |
 | [alignment.rs](../src-tauri/src/alignment.rs) | Qwen output cleanup, response timing, speaker overlap and estimated splits |
 | [speakers.rs](../src-tauri/src/speakers.rs) | Local segmentation, clustering, enrollment, voice matching and WAV slicing |

@@ -53,15 +53,13 @@ export function ChangeReview({
         const segment = source?.record.transcript.segments[row]
         const before =
           c.target === "note"
-            ? source?.selection || source?.note?.body
+            ? source?.note?.body
             : source?.record.side_notes.find((n) => n.row === row)?.body
         const label =
           c.target === "new"
             ? t("New note", "新建笔记")
             : c.target === "note"
-              ? source?.selection
-                ? t("Edit selection", "编辑选区")
-                : t("Edit note", "编辑笔记")
+              ? t("Edit note", "编辑笔记")
               : t("Side note", "旁注")
         const status = review?.decisions[c.target]
         return (

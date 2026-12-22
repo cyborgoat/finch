@@ -14,7 +14,6 @@ import {
 import {
   focusFor,
   proposals,
-  replaceSelection,
   sameNote,
   validTargets,
 } from "../src/desktop/proposals.ts"
@@ -57,14 +56,11 @@ const record = {
   side_notes: [{ row: 0, body: "Verify" }],
 }
 
-test("only explicit draft or selection targets include unsaved writing", () => {
+test("only explicit draft targets include unsaved writing", () => {
   const draft = { ...note, body: "Unpublished text" }
   assert.equal(focusFor({ record }), undefined)
   assert.deepEqual(focusFor({ record, note }), { note: "N1" })
   assert.deepEqual(focusFor({ record, note: draft }), { draft: draft.body })
-  assert.deepEqual(focusFor({ record, note: draft, selection: "text" }), {
-    selection: "text",
-  })
   assert.deepEqual(focusFor({ record, row: 1 }), { row: "T2" })
   assert.ok(!sameNote(note, draft))
 })
@@ -110,12 +106,6 @@ test("reject partial, ambiguous and out-of-scope writes", () => {
       recap: true,
     }),
   )
-})
-
-test("only replace an unambiguous selection", () => {
-  assert.equal(replaceSelection("a b c", "b", "X"), "a X c")
-  assert.equal(replaceSelection("a b b", "b", "X"), undefined)
-  assert.equal(replaceSelection("a b c", "d", "X"), undefined)
 })
 
 test("a first send promotes only its own draft while another tab is active", () => {

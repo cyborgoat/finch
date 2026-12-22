@@ -1,4 +1,5 @@
 pub mod chat;
+pub mod note_runs;
 pub mod side_notes;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -302,6 +303,10 @@ impl Store {
         crate::media::clean_previews(&staging).map_err(err)?;
         let conn = Connection::open(root.join("library.sqlite")).map_err(err)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;
+ PRAGMA foreign_keys=ON;
+ CREATE TABLE IF NOT EXISTS note_runs(recording TEXT,kind TEXT,stamp BLOB,context_limit INTEGER,output_limit INTEGER,PRIMARY KEY(recording,kind));
+ CREATE TABLE IF NOT EXISTS note_steps(recording TEXT,kind TEXT,step TEXT,answer TEXT,PRIMARY KEY(recording,kind,step),
+   FOREIGN KEY(recording,kind) REFERENCES note_runs(recording,kind) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS prefs(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS analysis(recording TEXT PRIMARY KEY,stamp TEXT NOT NULL,turns TEXT NOT NULL);
@@ -517,6 +522,27 @@ impl Store {
             .map_err(err)?;
         Ok(())
     }
+    pub fn save_note(&self, id: &str, mut note: Note) -> Result<String> {
+        let new = note.id.is_empty();
+        if new {
+            note.id = uid()
+        }
+        let key = note.id.clone();
+        self.change(id, |r| {
+            if new {
+                r.notes.insert(0, note)
+            } else {
+                let existing = r
+                    .notes
+                    .iter_mut()
+                    .find(|n| n.id == key)
+                    .ok_or("Note missing")?;
+                *existing = note;
+            }
+            Ok(())
+        })?;
+        Ok(key)
+    }
     pub fn change(&self, id: &str, edit: impl FnOnce(&mut Recording) -> Result<()>) -> Result<()> {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction().map_err(err)?;
@@ -524,6 +550,15 @@ impl Store {
         let running = r.busy();
         let old_audio = r.audio.file.clone();
         edit(&mut r)?;
+        if old_audio != r.audio.file
+            || (running
+                && r.job
+                    .as_ref()
+                    .is_some_and(|j| j.kind == "speech" && j.status == "completed"))
+        {
+            tx.execute("DELETE FROM note_runs WHERE recording=?", [id])
+                .map_err(err)?;
+        }
         if old_audio != r.audio.file {
             tx.execute("DELETE FROM analysis WHERE recording=?", [id])
                 .map_err(err)?;
@@ -531,6 +566,13 @@ impl Store {
                 .map_err(err)?;
         }
         if running && !r.busy() {
+            if let Some(job) = r.job.as_ref().filter(|j| j.status == "completed") {
+                tx.execute(
+                    "DELETE FROM note_runs WHERE recording=? AND kind=?",
+                    params![id, job.kind],
+                )
+                .map_err(err)?;
+            }
             if r.job
                 .as_ref()
                 .is_some_and(|j| j.kind == "speech" && j.status == "completed")
@@ -567,6 +609,8 @@ impl Store {
         tx.execute("DELETE FROM analysis WHERE recording=?", [id])
             .map_err(err)?;
         tx.execute("DELETE FROM chunks WHERE recording=?", [id])
+            .map_err(err)?;
+        tx.execute("DELETE FROM note_runs WHERE recording=?", [id])
             .map_err(err)?;
         tx.execute("DELETE FROM history WHERE recording=?", [id])
             .map_err(err)?;

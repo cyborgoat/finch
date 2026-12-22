@@ -4,8 +4,8 @@ Finch is a Tauri 2 application. Vite bundles a React client. The webview calls R
 
 ## From capture to playback
 
-1. A dedicated thread opens only the selected sources. CPAL captures the microphone. System audio uses a Core Audio process tap on macOS or WASAPI loopback on Windows. Muted inputs write silence to their temporary WAV tracks. Pausing freezes the capture timeline for all sources.
-2. **Minimize** opens a separate always-on-top Tauri window. Rust updates the timer from the same capture session and monitors the two-hour limit while the main webview is minimized. The main window owns the unsaved preview. The timer position is stored locally in `recorder-position.json` in the application data directory.
+1. A dedicated thread opens only the selected sources. CPAL captures the microphone. System audio uses a Core Audio process tap on macOS or WASAPI loopback on Windows. Muted inputs write silence to their temporary WAV tracks. Pausing freezes the capture timeline for all sources. Each track rolls over after 30 minutes. The backend normalizes parts and joins their PCM payloads before mixing.
+2. **Minimize** opens a separate always-on-top Tauri window. Rust updates the timer from the same capture session and monitors the six-hour limit while the main webview is minimized. The main window owns the unsaved preview. The timer position is stored locally in `recorder-position.json` in the application data directory.
 3. A bundled FFmpeg executable handles mixing, imports and edits. The managed audio format is 16 kHz mono PCM16 WAV. The desktop stores previews in `staging/` and saved files in `audio/` inside the active library.
 4. The webview plays audio through Tauri's asset protocol, scoped to those two directories. TanStack Query loads the library list, selected recording and preferences separately.
 
@@ -22,7 +22,7 @@ Rust checks that the profile supplied by the UI still matches the active saved p
 
 The default library lives in Tauri’s application data directory for `com.cyborgoat.finch`. A small `data-folder.json` file there records the [selected library](quickstart.md#choose-a-data-folder). A separate `recent-libraries.json` stores up to five previous custom library paths. Switching validates the destination and restarts Finch. An empty destination can start fresh or take an independent copy. Migration uses SQLite backup and copies referenced WAV files into a temporary directory under the destination lock. It clears credential references on the copy, verifies the database, then publishes the audio and database before changing the startup path. Existing libraries are opened without merging. Each library holds an exclusive file lock during use. On open, Finch removes abandoned `finch-preview-<uuid>.wav` files in its staging folder. Older previews without this prefix are left alone.
 
-The local `library.sqlite` database contains seven tables.
+The local `library.sqlite` database contains nine tables.
 
 | Table | Contents and lifetime |
 | --- | --- |
@@ -32,13 +32,15 @@ The local `library.sqlite` database contains seven tables.
 | `chat_messages` | Question and answer pairs with saved note references (stable IDs and titles), separate provider-supplied thinking, inline source identifiers, source digest, model, time and completion status |
 | `history` | Finished job snapshots, including available [timings](performance.md). Deleting a recording clears its history. |
 | `analysis` | Local speaker turns keyed by recording, audio revision, model manifest, analysis shift, matching preference, display name and language. Renames update cached labels. Replacing or removing a voiceprint invalidates the cache. |
+| `note_runs` | Generation identity and planning limits for each recording and template. |
+| `note_steps` | Completed visible answers keyed by stage, position and rendered request digest. Removed with the parent run. |
 | `chunks` | Completed transcript fragments for interrupted jobs. A retry checks the audio revision, model and profile configuration, local labeling, part count and time boundaries before reuse. A successful speech job clears its checkpoints. |
 
-Replacing audio or deleting a recording clears both processing caches. Treat the library directory as private. It contains audio, notes, transcripts and possibly partial results.
+Replacing audio or deleting a recording clears processing checkpoints. Treat the library directory as private. It contains audio, notes, transcripts and possibly partial results.
 
 ## Models and credentials
 
-The bundled speaker models run through a statically linked sherpa-onnx runtime. The diarizer uses half the available parallelism, limited to one through four threads. Fast and Precise use window shift ratios of 0.3 and 0.1 respectively. Idle engines are released after about 15 minutes. See [speaker analysis and model upgrades](diarization.md).
+The bundled speaker models run through a statically linked sherpa-onnx runtime. The diarizer uses half the available parallelism, limited to one through four threads. Fast and Precise use window shift ratios of 0.3 and 0.1 respectively. Long recordings use 15-minute windows with up to ten seconds of extra audio at each end. Turns are clipped to the window, and confident speaker embeddings are matched across windows. Idle engines are released after about 15 minutes. See [speaker analysis and model upgrades](diarization.md).
 
 API keys and the optional model-tagged personal embedding use macOS Keychain or Windows Credential Manager. Rust checks the saved URL before reusing a key. The open library caches authorized API keys in memory by category, profile, URL and credential ID. Replacing or removing a key evicts the old entry. Unsaved test keys never enter this cache. Loopback endpoints bypass system proxies. Speech requests carry WAV audio. AI note requests use the saved transcript, relevant preferences and the selected built-in or custom template. See [API setup](quickstart.md) and [voiceprint privacy](voiceprint-profiles.md).
 
@@ -54,10 +56,14 @@ The Rust agent indexes the scoped snapshot locally. Native OpenAI and Anthropic 
 
 A turn can retry one empty review batch or empty final response. The final retry uses the same evidence without streaming. Only the final answer streams to the composer. Narrowed scopes exclude history. Stable note IDs resolve to revision-specific citation numbers at send time.
 
-Comprehensive reviews and long template jobs extract findings from sequential batches, then consolidate them in bounded groups before final synthesis. Chat review results and tool activity stay in memory. The model receives no audio. A SHA-256 digest of the audio identity, transcript, notes and any side notes prevents old references from resolving against changed material.
+Comprehensive chat reviews extract findings from sequential batches, then consolidate them in bounded groups before final synthesis. Chat review results and tool activity stay in memory. The model receives no audio. A SHA-256 digest of the audio identity, transcript, notes and any side notes prevents old references from resolving against changed material.
 
-AI summaries and templates share one empty-response retry across review and final writing. The final retry uses the streaming transport with the same evidence. If final writing fails after a completed multi-batch review, Finch saves the consolidated findings as a recovery note in the same transaction as the failed job. That job references the note ID and a digest of the audio identity, transcript, rendered task and findings. An explicit final-only retry checks the digest before using the saved findings. Starting a new job leaves the recovery note in the library.
+AI notes use a separate Rust pipeline. The review pass keeps spoken text in order with speaker labels for attribution. Chat handles source IDs and playback timestamps. The planner counts the rendered instructions, reserves output and a safety margin, and defaults to 8,192 context tokens when discovery fails. Consecutive groups of up to four findings are reduced with a local length bound. Finch uses English and Chinese wording to prioritize likely decisions, commitments and corrections locally during compression. The meeting summary writer receives up to about 1,536 tokens of selected findings for a short overview and key outcomes.
 
-Chat can include an explicit draft or selection for the current request. The client validates proposed Markdown changes after a complete response and retains the original targets in memory for comparison at acceptance. The model has no write access. Approved note edits use the editor draft. Explicit side-note saves check the prior annotation or transcript row inside a database transaction. Reopening a conversation after restart allows previewing past proposals without replaying writes.
+Each built-in template has English and Simplified Chinese instructions. The first paragraph defines which facts to keep during review. The final writer also receives the formatting instructions. Every stage, including automatic compaction, requests the selected note language. Only generated model output passes through Markdown normalization. Saving edits and exporting Markdown preserve the note body as supplied.
+
+A job can retry one empty answer using the streaming transport. If a provider reports an output limit with visible text, Finch discards the fragment, condenses previously reviewed evidence and requests one shorter answer for that step. Every completed step is stored locally. Resume checks the audio, transcript, task, profile and generation version. A failed final composition preserves the findings as a labeled recovery draft. Successful note insertion and checkpoint cleanup share one transaction.
+
+Chat can include an explicit draft for the current request. The client validates proposed Markdown changes after a complete response and retains the original targets in memory for comparison at acceptance. The model has no write access. Approved note edits use the editor draft. Explicit side-note saves check the prior annotation or transcript row inside a database transaction. Reopening a conversation after restart allows previewing past proposals without replaying writes.
 
 One request per recording can stream through its own Tauri channel. Typed events separate the start signal, read activity, thinking and answer text. Finch recognizes OpenAI-compatible reasoning fields, Anthropic thinking blocks and leading `<think>` tags. Only the question and answer enter future conversation history sent to the model. Chat cancellation is independent of transcription and note generation. The stream reader processes the last buffered event even without a trailing newline. It accepts explicit successful stop reasons or a stream terminator. A disconnect alone leaves an incomplete reply. Retrying keeps the previous partial answer until a complete replacement commits. Stopped replies retain partial text. On startup, unfinished questions are marked interrupted and can be retried. Deleting a recording cascades to its chats and messages.
