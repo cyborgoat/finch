@@ -884,11 +884,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   <Transcript
                     side={side}
                     reveal={reveal}
-                    ask={(row) =>
-                      row === undefined
-                        ? assistant.recap()
-                        : assistant.ask({ row })
-                    }
+                    recap={assistant.recap}
                     preview={current?.segments}
                     r={r}
                     prefs={prefs}

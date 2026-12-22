@@ -5,7 +5,9 @@ import {
   BookOpen,
   Bug,
   Check,
+  CodeXml,
   Copy,
+  Download,
   History,
   RefreshCw,
 } from "lucide-react"
@@ -16,14 +18,16 @@ export function About() {
   const t = useText()
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState("")
-  const latest = useQuery({
-    queryKey: ["latest-version"],
-    queryFn: () => call("latest_version"),
+  const update = useQuery({
+    queryKey: ["check-for-updates"],
+    queryFn: () => call("check_for_updates"),
     enabled: false,
   })
+  const showDownloads = !update.isFetching && (update.isError || !!update.data)
   const links = [
-    ["releases", History, t("Release notes and downloads", "更新日志与下载")],
+    ["releases", History, t("GitHub releases", "GitHub 发布版本")],
     ["docs", BookOpen, t("Documentation", "使用文档")],
+    ["source", CodeXml, t("Source code", "源代码")],
     ["issues", Bug, t("Report an issue", "报告问题")],
   ] as const
   const licenses = [
@@ -39,53 +43,75 @@ export function About() {
     window.innerWidth + " × " + window.innerHeight,
   ].join(" · ")
   async function open(
-    destination: (typeof links)[number][0] | (typeof licenses)[number][0],
+    destination:
+      | (typeof links)[number][0]
+      | (typeof licenses)[number][0]
+      | "downloads"
+      | "organization"
+      | "author",
   ) {
     setError("")
     try {
       await call("open_destination", { destination })
-    } catch (e) {
-      setError(String(e))
+    } catch {
+      setError(
+        destination === "downloads"
+          ? t(
+              "Open https://finch.x21labs.com/#download in your browser.",
+              "请在浏览器中打开 https://finch.x21labs.com/#download。",
+            )
+          : t("Couldn’t open the link. Try again.", "无法打开链接，请重试。"),
+      )
     }
   }
   return (
     <div className="stack aboutFinch">
       <header>
-        <img src="/finch.svg" width={52} height={52} alt="" />
-        <div>
-          <h3>Finch</h3>
-          <p>v{version}</p>
+        <img src="/finch.svg" width={84} height={84} alt="" />
+        <h3>Finch</h3>
+        <p>
+          {t("Version", "版本")} {version}
+        </p>
+        <div className="aboutActions">
+          <button
+            className={showDownloads ? "" : "primary"}
+            disabled={update.isFetching}
+            onClick={() => {
+              setError("")
+              void update.refetch()
+            }}
+          >
+            <RefreshCw className={update.isFetching ? "spin" : ""} />
+            {update.isFetching
+              ? t("Checking…", "正在检查…")
+              : t("Check for updates", "检查更新")}
+          </button>
+          {showDownloads && (
+            <button className="primary" onClick={() => void open("downloads")}>
+              <Download />
+              {t("View downloads", "查看下载")}
+            </button>
+          )}
         </div>
-        <button
-          disabled={latest.isFetching}
-          onClick={() => void latest.refetch()}
-        >
-          <RefreshCw className={latest.isFetching ? "spin" : ""} />
-          {latest.isFetching
-            ? t("Checking…", "正在检查…")
-            : t("Check for updates", "检查更新")}
-        </button>
-      </header>
-      {!latest.isFetching &&
-        (latest.isError ? (
+        {!update.isFetching && update.isError && (
           <p role="alert" className="danger">
             {t(
-              "Couldn’t check for updates. Open release notes to check manually.",
-              "无法检查更新，请打开更新日志手动查看。",
+              "Couldn’t check for updates. Try again or check the downloads page.",
+              "无法检查更新，请重试或前往下载页面查看。",
             )}
           </p>
-        ) : (
-          latest.data && (
-            <p role="status" className="success">
-              {latest.data.localeCompare(version, "en", { numeric: true }) > 0
-                ? t(
-                    `Finch ${latest.data} is available. See downloads below.`,
-                    `Finch ${latest.data} 已发布，请在下方下载。`,
-                  )
-                : t("Finch is up to date.", "Finch 已是最新版本。")}
-            </p>
-          )
-        ))}
+        )}
+        {!update.isFetching && update.isSuccess && (
+          <p role="status" className="success">
+            {update.data
+              ? t(
+                  `Finch ${update.data} is available. Choose your installer on the downloads page.`,
+                  `Finch ${update.data} 已发布，请在下载页面选择安装包。`,
+                )
+              : t("Finch is up to date.", "Finch 已是最新版本。")}
+          </p>
+        )}
+      </header>
       <div className="aboutLinks">
         {links.map(([destination, Icon, label]) => (
           <button key={destination} onClick={() => void open(destination)}>
@@ -110,7 +136,7 @@ export function About() {
             } catch {
               setError(
                 t(
-                  "Select the diagnostics below to copy manually.",
+                  "Select the diagnostics to copy them manually.",
                   "请手动选择并复制下方诊断信息。",
                 ),
               )
@@ -131,6 +157,16 @@ export function About() {
             {label}
           </button>
         ))}
+      </div>
+      <div className="aboutCredit">
+        © {new Date().getFullYear()}
+        <button className="link" onClick={() => void open("organization")}>
+          x21labs
+        </button>
+        ·
+        <button className="link" onClick={() => void open("author")}>
+          @cyborgoat
+        </button>
       </div>
     </div>
   )

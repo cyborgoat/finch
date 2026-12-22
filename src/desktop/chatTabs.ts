@@ -1,4 +1,22 @@
-// An empty ID is an unsaved conversation. Never persist drafts or message text.
+import type { ChatScope, Mention } from "./api"
+import type { Intent } from "./proposals"
+
+export type Draft = {
+  text?: string
+  mentions?: Mention[]
+  intent?: Intent
+  scope?: ChatScope
+}
+
+// Only a first send creates a SQLite thread. Draft IDs are local to this session.
+export function newTab() {
+  return "draft:" + crypto.randomUUID()
+}
+
+export function unsaved(id: string) {
+  return id.startsWith("draft:")
+}
+
 export type TabState = { ids: string[]; active: string }
 
 function key(recording: string) {
@@ -9,7 +27,7 @@ export function restoreTabs(
   recording: string,
   threads: { id: string }[],
 ): TabState {
-  const first = threads[0]?.id ?? ""
+  const first = threads[0]?.id ?? newTab()
   try {
     const saved = JSON.parse(localStorage.getItem(key(recording)) || "null")
     if (Array.isArray(saved?.ids)) {
@@ -20,7 +38,7 @@ export function restoreTabs(
           ids,
           active: ids.includes(saved.active) ? saved.active : ids[0],
         }
-      if (!saved.ids.length) return { ids: [""], active: "" }
+      if (!saved.ids.length) return singleTab()
     }
   } catch {
     // Storage may be unavailable or from an older webview.
@@ -31,13 +49,33 @@ export function restoreTabs(
 export function saveTabs(recording: string, tabs?: TabState) {
   try {
     if (!tabs) return localStorage.removeItem(key(recording))
-    const ids = tabs.ids.filter(Boolean)
+    const ids = tabs.ids.filter((id) => !unsaved(id))
     localStorage.setItem(
       key(recording),
-      JSON.stringify({ ids, active: tabs.active || ids[0] }),
+      JSON.stringify({
+        ids,
+        active: unsaved(tabs.active) ? ids[0] : tabs.active,
+      }),
     )
   } catch {
     // Tab navigation still works in memory.
+  }
+}
+
+function singleTab(): TabState {
+  const active = newTab()
+  return { ids: [active], active }
+}
+
+export function commitTab(
+  tabs: TabState,
+  draft: string,
+  target: string,
+): TabState {
+  if (draft === target) return tabs
+  return {
+    ids: tabs.ids.map((id) => (id === draft ? target : id)),
+    active: tabs.active === draft ? target : tabs.active,
   }
 }
 
@@ -45,8 +83,10 @@ export function withoutTab(tabs: TabState, id: string): TabState {
   const index = tabs.ids.indexOf(id)
   if (index < 0) return tabs
   const ids = tabs.ids.filter((item) => item !== id)
+  if (!ids.length) return singleTab()
   return {
-    ids: ids.length ? ids : [""],
-    active: tabs.active === id ? (ids[index] ?? ids.at(-1) ?? "") : tabs.active,
+    ids,
+    active:
+      tabs.active === id ? (ids[index] ?? ids[ids.length - 1]) : tabs.active,
   }
 }

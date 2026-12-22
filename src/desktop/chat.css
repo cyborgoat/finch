@@ -408,9 +408,8 @@
   gap: 6px;
   justify-content: center;
 }
-.chatTools small {
-  margin-right: auto;
-  flex-shrink: 0;
+.chatTools > :first-child:not(.sourceScope) {
+  margin-left: auto;
 }
 .chatTools .quickProfile {
   max-width: 25%;
@@ -432,15 +431,16 @@
   min-height: 32px;
   padding: 0;
 }
+.chatTools .send .lucide-square {
+  width: 12px;
+  height: 12px;
+}
 .chatMissing {
   padding: 18px;
 }
 @container (max-width: 620px) {
   .chatTools {
     flex-wrap: wrap;
-  }
-  .chatTools small {
-    font-size: 11px;
   }
   .chatTools .destination {
     flex: 1;
@@ -610,31 +610,25 @@
   .chatBar .historyToggle {
     padding-inline: 6px;
   }
-  .chatTools small {
-    width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .chatTools .quickProfile {
     max-width: 36%;
   }
 }
 .chatTools .sourceScope {
+  width: auto;
+  max-width: 38%;
   min-width: 0;
-  flex-shrink: 1;
-}
-.sourceScope select {
+  margin-right: auto;
   border: 0;
-  color: inherit;
-  font-size: inherit;
+  color: var(--sub);
+  font-size: 12px;
   min-height: 24px;
   padding: 0 3px;
   text-overflow: ellipsis;
   background: transparent;
   cursor: pointer;
 }
-.sourceScope select:hover {
+.chatTools .sourceScope:hover {
   background: var(--hover);
 }
 .chatPrompt {

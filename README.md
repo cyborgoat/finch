@@ -10,6 +10,8 @@ Finch is a Tauri 2 desktop app. Your library lives on your computer. Record your
 
 [Website](https://finch.x21labs.com) · **[Download for Mac](https://github.com/x21labs/finch/releases/latest/download/Finch.dmg)** · **[Download for Windows](https://github.com/x21labs/finch/releases/latest)** · [Install guide](docs/quickstart.md#install-a-release)
 
+Already using Finch? Open **Settings → About → Check for updates**. If you installed the original 0.0.2 build, [download 0.0.2 again](https://github.com/x21labs/finch/releases/tag/v0.0.2) to get the chat and side note fixes. The version number hasn't changed.
+
 **Transcription sends audio to the speech API you choose.** AI notes send the transcript, template and relevant writing preferences to your language model. Chat sends the question, source metadata and recent history, then reads relevant excerpts from the allowed sources. Type `@` to reference saved notes. Full reviews can send all allowed material in batches. One action can make several API requests. Explicitly targeting a draft or selection also sends that text. Each connection is optional. Finch bundles CPU models for local speaker separation and an optional personal voiceprint. Speech recognition and text generation use only the APIs you configure.
 
 **Working offline?** [Configure local transcription, notes and chat with Ollama](docs/local-ollama.md). You choose the address and model for each profile. After setup, both can run on this computer without an internet connection.

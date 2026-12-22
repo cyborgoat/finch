@@ -239,13 +239,8 @@ impl Api {
         context::Budget::new(&self.config, text)?.apply_limit(&self.config, &mut payload, limit);
         let _permit = self.slots.acquire().await.map_err(err)?;
         let v = self.send(self.llm_request(payload)).await?;
-        if v["stop_reason"] == "max_tokens"
-            || v.pointer("/choices/0/finish_reason")
-                .is_some_and(|r| r == "length")
-        {
-            return Err("Reply reached the model output limit.".into());
-        }
-        reply_text(&v, anthropic).map(str::to_owned)
+        chat::completion(&v, anthropic)?;
+        reply_text(&v, anthropic)
     }
     fn llm_request(&self, mut payload: Value) -> reqwest::RequestBuilder {
         // Auto must omit the parameter for gateways without effort controls.
@@ -268,21 +263,53 @@ impl Api {
     }
 }
 
-fn reply_text(v: &Value, anthropic: bool) -> Result<&str> {
-    let text = if anthropic {
-        v["content"].as_array().and_then(|items| {
-            items
-                .iter()
-                .filter_map(|item| item["text"].as_str())
-                .find(|text| !text.trim().is_empty())
-        })
+const EMPTY_REPLY: &str = "No text returned by the model.";
+
+// Gateways can return a string or an ordered list of content blocks. Only
+// include visible text, even if other blocks carry text-like fields.
+fn text_block(block: &Value) -> Option<&str> {
+    match block["type"].as_str() {
+        None | Some("text" | "output_text" | "text_delta") => {
+            block.as_str().or_else(|| block["text"].as_str())
+        }
+        _ => None,
+    }
+}
+
+fn visible_text(content: &Value) -> String {
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(text_block)
+        .collect()
+}
+
+fn reply_text(v: &Value, anthropic: bool) -> Result<String> {
+    let message = if anthropic {
+        v
     } else {
-        v.pointer("/choices/0/message/content")
-            .and_then(Value::as_str)
+        &v["choices"][0]["message"]
     };
-    text.map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "No text returned by the model.".into())
+    if !message.is_object() {
+        return Err("Invalid provider response".into());
+    }
+    let text = visible_text(&message["content"]);
+    let text = text.trim();
+    let answer = if let Some(thinking) = text.strip_prefix("<think>") {
+        thinking
+            .split_once("</think>")
+            .map_or("", |(_, answer)| answer.trim())
+    } else {
+        text
+    };
+    if answer.is_empty() {
+        return Err(EMPTY_REPLY.into());
+    }
+    Ok(answer.to_owned())
 }
 
 #[derive(serde::Serialize)]

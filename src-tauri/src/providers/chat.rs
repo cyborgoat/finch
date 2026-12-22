@@ -193,8 +193,15 @@ const CLOSED: &str = "Connection closed before the reply finished.";
 const INTERRUPTED: &str = "The provider interrupted the reply.";
 const LIMIT: &str = "Reply reached the model output limit.";
 
-fn completion(v: &Value, anthropic: bool) -> Result<bool> {
-    if v.get("error").is_some_and(|e| !e.is_null()) || v["type"] == "error" {
+pub(super) fn completion(v: &Value, anthropic: bool) -> Result<bool> {
+    let choice = &v["choices"][0];
+    if ["message", "delta"].iter().any(|field| {
+        choice[*field]["refusal"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    }) || v.get("error").is_some_and(|e| !e.is_null())
+        || v["type"] == "error"
+    {
         return Err(INTERRUPTED.into());
     }
     let reason = if anthropic {
@@ -231,10 +238,13 @@ fn emit_fields(v: &Value, emit: &mut impl FnMut(ChatDelta)) {
     {
         emit(ChatDelta::Thinking(text.into()));
     }
-    if let Some(text) = v["content"].as_str().or_else(|| v["text"].as_str()) {
-        if !text.is_empty() {
-            emit(ChatDelta::Answer(text.into()));
-        }
+    let text = if v["content"].is_null() {
+        text_block(v).unwrap_or_default().to_owned()
+    } else {
+        visible_text(&v["content"])
+    };
+    if !text.is_empty() {
+        emit(ChatDelta::Answer(text));
     }
 }
 
@@ -328,7 +338,15 @@ impl ChatStream {
                             emit_fields(&v["delta"], emit);
                         }
                     } else {
-                        emit_fields(&v["choices"][0]["delta"], emit);
+                        let choice = &v["choices"][0];
+                        let part = choice.get("delta").unwrap_or(&choice["message"]);
+                        if part["tool_calls"]
+                            .as_array()
+                            .is_some_and(|calls| !calls.is_empty())
+                        {
+                            return Err(INTERRUPTED.into());
+                        }
+                        emit_fields(part, emit);
                     }
                     if completion(&v, self.anthropic)? {
                         return Ok(true);
@@ -352,20 +370,52 @@ impl ChatStream {
 }
 
 impl Api {
-    async fn stream_chat(&self, body: Value, mut emit: impl FnMut(ChatDelta)) -> Result<()> {
+    async fn stream_chat(
+        &self,
+        mut body: Value,
+        retry_available: bool,
+        mut emit: impl FnMut(ChatDelta),
+    ) -> Result<()> {
+        if self.chat_attempt(body.clone(), &mut emit).await? {
+            return Ok(());
+        }
+        if retry_available {
+            // Reuse the final evidence without running any tools again.
+            emit(ChatDelta::Activity(
+                json!({"action":"retry_answer","detail":"","count":0,"total":0}),
+            ));
+            body["stream"] = false.into();
+            if self.chat_attempt(body, &mut emit).await? {
+                return Ok(());
+            }
+        }
+        Err(
+            "The model finished without an answer. Try another model or increase the output limit."
+                .into(),
+        )
+    }
+
+    async fn chat_attempt(&self, body: Value, emit: &mut impl FnMut(ChatDelta)) -> Result<bool> {
+        let mut answered = false;
+        let mut forward = |delta| {
+            if let ChatDelta::Answer(text) = &delta {
+                answered |= !text.trim().is_empty();
+            }
+            emit(delta);
+        };
         let mut content = Content::default();
         let result = self
             .read_chat(body, |delta| match delta {
-                ChatDelta::Answer(text) => content.push(text, &mut emit),
-                other => emit(other),
+                ChatDelta::Answer(text) => content.push(text, &mut forward),
+                other => forward(other),
             })
             .await;
         match content {
-            Content::Opening(text) => emit(ChatDelta::Answer(text)),
-            Content::Thinking(text) => emit(ChatDelta::Thinking(text)),
+            Content::Opening(text) => forward(ChatDelta::Answer(text)),
+            Content::Thinking(text) => forward(ChatDelta::Thinking(text)),
             _ => {}
         }
-        result
+        result.map(|_| answered)
     }
 
     async fn read_chat(&self, body: Value, mut emit: impl FnMut(ChatDelta)) -> Result<()> {
@@ -406,7 +456,15 @@ impl Api {
                     }
                 }
             } else {
-                emit_fields(&v["choices"][0]["message"], &mut emit);
+                let message = &v["choices"][0]["message"];
+                if !message.is_object()
+                    || message["tool_calls"]
+                        .as_array()
+                        .is_some_and(|calls| !calls.is_empty())
+                {
+                    return Err(INTERRUPTED.into());
+                }
+                emit_fields(message, &mut emit);
             }
             return completion(&v, anthropic).map(|_| ());
         }
@@ -529,19 +587,16 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
             match &chunk {
                 ChatDelta::Thinking(text) => thinking.push_str(text),
                 ChatDelta::Answer(text) => answer.push_str(text),
+                ChatDelta::Activity(step) if step["action"] == "retry_answer" => {
+                    thinking.clear();
+                    answer.clear();
+                },
                 ChatDelta::Activity(_) => {},
                 ChatDelta::Start => return,
             }
             let _ = delta.send(chunk);
         }) => result,
     };
-    let result = result.and_then(|_| {
-        if answer.trim().is_empty() && !token.is_cancelled() {
-            Err("No text returned by the model.".into())
-        } else {
-            Ok(())
-        }
-    });
     db.finish_turn(&id, &request, &answer, &thinking, result)
 }
 
@@ -811,6 +866,13 @@ mod tests {
         }
         let partial = r#"data: {"choices":[{"delta":{"content":"你好"}}]}"#;
         assert_eq!(parse(partial, false), ("你好".into(), Err(CLOSED.into())));
+        let blocks = json!({"choices":[{"delta":{"content":[
+            {"type":"text","text":"A"},{"type":"thinking","text":"ignored"},{"type":"text","text":"B"}
+        ]},"finish_reason":"stop"}]});
+        assert_eq!(
+            parse(&format!("data: {blocks}"), false),
+            ("AB".into(), Ok(()))
+        );
         for ending in [
             "data: [DONE]",
             r#"data: {"choices":[{"finish_reason":"stop"}]}"#,
@@ -938,7 +1000,7 @@ mod tests {
             let mut answer = String::new();
             let mut thinking = String::new();
             let result = api
-                .stream_chat(body, |chunk| match chunk {
+                .stream_chat(body, true, |chunk| match chunk {
                     ChatDelta::Answer(s) => answer.push_str(&s),
                     ChatDelta::Thinking(s) => thinking.push_str(&s),
                     ChatDelta::Start | ChatDelta::Activity(_) => unreachable!(),

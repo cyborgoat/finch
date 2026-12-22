@@ -8,6 +8,7 @@ struct Piece {
     id: String,
     value: Value,
     searchable: String,
+    span: Option<(f64, f64)>,
     cost: usize,
 }
 
@@ -18,6 +19,18 @@ pub(super) struct Library {
     pub priority: Vec<String>,
     pub pin_focus: bool,
     pub limit: usize,
+}
+
+// Accept the same minute:second and hour:minute:second labels used by the player.
+fn timestamp(word: &str) -> Option<f64> {
+    let mut parts = word.split(':').rev();
+    let seconds = parts.next()?.parse::<u32>().ok()?;
+    let minutes = parts.next()?.parse::<u32>().ok()?;
+    let hours = parts.next().map(str::parse::<u32>).transpose().ok()?;
+    if seconds >= 60 || (hours.is_some() && minutes >= 60) || parts.next().is_some() {
+        return None;
+    }
+    Some(hours.unwrap_or(0) as f64 * 3600. + minutes as f64 * 60. + seconds as f64)
 }
 
 fn terms(query: &str) -> HashSet<String> {
@@ -135,6 +148,14 @@ impl Library {
                 text.push_str("\nOriginal quote: ");
                 text.push_str(quote.as_str().unwrap_or(""));
             }
+            let segment = id
+                .strip_prefix('T')
+                .and_then(|row| row.parse::<usize>().ok()?.checked_sub(1))
+                .and_then(|index| record.transcript.segments.get(index));
+            let label = segment
+                .and_then(|seg| seg.speaker.as_deref())
+                .or_else(|| item["title"].as_str())
+                .unwrap_or("");
             let chunks = review::split(&text, (limit * 3 / 4).max(32));
             for (i, chunk) in chunks
                 .iter()
@@ -162,8 +183,8 @@ impl Library {
                 pieces.push(Piece {
                     id: id.clone(),
                     value: data,
-                    searchable: format!("{} {}", item["title"].as_str().unwrap_or(""), chunk)
-                        .to_lowercase(),
+                    searchable: format!("{label} {chunk}").to_lowercase(),
+                    span: segment.map(|seg| (seg.start, seg.end)),
                     cost,
                 });
             }
@@ -228,6 +249,10 @@ impl Library {
             return Err(invalid.into());
         }
         let keywords = terms(&query);
+        let times: Vec<_> = query
+            .split(|c: char| !c.is_ascii_digit() && c != ':')
+            .filter_map(timestamp)
+            .collect();
         let id = args["id"].as_str().unwrap_or("");
         let mut ranked = Vec::new();
         let mut listed = HashSet::new();
@@ -275,12 +300,9 @@ impl Library {
                         &p.id == f || source["segment"].as_str() == Some(f.as_str())
                     }) => {}
                 "read_transcript" if p.id.starts_with('T') => {
-                    let time = source[1]
-                        .as_f64()
-                        .or_else(|| source["start_seconds"].as_f64())
-                        .unwrap_or_default();
+                    let (begin, finish) = p.span.unwrap_or_default();
                     let row = p.id[1..].parse::<f64>().unwrap_or_default();
-                    if time < start || time > end || row < from || row > to {
+                    if finish < start || begin > end || row < from || row > to {
                         continue;
                     }
                 }
@@ -293,6 +315,13 @@ impl Library {
                         .filter(|k| p.searchable.contains(k.as_str()))
                         .count()
                         + if p.searchable.contains(&query) { 10 } else { 0 };
+                    if keywords.contains(&p.id.to_ascii_lowercase())
+                        || p.span.is_some_and(|(start, end)| {
+                            times.iter().any(|&at| start.floor() <= at && at <= end)
+                        })
+                    {
+                        score += 100;
+                    }
                     if score == 0 {
                         continue;
                     }

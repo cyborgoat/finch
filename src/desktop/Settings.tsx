@@ -157,7 +157,7 @@ export function Preferences({
       "about",
       t("About", "关于"),
       Info,
-      "version update release license documentation help issues diagnostics 版本 更新 许可 文档 帮助 反馈 诊断",
+      "finch version update release download install github source license documentation help issues diagnostics 版本 更新 下载 安装 源码 许可 文档 帮助 反馈 诊断",
     ],
   ] as const
   const query = search

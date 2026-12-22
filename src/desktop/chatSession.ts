@@ -15,7 +15,15 @@ import {
   type Config,
 } from "./api"
 
-import { restoreTabs, saveTabs, withoutTab, type TabState } from "./chatTabs"
+import {
+  commitTab,
+  restoreTabs,
+  saveTabs,
+  unsaved,
+  withoutTab,
+  type Draft,
+  type TabState,
+} from "./chatTabs"
 import { focusFor, proposals, validTargets, type Origin } from "./proposals"
 
 export type Review = {
@@ -24,18 +32,32 @@ export type Review = {
 }
 
 type Live = ChatTurn & { thread: string; retry?: string }
+type Send = {
+  question: string
+  profile: Config
+  previous?: Pick<ChatTurn, "id" | "status">
+  origin: Origin
+  mentions: Mention[]
+}
 type Session = {
   tabs?: TabState
-  drafts: Record<string, string>
-  mentions?: Record<string, Mention[]>
-  activity?: Record<string, Activity[]>
+  drafts: Record<string, Draft>
+  starting?: string
   live?: Live
-  reviews?: Record<string, Review>
+  turns: Record<
+    string,
+    {
+      thread: string
+      context: Omit<Origin, "record">
+      activity?: Activity[]
+      review?: Review
+    }
+  >
 }
 
 // Query observers batch updates. Subscribe synchronously for controlled input
 // so pressing Enter immediately after editing sends the visible text.
-const empty: Session = { drafts: {} }
+const empty: Session = { drafts: {}, turns: {} }
 client.setQueryDefaults(["chat-session"], { gcTime: Infinity })
 
 // Keep drafts and the in-flight turn available while switching views. Only saved
@@ -84,20 +106,22 @@ export function useChats(id: string, updated: number) {
   const history = useQuery({
     queryKey: [...key, "turns", thread, updated],
     queryFn: () => call("chat_messages", { id, thread }),
-    enabled: !!thread,
+    enabled: !unsaved(thread),
   })
+  const composer = session.drafts[thread] ?? {}
+  function hasDraft(id: string) {
+    const d = session.drafts[id]
+    return !!(d?.text?.trim() || d?.mentions?.length || d?.intent)
+  }
   function select(active: string) {
-    if (!list.data) return
-    if (active === thread) return
-    const ids = tabs.ids.includes(active)
-      ? tabs.ids
-      : tabs.ids.length === 1 &&
-          !thread &&
-          !session.drafts[""] &&
-          !session.mentions?.[""]?.length
-        ? [active]
-        : [...tabs.ids, active]
-    patch((s) => ({ ...s, tabs: { ids, active } }))
+    if (!list.data || active === thread) return
+    patch((s) => {
+      const current = s.tabs ?? tabs
+      const ids = current.ids.includes(active)
+        ? current.ids
+        : [...current.ids, active]
+      return { ...s, tabs: { ids, active } }
+    })
   }
   function move(from: number, to: number) {
     if (from === to || to < 0 || to >= tabs.ids.length) return
@@ -105,23 +129,28 @@ export function useChats(id: string, updated: number) {
     ids.splice(to, 0, ...ids.splice(from, 1))
     patch((s) => ({ ...s, tabs: { ids, active: tabs.active } }))
   }
-  function forget(target: string) {
+  function forget(target: string, deleted = false) {
     patch((s) => {
       const drafts = { ...s.drafts }
       delete drafts[target]
-      const mentions = { ...s.mentions }
-      delete mentions[target]
+      const turns = deleted
+        ? Object.fromEntries(
+            Object.entries(s.turns).filter(
+              ([, turn]) => turn.thread !== target,
+            ),
+          )
+        : s.turns
       return {
         ...s,
         drafts,
-        mentions,
+        turns,
         tabs: withoutTab(s.tabs ?? tabs, target),
       }
     })
   }
   async function close(target: string) {
     if (
-      (session.drafts[target]?.trim() || session.mentions?.[target]?.length) &&
+      hasDraft(target) &&
       !(await confirm(
         t("Discard this unsent message?", "丢弃这条未发送的消息？"),
         { kind: "warning" },
@@ -130,12 +159,15 @@ export function useChats(id: string, updated: number) {
       return
     forget(target)
   }
-  function draft(text: string, mentions?: Mention[]) {
+  function edit(change: Draft) {
     patch((s) => ({
       ...s,
-      drafts: { ...s.drafts, [thread]: text },
-      ...(mentions && { mentions: { ...s.mentions, [thread]: mentions } }),
+      tabs: s.tabs ?? tabs,
+      drafts: { ...s.drafts, [thread]: { ...s.drafts[thread], ...change } },
     }))
+  }
+  function draft(text: string, mentions?: Mention[]) {
+    edit({ text, ...(mentions && { mentions }) })
   }
   const refresh = () => client.invalidateQueries({ queryKey: listKey })
   async function rename(thread: string, title: string) {
@@ -151,7 +183,7 @@ export function useChats(id: string, updated: number) {
     )
       return
     await call("delete_chat", { id, thread })
-    forget(thread)
+    forget(thread, true)
     client.removeQueries({ queryKey: [...key, "turns", thread] })
     await refresh()
   }
@@ -165,22 +197,14 @@ export function useChats(id: string, updated: number) {
       profile,
       previous,
       origin,
-      typed,
       mentions,
-      onStart,
-    }: {
-      question: string
-      profile: Config
-      previous?: Pick<ChatTurn, "id" | "status">
-      origin: Origin
-      typed: string
-      mentions: Mention[]
-      onStart?: () => void
-    }) => {
+      source,
+      submitted,
+    }: Send & { source: string; submitted: Draft }) => {
       const retry = previous?.status === "complete" ? undefined : previous?.id
       const request = crypto.randomUUID()
       // The backend uses the first request ID as the new thread ID.
-      const target = thread || request
+      const target = unsaved(source) ? request : source
       const live: Live = {
         thread: target,
         id: request,
@@ -200,38 +224,36 @@ export function useChats(id: string, updated: number) {
       function start() {
         if (started) return
         started = true
-        onStart?.()
         patch((s) => {
-          const current = s.tabs ?? tabs
           const drafts = { ...s.drafts }
-          const refs = { ...s.mentions }
-          if (
-            !previous &&
-            drafts[thread] === typed &&
-            JSON.stringify(refs[thread] ?? []) === JSON.stringify(mentions)
-          ) {
-            delete drafts[thread]
-            delete refs[thread]
+          const remaining = { ...drafts[source] }
+          if (!previous) {
+            if (remaining.text === submitted.text) delete remaining.text
+            if (remaining.mentions === submitted.mentions)
+              delete remaining.mentions
+            if (remaining.intent === submitted.intent) delete remaining.intent
           }
-          if (!thread && refs[""]) {
-            refs[target] = refs[""]
-            delete refs[""]
-          }
-          if (!thread && drafts[""]) {
-            drafts[target] = drafts[""]
-            delete drafts[""]
+          delete drafts[source]
+          drafts[target] = remaining
+          // Retain only the request context for retry. Full snapshots are for edit reviews.
+          const { scope, note, row, segment, selection, recap, explicitFocus } =
+            origin
+          const context = {
+            scope,
+            note,
+            row,
+            segment,
+            selection,
+            recap,
+            explicitFocus,
           }
           return {
             ...s,
-            tabs: thread
-              ? current
-              : {
-                  ids: current.ids.map((item) => item || target),
-                  active: current.active || target,
-                },
+            tabs: commitTab(s.tabs ?? tabs, source, target),
+            starting: undefined,
             live,
-            mentions: refs,
             drafts,
+            turns: { ...s.turns, [request]: { thread: target, context } },
           }
         })
         void refresh()
@@ -264,16 +286,23 @@ export function useChats(id: string, updated: number) {
         if (chunk.kind === "activity") {
           if (chunk.text.action === "answer")
             canReplace = !!chunk.text.can_replace_focus
+          const retrying = chunk.text.action === "retry_answer"
+          if (retrying) pending = { thinking: "", answer: "" }
           patch((s) => {
             if (s.live?.id !== request) return s
-            const steps = [...(s.activity?.[request] ?? [])]
+            const turn = s.turns[request]
+            const steps = [...(turn.activity ?? [])]
             if (
               chunk.text.action === "review_recording" &&
               steps.at(-1)?.action === chunk.text.action
             )
               steps.pop()
             steps.push(chunk.text)
-            return { ...s, activity: { ...s.activity, [request]: steps } }
+            return {
+              ...s,
+              live: retrying ? { ...s.live, thinking: "", answer: "" } : s.live,
+              turns: { ...s.turns, [request]: { ...turn, activity: steps } },
+            }
           })
           return
         }
@@ -285,7 +314,7 @@ export function useChats(id: string, updated: number) {
         await call("ask_chat", {
           ask: {
             id,
-            thread,
+            thread: unsaved(source) ? "" : source,
             request,
             question,
             profile,
@@ -309,7 +338,13 @@ export function useChats(id: string, updated: number) {
         ) {
           patch((s) => ({
             ...s,
-            reviews: { ...s.reviews, [request]: { origin, decisions: {} } },
+            turns: {
+              ...s.turns,
+              [request]: {
+                ...s.turns[request],
+                review: { origin, decisions: {} },
+              },
+            },
           }))
         }
       } finally {
@@ -319,7 +354,11 @@ export function useChats(id: string, updated: number) {
           refresh(),
           client.invalidateQueries({ queryKey: [...key, "turns", target] }),
         ])
-        if (started) patch((s) => ({ ...s, live: undefined }))
+        patch((s) => {
+          if (!started) return { ...s, starting: undefined }
+          if (s.live?.id !== request) return s
+          return { ...s, live: undefined }
+        })
       }
     },
     onError: (error) => report(providerMessage(String(error), t)),
@@ -336,43 +375,50 @@ export function useChats(id: string, updated: number) {
     live,
     move,
     close,
-    hasDraft: (id: string) =>
-      !!session.drafts[id]?.trim() || !!session.mentions?.[id]?.length,
+    hasDraft,
     initializing: !list.data,
-    creating: ask.isPending && !live,
+    starting: session.starting,
     select,
     rename,
     remove,
     turns: turns.map((turn) => ({
       ...turn,
-      activity: session.activity?.[turn.id],
+      activity: session.turns[turn.id]?.activity,
     })),
-    mentions: session.mentions?.[thread] ?? [],
-    reviews: session.reviews,
+    mentions: composer.mentions ?? [],
+    context: (turn: string) => session.turns[turn]?.context,
+    review: (turn: string) => session.turns[turn]?.review,
     decide: (id: string, target: string, decision: "accepted" | "rejected") =>
       patch((s) => {
-        const review = s.reviews?.[id]
+        const turn = s.turns[id]
+        const review = turn?.review
         if (!review) return s
+        const decisions = { ...review.decisions, [target]: decision }
         return {
           ...s,
-          reviews: {
-            ...s.reviews,
-            [id]: {
-              ...review,
-              decisions: { ...review.decisions, [target]: decision },
-            },
+          turns: {
+            ...s.turns,
+            [id]: { ...turn, review: { ...review, decisions } },
           },
         }
       }),
     draft,
-    text: session.drafts[thread] ?? "",
+    edit,
+    intent: composer.intent,
+    scope: composer.scope ?? "all",
+    text: composer.text ?? "",
     loading: list.isLoading || (history.isLoading && live?.thread !== thread),
     error: list.error || history.error,
     reload: () => void client.invalidateQueries({ queryKey: key }),
-    busy: !!live || ask.isPending,
+    busy: !!live || !!session.starting || ask.isPending,
     answering: live?.thread === thread,
     other: live && live.thread !== thread ? live.thread : undefined,
-    send: ask.mutate,
+    send: (args: Send) => {
+      const current = client.getQueryData<Session>(sessionKey)
+      if (current?.starting || current?.live) return
+      patch((s) => ({ ...s, tabs: s.tabs ?? tabs, starting: thread }))
+      ask.mutate({ ...args, source: thread, submitted: composer })
+    },
     stop: () =>
       live && void call("stop_chat", { id, request: live.id }).catch(report),
   }

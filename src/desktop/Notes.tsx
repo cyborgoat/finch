@@ -1,3 +1,4 @@
+import { notePreview } from "./notePreview"
 import { MarkdownContent } from "@/components/documents/MarkdownContent"
 import { Templates } from "./Templates"
 import {
@@ -152,21 +153,6 @@ export type NotesPage =
       draftKey?: string
       fromChat?: boolean
     }
-
-function preview(markdown: string) {
-  return markdown
-    .slice(0, 1500)
-    .replace(/^(?:\s*```.*|\s*[-=*_ |:]{3,})$/gm, "")
-    .replace(
-      /^\s*(?:#{1,6}\s+|>\s*|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)/gm,
-      "",
-    )
-    .replace(/!?\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/<[^>]+>/g, "")
-    .replace(/\*\*|__|~~|[`|]|(?<!\w)[*_]|[*_](?!\w)/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-}
 
 export function Notes({
   assistant,
@@ -639,7 +625,7 @@ export function Notes({
               {n.model ? <Feather aria-hidden /> : <FileText aria-hidden />}
               <span className="cardTitle">{n.title.trim() || untitled}</span>
               <span className="cardPreview">
-                {preview(n.body) || t("Empty note", "空白笔记")}
+                {notePreview(n.body) || t("Empty note", "空白笔记")}
               </span>
             </button>
           ))}

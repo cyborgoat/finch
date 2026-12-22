@@ -111,7 +111,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop::open_destination,
-            desktop::latest_version,
+            desktop::check_for_updates,
             folders::storage_info,
             folders::data_folder,
             folders::pick_data_folder,

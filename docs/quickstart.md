@@ -13,6 +13,8 @@ The Windows installer is unsigned. On macOS, Finch is ad hoc signed and hasn’t
 
 If macOS says the app is damaged or will harm your Mac, stop and review [Apple’s guidance on security alerts](https://support.apple.com/en-us/102445).
 
+For updates, choose **Settings → About → Check for updates**. **View downloads** opens the [official download page](https://finch.x21labs.com/#download). Save your work and quit Finch before replacing the Mac app or running the Windows installer. The check detects newer version numbers only. If a release is rebuilt under the same version, download it manually.
+
 Choose **Record** and then **Start recording**. Select **Minimize** to keep a [floating timer](features.md#record-or-import) above other apps. Choose **Stop and review**, then **Save**. You can also import audio. Set up API profiles below for transcription, AI notes or Chat.
 
 ## Run from source
@@ -112,6 +114,7 @@ If **Test connection** fails, use **Copy details** in the profile editor. The re
 | 400 or 422 | Try **Model default** and check that the server accepts multipart WAV at the transcription endpoint. |
 | 401 or 403 | Check the key for the selected profile and its access to that model. |
 | 429 | Check quota, billing and rate limits. Wait before retrying. [Completed parts may be reused](long-audio.md#cancel-and-retry). |
+| Chat returns no answer text | Check **Source activity** and the model’s output limit. A reasoning model may use its entire allowance before writing an answer. Finch retries an empty answer or review batch once per question. A manual retry can incur another charge. |
 | Local connection fails | Check that the server is listening on the configured port and exposes the transcription route. A working chat model alone does not confirm audio support. |
 
 ## Build and test

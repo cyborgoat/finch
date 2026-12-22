@@ -163,6 +163,10 @@ type Commands = {
     {
       destination:
         | "folder"
+        | "downloads"
+        | "organization"
+        | "author"
+        | "source"
         | "releases"
         | "docs"
         | "issues"
@@ -172,7 +176,7 @@ type Commands = {
     },
     void,
   ]
-  latest_version: [void, string]
+  check_for_updates: [void, string | null]
   chat_threads: [Id, { id: string; title: string }[]]
   chat_messages: [Chat, ChatTurn[]]
   rename_chat: [Chat & { title: string }, void]
@@ -322,8 +326,6 @@ export function connectionWarning(
   profile: Config,
   t: ReturnType<typeof useText>,
 ) {
-  if (profile.unverified_tls_url && profile.unverified_tls_url === profile.url)
-    return t("Certificate verification off", "证书验证已关闭")
   return httpWarning(profile.url, t)
     ? t("Unencrypted HTTP", "未加密的 HTTP 连接")
     : ""
@@ -332,7 +334,16 @@ export function connectionWarning(
 export function providerMessage(
   message: string,
   t: ReturnType<typeof useText>,
-) {
+): string {
+  const stages = [
+    ["Source selection failed. ", "选择来源失败。"],
+    ["Recording review failed. ", "分批阅读失败。"],
+    ["Final answer failed. ", "生成最终回答失败。"],
+  ]
+  for (const [prefix, zh] of stages) {
+    if (message.startsWith(prefix))
+      return t(prefix, zh) + providerMessage(message.slice(prefix.length), t)
+  }
   if (message === "A referenced note is no longer available.")
     return t(message, "引用的笔记已不可用，请移除后重试。")
   if (message === "Switch to a scope that includes notes.")
@@ -390,6 +401,10 @@ export function providerMessage(
       "TLS 证书验证失败。请检查主机名、证书有效期及系统时间。",
     "TLS handshake failed. Check the HTTPS address and port.":
       "TLS 握手失败。请检查 HTTPS 地址和端口。",
+    "The model finished without an answer. Try another model or increase the output limit.":
+      "模型未生成回答，请切换模型或提高输出上限。",
+    "The model returned no findings for a review batch. Try another model or increase the output limit.":
+      "模型未返回本批次的阅读结果，请切换模型或提高输出上限。",
     "No text returned by the model.": "模型未返回文本。",
     "Active profile changed. Review the destination and try again.":
       "当前模型配置已更改。请确认发送目标后重试。",

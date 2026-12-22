@@ -2515,38 +2515,69 @@ dialog:has(> .preferences) {
   flex-shrink: 0;
 }
 .aboutFinch header {
-  padding: 14px;
-  background: var(--side);
-  border-radius: 10px;
-  gap: 12px;
+  flex-direction: column;
+  text-align: center;
+  gap: 2px;
 }
-.aboutFinch header div {
-  margin-right: auto;
+.aboutFinch h3 {
+  font-size: 22px;
+  letter-spacing: -0.6px;
+}
+.aboutActions,
+.aboutCredit,
+.licenses {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.aboutActions {
+  margin: 12px 0 6px;
+}
+.aboutActions button {
+  transition: box-shadow 0.13s;
+}
+.aboutLinks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 16px;
+  padding-block: 10px;
+  border-block: 1px solid var(--line);
 }
 .aboutLinks button {
-  width: 100%;
   border: 0;
-  border-radius: 0;
-  border-bottom: 1px solid var(--line);
   justify-content: flex-start;
-  gap: 12px;
-  padding: 14px 4px;
+  padding: 9px 10px;
 }
 .aboutLinks svg:last-child {
   margin-left: auto;
   color: var(--sub);
 }
-.diagnostics p {
+.diagnostics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--side);
+  padding: 10px;
+  border-radius: 8px;
+}
+.diagnostics button {
+  flex-shrink: 0;
+}
+.diagnostics p,
+.aboutFinch header p {
   user-select: text;
   -webkit-user-select: text;
 }
+.aboutCredit,
 .licenses {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
   color: var(--sub);
   font-size: 13px;
+}
+.aboutCredit {
+  gap: 2px;
 }
 .folderPath {
   display: flex;
@@ -2734,54 +2765,98 @@ dialog > .folderDecision {
   flex: 1;
   min-width: 0;
 }
-.turnActions {
-  display: flex;
+.turns article > .icon {
+  flex-shrink: 0;
+  padding-inline: 5px;
+  color: var(--accent);
   opacity: 0;
   transition: opacity 0.12s;
 }
-.turns article:is(:hover, :focus-within, [data-active="true"]) .turnActions {
+.turns article:is(:hover, :focus-within, [data-active="true"]) > .icon {
   opacity: 1;
 }
-.turnActions .icon {
-  padding-inline: 5px;
-  color: var(--accent);
-}
 .sideField {
-  margin-top: 7px;
-  border-left: 3px solid var(--accent);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  padding: 7px 10px;
-  background: color-mix(in srgb, var(--tint) 55%, var(--panel));
+  margin-top: 3px;
+  font-size: max(12px, var(--reading) - 2px);
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.sideField textarea {
+.sideEdit {
+  padding-left: 8px;
+  border-left: 2px solid var(--accent);
+}
+.sideEdit textarea {
+  field-sizing: content;
+  min-height: 28px;
+  max-height: 25vh;
   resize: vertical;
-  line-height: 1.55;
-  font-size: var(--reading);
+  padding: 3px 6px;
+  font: inherit;
 }
-.sideField footer {
+.sideEdit footer {
   margin-top: 2px;
-  gap: 4px;
+  gap: 3px;
 }
-.sideField small {
+.sideEdit small {
   margin-right: auto;
+}
+.sideField .icon,
+.sideField .link,
+.sideField .sideToggle {
+  min-height: 22px;
+  padding: 1px 4px;
+}
+.sideField svg.lucide {
+  width: 14px;
+  height: 14px;
 }
 .sideRead {
   display: flex;
   align-items: flex-start;
+  gap: 3px;
+  color: var(--sub);
+}
+.sideRead .sideToggle {
+  justify-content: flex-start;
+  gap: 4px;
+  padding-left: 0;
+  font: inherit;
+  text-align: left;
+}
+.sideToggle .lucide {
+  color: var(--accent);
+}
+.sideToggle span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sideRead .prose {
   min-width: 0;
-  flex: 1;
   overflow: auto;
+  color: var(--ink);
+}
+.sideRead > .prose:first-child {
+  padding-left: 8px;
+  border-left: 2px solid var(--wave);
 }
 .sideRead .prose p {
   white-space: normal;
-  margin: 2px 0;
+  line-height: inherit;
+  margin: 0;
 }
-.sideRead .icon {
-  padding: 3px;
-  min-height: 24px;
+.sideRead .prose > :first-child {
+  margin-top: 0;
+}
+.sideRead .prose > * + * {
+  margin-top: 4px;
+}
+.sideRead > .icon {
+  flex-shrink: 0;
+}
+@media (hover: hover) {
+  .sideRead:not(:hover, :focus-within) > .icon {
+    opacity: 0;
+  }
 }
 .detachedNote small {
   color: var(--red);
@@ -2810,9 +2885,6 @@ dialog > .folderDecision {
   .turns article {
     gap: 6px;
     padding-inline: 4px;
-  }
-  .turnActions {
-    flex-direction: column;
   }
   .notes > .documentBar {
     padding-inline: 9px;

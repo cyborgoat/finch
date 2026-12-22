@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 import { report, useText } from "./api"
 import { Icon, Menu, Rename } from "./controls"
+import { newTab, unsaved } from "./chatTabs"
 import type { useChats } from "./chatSession"
 
 type Chats = ReturnType<typeof useChats>
@@ -58,7 +59,10 @@ export function ChatWorkspace({
     const reveal = () =>
       bar
         .querySelector('[aria-selected="true"]')
-        ?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" })
+        ?.parentElement?.scrollIntoView({
+          block: "nearest",
+          inline: "nearest",
+        })
     reveal()
     const observer = new ResizeObserver(reveal)
     observer.observe(bar)
@@ -90,7 +94,7 @@ export function ChatWorkspace({
           {t("Rename", "重命名")}
         </button>
         <button
-          disabled={live?.thread === id}
+          disabled={live?.thread === id || chat.starting === id}
           className="danger"
           onClick={() => void chat.remove(id).catch(report)}
         >
@@ -151,7 +155,7 @@ export function ChatWorkspace({
                     if (!e.detail || !drag.current?.moved) choose(id, false)
                   }}
                   onDoubleClick={() => {
-                    if (id) renaming(id)
+                    if (!unsaved(id)) renaming(id)
                   }}
                   onKeyDown={(e) => {
                     const offset =
@@ -162,7 +166,7 @@ export function ChatWorkspace({
                           : 0
                     if (e.key === "Delete") {
                       e.preventDefault()
-                      if (id || !chat.creating)
+                      if (chat.starting !== id)
                         void chat.close(id).then(focusTab).catch(report)
                       return
                     }
@@ -231,9 +235,9 @@ export function ChatWorkspace({
                   <span>{name}</span>
                   {chat.hasDraft(id) && <i aria-label={t("Draft", "草稿")} />}
                 </button>
-                {(id || tabs.length > 1 || chat.hasDraft(id)) && (
+                {(!unsaved(id) || tabs.length > 1 || chat.hasDraft(id)) && (
                   <Icon
-                    disabled={chat.creating && !id}
+                    disabled={chat.starting === id}
                     label={t(`Close ${name}`, `关闭${name}`)}
                     onClick={() =>
                       void chat.close(id).then(focusTab).catch(report)
@@ -249,7 +253,7 @@ export function ChatWorkspace({
         <Icon
           label={fallback}
           disabled={chat.initializing}
-          onClick={() => choose("")}
+          onClick={() => choose(newTab())}
         >
           <Plus />
         </Icon>
@@ -262,10 +266,11 @@ export function ChatWorkspace({
           <History />
           {t("History", "历史")}
         </button>
-        {thread && actions(thread)}
+        {!unsaved(thread) && actions(thread)}
       </div>
       <div className="chatBody">
         <div
+          key={thread}
           id="chat-panel"
           className="chatPanel"
           role="tabpanel"

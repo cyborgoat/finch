@@ -23,6 +23,12 @@ Local Tauri DMGs and the universal release share the background and icon positio
 
 To update the guide, edit [render.swift](../src-tauri/dmg/render.swift) and run `swift src-tauri/dmg/render.swift` on macOS. Commit the regenerated `background.tiff`, which includes standard and Retina resolutions. Open the DMG in Finder to check the icon labels and the bottom of the guide. Update the [first-launch instructions](quickstart.md#install-a-release) and the background together when signing changes.
 
+## Build installers without publishing
+
+On `x21labs/finch`, choose **Desktop → Run workflow** on `main` and leave the publish checkbox clear. The workflow runs the release checks and saves both installers in the `finch-installers` artifact for seven days. It leaves tags and published downloads unchanged.
+
+Use a new version for routine fixes so the update checker can detect them. If a published build must be replaced in place, verify both installers against the same tested commit, preserve the download names, move the tag to that commit and update the release notes with manual reinstall instructions.
+
 ## Recovery
 
-Check the [Desktop runs](https://github.com/x21labs/finch/actions/workflows/desktop.yml). For a transient error, rerun failed jobs. If a fix needs a new commit, push it to `main`, then use **Run workflow** on `main` and select **Publish the current main version after fixing a failed release**. Confirm the version is still unpublished first. Inspect any existing draft or tag before retrying. For an already published release, ship fixes under a new version.
+Check the [Desktop runs](https://github.com/x21labs/finch/actions/workflows/desktop.yml). For a transient error, rerun failed jobs. If a fix needs a new commit, push it to `main`, then use **Run workflow** on `main` and select **Publish the current main version after fixing a failed release**. Confirm the version is still unpublished first. Inspect any existing draft or tag before retrying.

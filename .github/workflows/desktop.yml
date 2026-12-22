@@ -29,6 +29,10 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       publish: ${{ steps.check.outputs.publish }}
+      installers: >-
+        ${{ steps.check.outputs.publish == 'true' ||
+            (github.event_name == 'workflow_dispatch' && github.repository == 'x21labs/finch' &&
+             github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -73,20 +77,20 @@ jobs:
       - run: npm run lint
 
       - uses: msys2/setup-msys2@v2
-        if: runner.os == 'Windows' && needs.version.outputs.publish == 'true'
+        if: runner.os == 'Windows' && needs.version.outputs.installers == 'true'
         with:
           msystem: UCRT64
           update: true
           install: mingw-w64-ucrt-x86_64-gcc make diffutils tar xz curl
       - name: Build audio-only FFmpeg for Windows
-        if: runner.os == 'Windows' && needs.version.outputs.publish == 'true'
+        if: runner.os == 'Windows' && needs.version.outputs.installers == 'true'
         shell: msys2 {0}
         run: bash scripts/build-ffmpeg.sh ffmpeg-9.1.tar.xz
       - name: Build audio-only FFmpeg for macOS
-        if: runner.os == 'macOS' && needs.version.outputs.publish == 'true'
+        if: runner.os == 'macOS' && needs.version.outputs.installers == 'true'
         run: bash scripts/build-ffmpeg.sh ffmpeg-9.1.tar.xz
       - name: Test and require the release binary for both staging steps
-        if: needs.version.outputs.publish == 'true'
+        if: needs.version.outputs.installers == 'true'
         shell: bash
         run: |
           cp ffmpeg-9.1.tar.xz scripts/build-ffmpeg.sh src-tauri/third-party/
@@ -101,7 +105,7 @@ jobs:
       - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
 
       - name: Stage the native Mac app
-        if: runner.os == 'macOS' && needs.version.outputs.publish == 'true'
+        if: runner.os == 'macOS' && needs.version.outputs.installers == 'true'
         run: |
           mkdir release
           app=src-tauri/target/release/bundle/macos/Finch.app
@@ -109,13 +113,13 @@ jobs:
           test -s "$app/Contents/Resources/third-party/ffmpeg-9.1.tar.xz"
           ditto -c -k --keepParent "$app" "release/${{ matrix.platform }}.zip"
       - name: Prepare Windows installer
-        if: runner.os == 'Windows' && needs.version.outputs.publish == 'true'
+        if: runner.os == 'Windows' && needs.version.outputs.installers == 'true'
         shell: bash
         run: |
           mkdir release
           cp src-tauri/target/release/bundle/nsis/*-setup.exe "release/Finch-${VERSION}-x64-setup.exe"
       - uses: actions/upload-artifact@v7
-        if: needs.version.outputs.publish == 'true'
+        if: needs.version.outputs.installers == 'true'
         with:
           name: finch-${{ matrix.platform }}
           path: release/
@@ -125,7 +129,7 @@ jobs:
 
   publish:
     needs: [version, build]
-    if: github.repository == 'x21labs/finch' && github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'true'
+    if: github.repository == 'x21labs/finch' && github.ref == 'refs/heads/main' && needs.version.outputs.installers == 'true'
     runs-on: macos-15
     permissions:
       contents: write
@@ -146,7 +150,19 @@ jobs:
         run: |
           python3 -m pip install dmgbuild==1.6.7 ds-store==1.3.4 mac-alias==2.2.4
           bash scripts/universal-dmg.sh release
+      - name: Save installers for manual verification
+        if: needs.version.outputs.publish != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: finch-installers
+          path: |
+            release/Finch.dmg
+            release/Finch-${{ needs.version.outputs.version }}-x64-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Publish both installers at the tested commit
+        if: needs.version.outputs.publish == 'true'
         working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}

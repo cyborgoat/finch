@@ -2,6 +2,12 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
+  commitTab,
+  newTab,
+  unsaved,
+  withoutTab,
+} from "../src/desktop/chatTabs.ts"
+import {
   focusFor,
   proposals,
   replaceSelection,
@@ -77,4 +83,19 @@ test("only replace an unambiguous selection", () => {
   assert.equal(replaceSelection("a b c", "b", "X"), "a X c")
   assert.equal(replaceSelection("a b b", "b", "X"), undefined)
   assert.equal(replaceSelection("a b c", "d", "X"), undefined)
+})
+
+test("a first send promotes only its own draft while another tab is active", () => {
+  const a = newTab()
+  const b = newTab()
+  assert.notEqual(a, b)
+  const tabs = { ids: ["saved", a, b], active: b }
+  const committed = commitTab(tabs, a, "first")
+  assert.deepEqual(committed, { ids: ["saved", "first", b], active: b })
+  assert.equal(commitTab(committed, b, "second").active, "second")
+  assert.equal(withoutTab(committed, b).active, "first")
+  const last = withoutTab({ ids: [a], active: a }, a)
+  assert.ok(unsaved(last.active))
+  assert.notEqual(last.active, a)
+  assert.deepEqual(last.ids, [last.active])
 })

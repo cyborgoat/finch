@@ -1,5 +1,5 @@
 import { useEffectEvent, useEffect, useRef, useState } from "react"
-import { Pencil, Trash2, X } from "lucide-react"
+import { ChevronDown, ChevronRight, Pencil, Trash2, X } from "lucide-react"
 import { confirm } from "@tauri-apps/plugin-dialog"
 import { MarkdownContent } from "@/components/documents/MarkdownContent"
 import {
@@ -12,6 +12,7 @@ import {
   type Segment,
 } from "./api"
 import { Icon } from "./controls"
+import { notePreview } from "./notePreview"
 import { resolveUnsaved } from "./unsaved"
 
 type Draft = {
@@ -156,23 +157,25 @@ export function SideField({
   editing,
   edit,
   highlight,
+  showFull,
 }: {
   editor: SideEditor
   note?: SideNote
   editing: boolean
   edit: () => void
   highlight?: React.ReactNode
+  showFull: boolean
 }) {
   const t = useText()
   const { draft, change, saving, failed, dirty } = editor
   if (editing && draft)
     return (
-      <div className="sideField">
+      <div className="sideField sideEdit">
         <textarea
           autoFocus
           aria-label={t("Side note", "旁注")}
-          placeholder={t("Add a note in Markdown…", "用 Markdown 写旁注…")}
-          rows={3}
+          placeholder={t("Add a note…", "添加旁注…")}
+          rows={1}
           value={draft.body}
           onChange={(e) => change({ ...draft, body: e.target.value })}
         />
@@ -219,12 +222,44 @@ export function SideField({
   if (!note) return null
   return (
     <div className="sideField sideRead">
-      <div className="prose">
-        {highlight ?? <MarkdownContent>{note.body}</MarkdownContent>}
-      </div>
+      {showFull || highlight ? (
+        <div className="prose">
+          {highlight ?? <MarkdownContent>{note.body}</MarkdownContent>}
+        </div>
+      ) : (
+        <NotePreview key={note.id} body={note.body} />
+      )}
       <Icon label={t("Edit side note", "编辑旁注")} onClick={edit}>
         <Pencil />
       </Icon>
     </div>
+  )
+}
+
+function NotePreview({ body }: { body: string }) {
+  const t = useText()
+  const [expanded, setExpanded] = useState(false)
+  const label = expanded
+    ? t("Collapse side note", "收起旁注")
+    : t("Expand side note", "展开旁注")
+  return (
+    <>
+      <button
+        type="button"
+        className="plain sideToggle"
+        aria-expanded={expanded}
+        aria-label={expanded ? label : undefined}
+        title={label}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? <ChevronDown /> : <ChevronRight />}
+        {!expanded && <span>{notePreview(body) || t("Side note", "旁注")}</span>}
+      </button>
+      {expanded && (
+        <div className="prose">
+          <MarkdownContent>{body}</MarkdownContent>
+        </div>
+      )}
+    </>
   )
 }

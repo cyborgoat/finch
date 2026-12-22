@@ -182,6 +182,8 @@ export function ToolActivity({
   const t = useText()
   const labels: Record<string, string> = {
     select: t("Choosing sources…", "选择来源中…"),
+    retry_answer: t("Retrying empty answer…", "回答为空，正在重试…"),
+    retry_review: t("Retrying empty review batch…", "本批次结果为空，正在重试…"),
     limited: t("Partial coverage", "仅查看了部分来源"),
     list_notes: t("Listed notes", "查看笔记列表"),
     read_note: t("Read note", "读取笔记"),

@@ -1,13 +1,12 @@
 import type { Assistant } from "./Assistant"
 import { ChangeReview } from "./ChangeReview"
 import { proposals, sameNote } from "./proposals"
-import { useEffect, useRef, useState } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import {
   ArrowDown,
   X,
   ArrowUp,
   AudioLines,
-  BookOpen,
   Check,
   Copy,
   FileText,
@@ -148,7 +147,7 @@ function Answer({
   const editing = /^\s*(?:```(?:json)?\s*)?\{\s*"changes"/.test(turn.answer)
   const changes =
     editing && turn.status === "complete" && proposals(turn.answer)
-  const review = chat.reviews?.[turn.id]
+  const review = chat.review(turn.id)
   function answerText(body = turn.answer, source = r) {
     return mapProse(body, (text) =>
       text.replace(/\[\[([TNS])(\d+)\]\]/g, (match, kind, num) => {
@@ -364,7 +363,7 @@ export default function Chat({
   const speech = activeProfile(prefs.speech)
   const noteCount = r.notes.filter((note) => note.body.trim()).length
   const transcript = !!r.transcript.text.trim()
-  const intent = assistant.intent
+  const intent = chat.intent
   const row = intent?.row
   const focused = assistant.current
   const saved = focused && r.notes.find((n) => sameNote(n, focused))
@@ -375,9 +374,13 @@ export default function Chat({
     !!r.side_notes.length ||
     !!target ||
     row !== undefined
-  useEffect(() => {
-    if (intent) input.current?.focus()
-  }, [intent])
+  // Consume external Ask actions once the recording's active tab is known.
+  useLayoutEffect(() => {
+    if (!assistant.intent || chat.initializing) return
+    chat.edit({ intent: assistant.intent })
+    assistant.clear()
+    input.current?.focus()
+  }, [assistant, chat])
   const contextLabel =
     row !== undefined
       ? t("Segment · ", "片段 · ") +
@@ -389,28 +392,8 @@ export default function Chat({
           : intent?.note
             ? t("Current note including draft", "当前笔记及草稿")
             : undefined
-  const sourceLabel = [
-    r.side_notes.length
-      ? t(
-          r.side_notes.length === 1
-            ? "1 side note"
-            : r.side_notes.length + " side notes",
-          r.side_notes.length + " 条旁注",
-        )
-      : "",
-    transcript ? t("Transcript", "转写") : "",
-    noteCount
-      ? t(
-          noteCount + (noteCount === 1 ? " note" : " notes"),
-          noteCount + " 篇笔记",
-        )
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" · ")
-  const [preferredScope, chooseScope] = useState<ChatScope>("all")
   const scopes: Partial<Record<ChatScope, string>> = {
-    all: sourceLabel || contextLabel,
+    all: t("Sources", "来源"),
   }
   const hasNotes = noteCount > 0 || r.side_notes.length > 0
   if (transcript && hasNotes && !intent?.note && row === undefined) {
@@ -425,7 +408,7 @@ export default function Chat({
           ? t("Selected text only", "仅选区")
           : t("Current note only", "仅当前笔记")
   }
-  const scope: ChatScope = scopes[preferredScope] ? preferredScope : "all"
+  const scope: ChatScope = scopes[chat.scope] ? chat.scope : "all"
   const sourceActions = (
     <div className="chatSourceActions">
       <button disabled={r.job?.status === "running"} onClick={transcribe}>
@@ -463,51 +446,58 @@ export default function Chat({
       setup()
       return
     }
-    if (!previous && intent?.note && !sameNote(intent.note, focused))
+    const prior = previous && chat.context(previous.id)
+    if (previous && (!prior || previous.stale)) {
+      if (!chat.hasDraft(chat.thread)) {
+        chat.draft(previous.question, previous.mentions)
+        input.current?.focus()
+      }
+      return report(
+        t(
+          "Review the question and reattach the original sources before sending again.",
+          "请核对问题并重新附加原来的来源，再次发送。",
+        ),
+      )
+    }
+    const context = prior ?? {
+      ...intent,
+      note: scope === "notes" || scope === "transcript" ? undefined : target,
+      scope,
+      explicitFocus: !!intent?.note || row !== undefined,
+    }
+    if (context.note && !sameNote(context.note, focused))
       return report(
         t("The note changed. Attach it again.", "笔记已更改，请重新附加。"),
       )
     if (
-      !previous &&
-      row !== undefined &&
-      (!intent?.segment ||
-        JSON.stringify(intent.segment) !==
-          JSON.stringify(r.transcript.segments[row]))
+      context.row !== undefined &&
+      (!context.segment ||
+        JSON.stringify(context.segment) !==
+          JSON.stringify(r.transcript.segments[context.row]))
     )
       return report(
         t("The segment changed. Select it again.", "片段已更改，请重新选择。"),
       )
-    const note =
-      scope === "notes" || scope === "transcript" ? undefined : target
     const mentions = previous?.mentions ?? chat.mentions
-    if (mentions.length && scope !== "all" && scope !== "notes")
+    if (mentions.length && context.scope !== "all" && context.scope !== "notes")
       return report(
         t(
           "Switch to a scope that includes notes.",
           "请切换到包含笔记的来源范围。",
         ),
       )
-    const origin = {
-      record: r,
-      ...intent,
-      note,
-      scope,
-      explicitFocus: !!intent?.note || row !== undefined,
-    }
     chat.send({
       question: question.trim(),
       profile,
       previous,
-      origin,
-      typed: chat.text,
+      origin: { record: r, ...context },
       mentions,
-      onStart: previous ? undefined : assistant.clear,
     })
   }
   const other = chat.other
   function select(thread: string) {
     chat.select(thread)
-    input.current?.focus()
+    requestAnimationFrame(() => input.current?.focus())
   }
   return (
     <section className="chat" aria-label={t("Recording chat", "录音对话")}>
@@ -553,11 +543,7 @@ export default function Chat({
             )}
           </div>
         ) : (
-          <MessageScrollerProvider
-            autoScroll
-            key={chat.thread}
-            defaultScrollPosition="end"
-          >
+          <MessageScrollerProvider autoScroll defaultScrollPosition="end">
             <MessageScroller>
               <MessageScrollerViewport aria-label={t("Messages", "消息")}>
                 <MessageScrollerContent>
@@ -631,7 +617,7 @@ export default function Chat({
                 </div>
                 <Icon
                   label={t("Remove context", "移除上下文")}
-                  onClick={assistant.clear}
+                  onClick={() => chat.edit({ intent: undefined })}
                 >
                   <X />
                 </Icon>
@@ -666,46 +652,8 @@ export default function Chat({
             )}
           </div>
         )}
-        {row !== undefined && !intent?.prompt && (
-          <div className="contextBar">
-            <button
-              onClick={() =>
-                assistant.ask({
-                  row,
-                  prompt: t("Explain this segment.", "解释此片段。"),
-                })
-              }
-            >
-              {t("Explain", "解释")}
-            </button>
-            <button
-              onClick={() =>
-                assistant.ask({
-                  row,
-                  prompt: t("Summarize this segment.", "总结此片段。"),
-                })
-              }
-            >
-              {t("Summarize", "总结")}
-            </button>
-            <button
-              onClick={() =>
-                assistant.ask({
-                  row,
-                  prompt: t(
-                    "Create or update the side note for this segment.",
-                    "创建或更新此片段的旁注。",
-                  ),
-                })
-              }
-            >
-              {t("Write side note", "写旁注")}
-            </button>
-          </div>
-        )}
         {ready || chat.answering ? (
           <ChatPrompt
-            key={chat.thread}
             notes={scope === "all" || scope === "notes" ? r.notes : []}
             mentions={chat.mentions}
             input={input}
@@ -733,39 +681,37 @@ export default function Chat({
               )
             }
           >
-            <small className="sourceScope">
-              <BookOpen />
-              {Object.keys(scopes).length > 1 ? (
-                <select
-                  value={scope}
-                  aria-label={t("Chat sources", "对话来源")}
-                  title={
-                    scope === "all"
-                      ? t("Choose chat sources", "选择对话来源")
-                      : t(
-                          "Only selected sources will be sent, without chat history.",
-                          "仅发送所选来源，不含对话历史。",
-                        )
-                  }
-                  onChange={(e) => chooseScope(e.target.value as ChatScope)}
-                >
-                  {Object.entries(scopes).map(([id, label]) => (
-                    <option
-                      key={id}
-                      value={id}
-                      disabled={
-                        !!chat.mentions.length &&
-                        (id === "transcript" || id === "focus")
-                      }
-                    >
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                sourceLabel || contextLabel
-              )}
-            </small>
+            {Object.keys(scopes).length > 1 && (
+              <select
+                className="sourceScope"
+                value={scope}
+                aria-label={t("Chat sources", "对话来源")}
+                title={
+                  scope === "all"
+                    ? t("Choose chat sources", "选择对话来源")
+                    : t(
+                        "Only selected sources will be sent, without chat history.",
+                        "仅发送所选来源，不含对话历史。",
+                      )
+                }
+                onChange={(e) =>
+                  chat.edit({ scope: e.target.value as ChatScope })
+                }
+              >
+                {Object.entries(scopes).map(([id, label]) => (
+                  <option
+                    key={id}
+                    value={id}
+                    disabled={
+                      !!chat.mentions.length &&
+                      (id === "transcript" || id === "focus")
+                    }
+                  >
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
             {profile ? (
               <>
                 <QuickProfile kind="llm" profiles={prefs.llm} />

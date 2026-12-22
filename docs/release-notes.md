@@ -1,4 +1,12 @@
-Finch 0.0.2 lets you mute individual audio sources, annotate a moment in a recording and work with Chat alongside your transcript or notes.
+**Already installed 0.0.2?** [Download the updated installer](#downloads) and quit Finch before reinstalling. This build replaces the original 0.0.2. The update checker only detects higher version numbers.
+
+## What changed in this build
+
+- Opening a new chat gives you a separate conversation. Unsent messages, attached notes and source choices stay with their tabs, even while another tab is receiving an answer.
+- Chat handles empty responses and incomplete tool calls from OpenAI-compatible gateways. Ask about a timestamp, speaker or segment such as `T12`. Finch can retry one empty answer or review batch per question, which may add a billable request.
+- Transcript rows have a single note action. Select a one-line preview to read the full annotation.
+- The chat composer has a smaller stop icon and shows **Sources** only when there are choices. It no longer repeats a certificate exception you already confirmed for a profile.
+- Use **Settings → About → Check for updates** to check GitHub for newer releases and open the official downloads page.
 
 ## Recording and notes
 

@@ -457,12 +457,7 @@ export function Connection({
         if (warning) {
           show({ error: false, text: warning, test: "certificate" })
         } else {
-          const connected = config.unverified_tls_url
-            ? t(
-                "Connected without certificate verification",
-                "连接成功，未验证证书",
-              )
-            : t("Connected", "连接成功")
+          const connected = t("Connected", "连接成功")
           show({
             error: false,
             text: speech
@@ -764,9 +759,6 @@ export function Connection({
       {warning && <small className="danger">{warning}</small>}
       {draft.unverified_tls_url && (
         <div className="row">
-          <small className="danger">
-            {t("Certificate verification off", "证书验证已关闭")}
-          </small>
           <button
             className="link"
             onClick={() => update({ unverified_tls_url: null })}

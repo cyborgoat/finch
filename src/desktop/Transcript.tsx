@@ -71,7 +71,7 @@ function findText(
 
 export function Transcript({
   side,
-  ask,
+  recap,
   reveal,
   preview,
   r,
@@ -85,7 +85,7 @@ export function Transcript({
   speakers,
 }: {
   side: SideEditor
-  ask: (row?: number) => void
+  recap: () => void
   reveal?: { row: number }
   preview?: Segment[]
   r: RecordingData
@@ -277,7 +277,7 @@ export function Transcript({
               {annotated && (
                 <Icon
                   label={t("Create cited recap", "生成带引用的回顾")}
-                  onClick={() => ask()}
+                  onClick={recap}
                 >
                   {t("Recap", "回顾")}
                 </Icon>
@@ -473,6 +473,7 @@ export function Transcript({
                   <SideField
                     editor={side}
                     note={n}
+                    showFull={annotated}
                     editing={side.draft?.previous?.id === n.id}
                     edit={() => void side.open(r, undefined, n)}
                     highlight={lines.get(segments.length + i + 1)}
@@ -547,37 +548,25 @@ export function Transcript({
                           <SideField
                             editor={side}
                             note={notes.get(i)}
+                            showFull={annotated}
                             editing={side.draft?.row === i}
                             edit={() => editRow(i)}
                             highlight={lines.get(-1 - i)}
                           />
                         )}
                       </div>
-                      {!partial && (
-                        <div className="turnActions">
-                          {!notes.has(i) && (
-                            <Icon
-                              label={
-                                t("Add side note", "添加旁注") +
-                                " · " +
-                                mod +
-                                "Shift+M"
-                              }
-                              onClick={() => editRow(i)}
-                            >
-                              <StickyNote />
-                            </Icon>
-                          )}
-                          <Icon
-                            label={t(
-                              "Ask AI about this segment",
-                              "向 AI 询问此片段",
-                            )}
-                            onClick={() => ask(i)}
-                          >
-                            {t("Ask", "提问")}
-                          </Icon>
-                        </div>
+                      {!partial && !notes.has(i) && side.draft?.row !== i && (
+                        <Icon
+                          label={
+                            t("Add side note", "添加旁注") +
+                            " · " +
+                            mod +
+                            "Shift+M"
+                          }
+                          onClick={() => editRow(i)}
+                        >
+                          <StickyNote />
+                        </Icon>
                       )}
                     </article>
                   ),

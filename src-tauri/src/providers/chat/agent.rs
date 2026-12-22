@@ -70,6 +70,14 @@ struct Call {
 }
 
 fn calls(reply: &Value, anthropic: bool) -> Result<Vec<Call>> {
+    let tool_stop = if anthropic {
+        reply["stop_reason"] == "tool_use"
+    } else {
+        reply["choices"][0]["finish_reason"] == "tool_calls"
+    };
+    if !tool_stop {
+        completion(reply, anthropic)?;
+    }
     let entries = if anthropic {
         &reply["content"]
     } else {
@@ -89,6 +97,8 @@ fn calls(reply: &Value, anthropic: bool) -> Result<Vec<Call>> {
         let name = function["name"].as_str().ok_or("Invalid tool call.")?;
         let args = if anthropic {
             item["input"].clone()
+        } else if function["arguments"].is_object() {
+            function["arguments"].clone()
         } else {
             serde_json::from_str(function["arguments"].as_str().unwrap_or(""))
                 .map_err(|_| "Invalid tool arguments.")?
@@ -102,14 +112,10 @@ fn calls(reply: &Value, anthropic: bool) -> Result<Vec<Call>> {
             args,
         });
     }
-    if result.is_empty() {
-        if reply["stop_reason"] == "tool_use"
-            || reply["choices"][0]["finish_reason"] == "tool_calls"
-        {
-            return Err("Invalid tool call.".into());
-        }
-        completion(reply, anthropic)?;
-        reply_text(reply, anthropic)?;
+    // A planner has no user-facing answer. An empty stop is equivalent
+    // to READY and must not discard earlier tool results.
+    if result.is_empty() && tool_stop {
+        return Err("Invalid tool call.".into());
     }
     Ok(result)
 }
@@ -165,7 +171,7 @@ fn request(api: &Api, intro: &Value, rounds: &[Vec<Value>]) -> Result<Value> {
         messages.truncate(if anthropic { 1 } else { 2 });
         messages.extend(rounds[start..].iter().flatten().cloned());
         if let Ok(budget) = context::Budget::new(&api.config, &body.to_string()) {
-            budget.apply_limit(&api.config, &mut body, Some(1024));
+            budget.apply_limit(&api.config, &mut body, Some(4096));
             return Ok(body);
         }
     }
@@ -232,15 +238,37 @@ pub(super) async fn run(
     let intro = json!({"available":library.metadata,"history":recent,"question":question});
     // Native tool selection is non-streaming. Only the final, grounded answer
     // enters the existing thinking/answer stream or the proposal parser.
-    if !full {
+    // A focused segment and its annotations can be read directly, without
+    // asking the model to find them again.
+    let focused_segment = library.pin_focus
+        && library.metadata["focus"]
+            .as_str()
+            .is_some_and(|id| id.starts_with('T'));
+    if !full && !focused_segment {
         emit(activity("select", "", 0, 0));
-        for round in 0..8 {
+        'planning: for round in 0..8 {
             let body = request(api, &intro, &rounds)?;
-            let Some(reply) = plan(api, body).await? else {
+            let Some(reply) = plan(api, body)
+                .await
+                .map_err(|e| format!("Source selection failed. {e}"))?
+            else {
                 fallback = true;
                 break;
             };
-            let selected = calls(&reply, anthropic)?;
+            let selected = match calls(&reply, anthropic) {
+                Ok(calls) => calls,
+                Err(reason)
+                    if matches!(
+                        reason.as_str(),
+                        "Invalid tool arguments." | "Invalid tool call." | LIMIT
+                    ) =>
+                {
+                    fallback = true;
+                    limited = true;
+                    break;
+                }
+                Err(reason) => return Err(format!("Source selection failed. {reason}")),
+            };
             if selected.is_empty() {
                 fallback = evidence.is_empty();
                 break;
@@ -248,21 +276,44 @@ pub(super) async fn run(
             let mut messages = vec![if anthropic {
                 json!({"role":"assistant","content":reply["content"]})
             } else {
-                reply["choices"][0]["message"].clone()
+                // Keep reasoning_content and gateway-specific fields with the
+                // matching tool calls. Some proxies deserialize arguments.
+                let mut message = reply["choices"][0]["message"].clone();
+                message["role"] = "assistant".into();
+                if let Some(calls) = message["tool_calls"].as_array_mut() {
+                    for item in calls {
+                        let args = &mut item["function"]["arguments"];
+                        if args.is_object() {
+                            *args = args.to_string().into();
+                        }
+                    }
+                }
+                message
             }];
             let mut blocks = vec![];
             let mut changed = false;
             for call in selected {
                 if call.name == "review_recording" {
                     if call.args != json!({}) {
-                        return Err("Invalid tool arguments.".into());
+                        fallback = true;
+                        limited = true;
+                        break 'planning;
                     }
                     full = true;
                     break;
                 }
                 let result = if seen.insert((call.name.clone(), call.args.to_string())) {
                     changed = true;
-                    let result = library.read(&call.name, &call.args)?;
+                    let result = match library.read(&call.name, &call.args) {
+                        Ok(result) => result,
+                        Err(reason) if reason == "Invalid tool arguments." => {
+                            fallback = true;
+                            limited = true;
+                            break 'planning;
+                        }
+                        Err(reason) => return Err(reason),
+                    };
+                    limited |= !result["next_page"].is_null();
                     let count = result["items"].as_array().map_or(0, Vec::len);
                     let detail = call.args["id"]
                         .as_str()
@@ -288,6 +339,7 @@ pub(super) async fn run(
                 break;
             }
             if !changed || round == 7 {
+                fallback = evidence.is_empty();
                 limited = true;
                 break;
             }
@@ -304,6 +356,7 @@ pub(super) async fn run(
             if !evidence.contains(&result["items"][0]) {
                 emit(activity("read_note", id, 1, 0));
             }
+            limited |= !result["next_page"].is_null();
             collect(&mut pinned, &result);
         }
         if !library.metadata["focus"].is_null()
@@ -323,6 +376,7 @@ pub(super) async fn run(
                     0,
                 ));
             }
+            limited |= !result["next_page"].is_null();
             collect(&mut pinned, &result);
         }
         if fallback {
@@ -343,6 +397,7 @@ pub(super) async fn run(
             } else if pinned.is_empty() && evidence.is_empty() {
                 let query = question.chars().take(120).collect::<String>();
                 let result = library.read("search_recording", &json!({"query":query}))?;
+                limited |= !result["next_page"].is_null();
                 emit(activity(
                     "search_recording",
                     "",
@@ -353,18 +408,34 @@ pub(super) async fn run(
             }
         }
     }
+    let mut retry_available = true;
+    if full {
+        limited = false;
+    }
     let mut selected = vec![json!({"context":library.metadata,"partial":limited})];
     if full {
         let task = format!(
             "{}\nKeep citation IDs with the facts. {}",
             question, library.metadata
         );
-        let findings = review::review(api, &task, library.review_pages(recap), |done, total| {
-            if done < total || total == 0 {
-                emit(activity("review_recording", "", done + 1, total.max(1)));
-            }
-        })
-        .await?;
+        let findings =
+            review::review(
+                api,
+                &task,
+                library.review_pages(recap),
+                |progress| match progress {
+                    review::Progress::Retry => {
+                        retry_available = false;
+                        emit(activity("retry_review", "", 0, 0));
+                    }
+                    review::Progress::Batch(done, total) if done < total || total == 0 => {
+                        emit(activity("review_recording", "", done + 1, total.max(1)))
+                    }
+                    _ => {}
+                },
+            )
+            .await
+            .map_err(|e| format!("Recording review failed. {e}"))?;
         selected.push(json!({"review":findings}));
     } else {
         // Preserve explicitly targeted pages and the newest relevant results.
@@ -399,7 +470,9 @@ pub(super) async fn run(
         json!({"action":"answer","can_replace_focus":can_replace,"detail":"","count":0,"total":0}),
     ));
     let body = payload(&api.config, Value::Array(selected), history, question)?;
-    api.stream_chat(body, &mut emit).await
+    api.stream_chat(body, retry_available, &mut emit)
+        .await
+        .map_err(|e| format!("Final answer failed. {e}"))
 }
 
 #[cfg(test)]
@@ -544,9 +617,12 @@ mod tests {
                 let call = if anthropic {
                     json!({"stop_reason":"tool_use","content":[{"type":"tool_use","id":"test_call","name":"search_recording","input":{"query":"Pricing"}}]})
                 } else {
-                    json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"test_call","type":"function","function":{"name":"search_recording","arguments":"{\"query\":\"Pricing\"}"}}]}}]})
+                    json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"reasoning_content":"planner state","tool_calls":[{"id":"test_call","type":"function","function":{"name":"search_recording","arguments":"{\"query\":\"Pricing\"}"}}]}}]})
                 };
-                vec![(200, call), reply("READY", anthropic)]
+                vec![
+                    (200, call),
+                    reply(if anthropic { "READY" } else { "" }, anthropic),
+                ]
             };
             responses.push(reply("Approved [[T1]]", anthropic));
             let (api, handle) = mock(protocol, responses);
@@ -572,10 +648,164 @@ mod tests {
                 .to_string()
                 .contains("Pricing approved"));
             assert!(!json!(bodies).to_string().contains("Unrelated"));
+            if protocol == "openai" {
+                assert_eq!(bodies[0]["max_completion_tokens"], 4096);
+                assert_eq!(
+                    bodies[1]["messages"][2]["reasoning_content"],
+                    "planner state"
+                );
+                assert!(!bodies.last().unwrap().to_string().contains("planner state"));
+            }
             if !fallback {
                 assert!(bodies[1].to_string().matches("test_call").count() >= 2);
             }
         }
+    }
+
+    #[test]
+    fn segment_search_matches_ids_speakers_and_overlapping_intervals() {
+        let mut r = record();
+        r.transcript.segments[1].speaker = Some("June".into());
+        let library = Library::new(&r, sources(&r, None, Scope::Transcript).unwrap(), &[], 2048);
+        for query in [
+            "Explain [[T2]]",
+            "What did June say?",
+            "at 00:12?",
+            "00:00:17",
+        ] {
+            let result = library
+                .read("search_recording", &json!({"query":query}))
+                .unwrap();
+            assert_eq!(result["items"][0][0], "T2", "{query}");
+        }
+        let result = library
+            .read("read_transcript", &json!({"start":3,"end":6}))
+            .unwrap();
+        assert_eq!(result["items"][0][0], "T1");
+        assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn invalid_tool_arguments_use_scoped_local_search() {
+        let broken = json!({"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[
+            {"id":"bad","function":{"name":"read_note","arguments":"{"}}
+        ]}}]});
+        let (api, handle) = mock("openai", vec![(200, broken), reply("Yes", false)]);
+        let r = record();
+        let l = Library::new(&r, sources(&r, None, Scope::Transcript).unwrap(), &[], 2048);
+        let mut actions = vec![];
+        run(&api, l, &[], "Pricing?", false, |d| {
+            if let ChatDelta::Activity(a) = d {
+                actions.push(a["action"].clone());
+            }
+        })
+        .await
+        .unwrap();
+        assert!(actions.contains(&json!("fallback")));
+        assert!(actions.contains(&json!("limited")));
+        let bodies = handle.join().unwrap();
+        assert!(bodies[1].to_string().contains("Pricing approved"));
+        assert!(!bodies[1].to_string().contains("Unrelated"));
+    }
+
+    #[tokio::test]
+    async fn focused_segment_retries_only_empty_answer_with_same_evidence() {
+        let empty = json!({"choices":[{"message":{"reasoning_content":"thinking","content":null},"finish_reason":"stop"}]});
+        let recovered = json!({"choices":[{"message":{"content":[
+            {"type":"thinking","text":"ignored"},{"type":"text","text":"Approved "},{"type":"text","text":"[[T1]]"}
+        ]},"finish_reason":"stop"}]});
+        let (api, handle) = mock("openai", vec![(200, empty), (200, recovered)]);
+        let r = record();
+        let mut l = Library::new(
+            &r,
+            sources(&r, Some(Focus::Row("T1".into())), Scope::Focus).unwrap(),
+            &[],
+            2048,
+        );
+        l.pin_focus = true;
+        let mut answer = String::new();
+        let mut retries = 0;
+        run(&api, l, &[], "Explain this segment.", false, |d| match d {
+            ChatDelta::Answer(s) => answer.push_str(&s),
+            ChatDelta::Activity(a) if a["action"] == "retry_answer" => retries += 1,
+            _ => {}
+        })
+        .await
+        .unwrap();
+        assert_eq!(answer, "Approved [[T1]]");
+        assert_eq!(retries, 1);
+        let bodies = handle.join().unwrap();
+        assert_eq!(bodies[0]["stream"], true);
+        assert_eq!(bodies[1]["stream"], false);
+        assert_eq!(bodies[0]["messages"], bodies[1]["messages"]);
+        assert!(bodies[0].to_string().contains("Pricing approved"));
+        assert!(!bodies[0].to_string().contains("Unrelated"));
+    }
+
+    #[tokio::test]
+    async fn partial_filtered_and_truncated_answers_never_retry() {
+        for (reason, text) in [
+            ("length", "partial"),
+            ("content_filter", ""),
+            ("stop", "ok"),
+        ] {
+            let (api, handle) = mock(
+                "openai",
+                vec![(
+                    200,
+                    json!({"choices":[{"message":{"content":text},"finish_reason":reason}]}),
+                )],
+            );
+            let mut answer = String::new();
+            let result = api
+                .stream_chat(json!({"stream":true}), true, |d| match d {
+                    ChatDelta::Answer(s) => answer.push_str(&s),
+                    ChatDelta::Activity(_) => panic!("unexpected retry"),
+                    _ => {}
+                })
+                .await;
+            assert_eq!(result.is_ok(), reason == "stop");
+            assert_eq!(answer, text);
+            assert_eq!(handle.join().unwrap().len(), 1);
+        }
+        let (api, handle) = mock("openai", vec![reply("", false), reply(" ", false)]);
+        let err = api
+            .stream_chat(json!({"stream":true}), true, |_| {})
+            .await
+            .unwrap_err();
+        assert!(err.contains("without an answer"));
+        assert_eq!(handle.join().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn retry_empty_batch_without_repeating_previous_pages() {
+        let (api, handle) = mock(
+            "openai",
+            vec![
+                reply("one", false),
+                reply("<think>only</think>", false),
+                reply("two", false),
+            ],
+        );
+        let mut retries = 0;
+        let answer = review::review(
+            &api,
+            "Summary",
+            vec!["first".into(), "second".into()],
+            |event| {
+                if matches!(event, review::Progress::Retry) {
+                    retries += 1;
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(retries, 1);
+        assert_eq!(answer, "one\ntwo");
+        let bodies = handle.join().unwrap();
+        assert_ne!(bodies[0], bodies[1]);
+        assert_eq!(bodies[1], bodies[2]);
+        assert_eq!(bodies[0]["max_completion_tokens"], 4096);
     }
 
     #[tokio::test]
@@ -588,7 +818,7 @@ mod tests {
                 .map(|i| reply(&format!("finding-{i}"), false))
                 .collect(),
         );
-        let result = review::review(&api, "Summarize", pages, |_, _| {})
+        let result = review::review(&api, "Summarize", pages, |_| {})
             .await
             .unwrap();
         let requests = handle.join().unwrap();
