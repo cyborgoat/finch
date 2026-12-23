@@ -9,6 +9,7 @@ import {
   Feather,
   MessageCircle,
   Pause,
+  Search,
   Play,
   TextAlignStart,
   UsersRound,
@@ -96,94 +97,88 @@ export function HeroDemo() {
 
 const steps = [
   {
+    id: "library",
+    icon: Search,
+    title: "Search across meetings",
+    body: "Search titles, transcripts, notes and side notes on your computer. Open an excerpt to see it in context, then click a timestamp to hear what was said.",
+    alt: "A library search for Import with results in two recordings and matching lines highlighted in the transcript.",
+  },
+  {
     id: "record",
-    label: "Record",
     icon: AudioLines,
-    title: "Capture both sides of a call.",
-    body: "Record your microphone and system audio together. Minimize Finch to keep a timer above other apps. Pause, resume or stop to review the recording.",
+    title: "Record or import audio",
+    body: "Import an audio file or record your mic and system audio together. Each has its own meter and a warning after 15 seconds of silence. Minimize to a floating timer.",
     alt: "Minimize the recorder, pause and resume from the timer above the meeting agenda, then restore Finch.",
   },
   {
     id: "transcript",
-    label: "Transcribe",
     icon: TextAlignStart,
-    title: "Jump back to the exact words.",
-    body: "Follow the highlighted transcript as the audio plays. Click a timestamp to hear a line again, or drag the waveform to skip ahead.",
-    alt: "A timestamped transcript highlighting June’s comment during playback",
+    title: "Follow the transcript",
+    body: "Click a timestamp to replay a line. After transcription, generate a summary, check spelling or ask Finch a question. Find Transcribe again under More actions.",
+    alt: "A transcript with speaker names, timestamps and options to generate a summary, check spelling and ask Finch",
   },
   {
     id: "speakers",
-    label: "Speakers",
     icon: UsersRound,
-    title: "Find what one person said.",
-    body: "Finch separates speakers on your computer. Give each voice a name, then select a speaker to see just their part of the conversation.",
+    title: "Identify each speaker",
+    body: "Finch separates speakers on your computer. Click a name to rename that speaker or filter by voice. Save a local voice sample so Finch can recognize you next time.",
     alt: "Transcript filtered to show only Theo’s contributions",
   },
   {
     id: "notes",
-    label: "Notes",
     icon: Feather,
-    title: "One recording, as many notes as you need.",
-    body: "Save your own notes, a summary and a task list alongside one recording. Choose a built-in template or write your own instructions.",
+    title: "Turn a meeting into notes",
+    body: "Generate a summary from Notes, choose a template or write your own. Ask Chat to improve a draft, shorten it or extract tasks. Export the result as Markdown.",
     alt: "Three notes in Finch’s grid for one design review",
   },
   {
     id: "chat",
-    label: "Chat",
     icon: MessageCircle,
-    title: "“What did June say about Import?”",
-    body: "Open a saved chat from History. Hover over a citation to preview June’s words, then select the timestamp to hear them in the recording.",
+    title: "Check an answer against the audio",
+    body: "Ask “What did June say about Import?” Hover over a citation to preview her words, then click the timestamp to listen. Reopen the conversation later from History.",
     alt: "Reopen the Welcome screen chat, preview June’s reply and play the transcript from 00:18.",
   },
 ]
 
 export function Examples() {
   return (
-    <Tabs defaultValue="record" className="examples">
-      <div className="section-head">
-        <h2 id="features-title">How Finch works</h2>
-        <TabsList aria-label="Explore Finch" className="max-sm:w-full">
-          {steps.map(({ id, label, icon: Icon }) => (
-            <TabsTrigger
-              key={id}
-              value={id}
-              className="max-sm:px-1 max-sm:text-[clamp(0.72rem,3.3vw,0.88rem)]"
-            >
-              <Icon className="max-sm:hidden" aria-hidden />
-              {label}
+    <>
+      <h2 id="features-title">Inside Finch</h2>
+      <Tabs
+        defaultValue="library"
+        className="example-layout"
+        orientation="vertical"
+      >
+        <TabsList aria-label="Explore Finch" className="example-list">
+          {steps.map(({ id, title, body, icon: Icon }) => (
+            <TabsTrigger key={id} value={id} className="example-choice">
+              <Icon aria-hidden size={19} />
+              <span>
+                <span className="example-title">{title}</span>
+                <span className="example-description">
+                  <span>{body}</span>
+                </span>
+              </span>
             </TabsTrigger>
           ))}
         </TabsList>
-      </div>
-      {steps.map(({ id, title, body, alt }) => (
-        <TabsContent key={id} value={id} className="example-panel">
-          <div className="example-copy">
-            <h3>{title}</h3>
-            <p>{body}</p>
-            {id === "record" && (
-              <Image
-                src={demoAsset("timer.webp")}
-                width={260}
-                height={48}
-                className="mt-5 h-auto max-w-full"
-                alt="Floating timer with Pause, Stop and review, and Restore Finch controls"
-              />
-            )}
-          </div>
-          <div className="example-screen">
-            {id === "record" || id === "chat" ? (
-              <DemoVideo clip={id} label={alt} />
-            ) : (
-              <Image
-                src={demoAsset(`${id}.webp`)}
-                width={1520}
-                height={1096}
-                alt={alt}
-              />
-            )}
-          </div>
-        </TabsContent>
-      ))}
-    </Tabs>
+        <div className="example-screen">
+          {steps.map(({ id, alt }) => (
+            <TabsContent key={id} value={id}>
+              {id === "record" || id === "chat" ? (
+                <DemoVideo clip={id} label={alt} />
+              ) : (
+                <Image
+                  src={demoAsset(`${id}.webp`)}
+                  width={1520}
+                  height={1096}
+                  alt={alt}
+                />
+              )}
+            </TabsContent>
+          ))}
+        </div>
+      </Tabs>
+    </>
   )
 }

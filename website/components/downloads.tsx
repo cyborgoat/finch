@@ -12,7 +12,7 @@ import { download } from "@/release"
 const subscribe = () => () => {}
 const icons = { macOS: IconBrandAppleFilled, Windows: IconBrandWindowsFilled }
 
-function desktop() {
+export function desktop() {
   if (/iPhone|iPad|iPod|Android|Windows Phone/.test(navigator.userAgent)) return
   if (/Windows NT/.test(navigator.userAgent)) return "Windows"
   if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2)

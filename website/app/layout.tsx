@@ -3,9 +3,9 @@ import type { ReactNode } from "react"
 import "@fontsource-variable/geist"
 import "./globals.css"
 
-const title = "Finch — Record, transcribe and chat with your recordings"
+const title = "Finch — Record, transcribe and search your meetings"
 const description =
-  "Ask questions about your transcript and notes. Check an answer against the original audio. Free and open source for macOS and Windows."
+  "Record meetings, correct names across a transcript, search your library and check AI answers against the audio. Free and open source for macOS and Windows."
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://finch.x21labs.com"),
