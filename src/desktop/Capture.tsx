@@ -46,7 +46,6 @@ export function Capture({
   const [busy, setBusy] = useState(false),
     [error, fail] = useState(""),
     [drag, over] = useState(false)
-  const [levels, level] = useState<number[]>([])
   const { reading, update, changing, toggle } = useRecorder((message) => {
     if (!action && message) report(message)
     else fail(message)
@@ -129,8 +128,6 @@ export function Capture({
           .then((status) => {
             if (!live) return
             update(status)
-            if (!status.paused)
-              level((history) => [...history.slice(-63), status.peak])
             if (limits && status.elapsed >= limits[0]) autoStop()
           })
           .catch((e) => {
@@ -353,21 +350,45 @@ export function Capture({
             ) : active ? (
               <>
                 <h1 className="center timer">{clock(reading.elapsed)}</h1>
-                <div className="wave live">
-                  {Array.from({ length: 64 }, (_, i) => (
-                    <i
-                      key={i}
-                      style={{
-                        height:
-                          Math.max(
-                            4,
-                            Math.sqrt(levels[i + levels.length - 64] || 0) *
-                              100,
-                          ) + "%",
-                      }}
-                    />
-                  ))}
-                </div>
+                {(["microphone", "system"] as const).map((source) => {
+                  const level = reading[source]
+                  if (!level) return null
+                  const label =
+                    source === "microphone"
+                      ? t("Microphone", "麦克风")
+                      : t("System audio", "系统声音")
+                  const value = Math.round(
+                    Math.sqrt(Math.min(1, level.peak)) * 100,
+                  )
+                  return (
+                    <div className="sourceLevel" key={source}>
+                      <header>
+                        {label}
+                        {reading.muted[source] ? (
+                          <small>{t("Muted", "已静音")}</small>
+                        ) : (
+                          level.silent && (
+                            <small role="status" className="danger">
+                              {t(
+                                "No signal for 15 seconds",
+                                "已连续 15 秒无信号",
+                              )}
+                            </small>
+                          )
+                        )}
+                      </header>
+                      <div
+                        role="meter"
+                        aria-label={label}
+                        aria-valuenow={value}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <i style={{ width: value + "%" }} />
+                      </div>
+                    </div>
+                  )
+                })}
                 <p className="center">
                   <AllMuted reading={reading} />
                   {reading.paused
@@ -427,7 +448,6 @@ export function Capture({
                         update(
                           await call("start_capture", { microphone, system }),
                         )
-                        level([])
                       })
                     }
                   >

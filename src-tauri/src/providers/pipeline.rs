@@ -413,6 +413,7 @@ pub(super) async fn run(
     }
     let mut transcript = Transcript {
         correction: None,
+        originals: Default::default(),
         segments,
         language,
         text: String::new(),

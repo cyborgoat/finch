@@ -31,10 +31,17 @@ struct Muted {
 }
 
 #[derive(Default, Clone, serde::Serialize)]
+struct Level {
+    peak: f32,
+    silent: bool,
+}
+
+#[derive(Default, Clone, serde::Serialize)]
 pub struct CaptureStatus {
     pub elapsed: f64,
     paused: bool,
-    peak: f32,
+    microphone: Option<Level>,
+    system: Option<Level>,
     muted: Muted,
 }
 
@@ -45,6 +52,7 @@ struct Track {
     written: u64,
     rate: u32,
     peak: f32,
+    last_signal: f64,
     muted: bool,
     start: Instant,
     error: Option<String>,
@@ -123,6 +131,7 @@ impl Sink {
                 written: 0,
                 rate: 0,
                 peak: 0.,
+                last_signal: 0.,
                 muted: false,
                 start: Instant::now(),
                 error: None,
@@ -303,12 +312,24 @@ impl Session {
             if let Some(e) = &t.error {
                 return Err(e.clone());
             }
-            status.peak = status.peak.max(t.peak);
-            t.peak = 0.;
             status.elapsed = end.saturating_duration_since(t.start).as_secs_f64();
+            let peak = std::mem::take(&mut t.peak);
+            if status.paused || t.muted || peak > 0.001 {
+                t.last_signal = status.elapsed;
+            }
+            let level = Some(Level {
+                peak: if status.paused || t.muted { 0. } else { peak },
+                silent: status.elapsed - t.last_signal >= 15.,
+            });
             match sink.source {
-                Source::Microphone => status.muted.microphone = Some(t.muted),
-                Source::System => status.muted.system = Some(t.muted),
+                Source::Microphone => {
+                    status.muted.microphone = Some(t.muted);
+                    status.microphone = level;
+                }
+                Source::System => {
+                    status.muted.system = Some(t.muted);
+                    status.system = level;
+                }
             }
         }
         Ok(status)

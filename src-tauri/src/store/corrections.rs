@@ -47,38 +47,62 @@ pub struct Edit {
     // Undo restores the previous correction marker only if the new snapshot still matches.
     undo: Option<Undo>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct Undo {
     correction: Option<String>,
 }
 
 impl Store {
     fn correct(&self, id: &str, edit: Edit) -> Result<()> {
-        let Edit { target, body, undo } = edit;
-        if body.trim().is_empty() {
-            return Err("Enter transcript text.".into());
-        }
+        self.correct_batch(id, vec![edit])
+    }
+
+    fn correct_batch(&self, id: &str, edits: Vec<Edit>) -> Result<()> {
+        let first = edits.first().ok_or(STALE)?;
         self.change(id, |r| {
             r.idle()?;
-            target.check(self, r)?;
-            let transcript = &mut r.transcript;
-            if let Some(row) = target.row {
-                if transcript.segments[row].text == body {
-                    return Ok(());
+            // Validate the entire selection against one unchanged snapshot.
+            let mut rows = std::collections::HashSet::new();
+            for edit in &edits {
+                edit.target.check(self, r)?;
+                if edit.body.trim().is_empty() {
+                    return Err("Enter transcript text.".into());
                 }
-                for note in r.side_notes.iter_mut().filter(|n| n.row == Some(row)) {
-                    note.quote.clone_from(&body);
+                if !rows.insert(edit.target.row) || edit.undo != first.undo {
+                    return Err(STALE.into());
                 }
-                transcript.segments[row].text = body;
-                transcript.text = transcript.plain();
-            } else {
-                if transcript.text == body {
-                    return Ok(());
-                }
-                transcript.text = body;
             }
-            transcript.correction = match undo {
-                Some(previous) => previous.correction,
+            let transcript = &mut r.transcript;
+            let mut changed = false;
+            for edit in &edits {
+                let text = match edit.target.row {
+                    Some(i) => &mut transcript.segments[i].text,
+                    None => &mut transcript.text,
+                };
+                if *text != edit.body {
+                    let key = edit.target.row.map_or(0, |i| i + 1);
+                    let original = transcript
+                        .originals
+                        .entry(key)
+                        .or_insert_with(|| text.clone());
+                    if *original == edit.body {
+                        transcript.originals.remove(&key);
+                    }
+                    text.clone_from(&edit.body);
+                    changed = true;
+                }
+            }
+            if !changed {
+                return Ok(());
+            }
+            for note in &mut r.side_notes {
+                if let Some(i) = note.row.filter(|_| rows.contains(&note.row)) {
+                    note.quote.clone_from(&transcript.segments[i].text);
+                }
+            }
+            transcript.text = transcript.plain();
+            transcript.correction = match &first.undo {
+                Some(previous) => previous.correction.clone(),
                 None => Some(uid()),
             };
             // The draft itself stays in Notes. Its old resume action is no longer valid.
@@ -96,6 +120,11 @@ impl Store {
 #[tauri::command]
 pub fn edit_transcript(db: State<'_, Store>, id: String, edit: Edit) -> Result<()> {
     db.correct(&id, edit)
+}
+
+#[tauri::command]
+pub fn edit_transcript_batch(db: State<'_, Store>, id: String, edits: Vec<Edit>) -> Result<()> {
+    db.correct_batch(&id, edits)
 }
 
 #[cfg(test)]
@@ -167,6 +196,56 @@ mod tests {
         assert!(db
             .correct("demo", change(&target(&db, &saved), "stale"))
             .is_err());
+    }
+
+    #[test]
+    fn batch_is_atomic_and_undo_restores_both_rows_and_quotes() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Store::open(temp.path().into()).unwrap();
+        let r = recording();
+        db.insert(&r).unwrap();
+        let targets = |r: &Recording| {
+            let second = target(&db, r);
+            let first = Target {
+                row: Some(0),
+                segment: Some(r.transcript.segments[0].clone()),
+                ..second.clone()
+            };
+            (first, second)
+        };
+        let (a, b) = targets(&r);
+        let mut stale = b.clone();
+        stale.segment.as_mut().unwrap().text = "old".into();
+        for invalid in [&stale, &a] {
+            assert!(db
+                .correct_batch(
+                    "demo",
+                    vec![change(&a, "MAAP"), change(invalid, "use MAAP")]
+                )
+                .is_err());
+            assert_eq!(
+                chat::revision(&db.get("demo").unwrap()).unwrap(),
+                chat::revision(&r).unwrap()
+            );
+        }
+        db.correct_batch("demo", vec![change(&a, "MAAP"), change(&b, "use MAAP")])
+            .unwrap();
+        let saved = db.get("demo").unwrap();
+        assert_eq!(saved.transcript.text, "A: MAAP\nB: use MAAP");
+        assert_eq!(saved.side_notes[0].quote, "use MAAP");
+        assert_eq!(saved.transcript.originals[&1], "map");
+        assert_eq!(saved.transcript.originals[&2], "use map");
+        assert!(db.correct("demo", change(&a, "old")).is_err());
+        let (c, d) = targets(&saved);
+        let mut undo = vec![change(&c, "map"), change(&d, "use map")];
+        for edit in &mut undo {
+            edit.undo = Some(Undo { correction: None });
+        }
+        db.correct_batch("demo", undo).unwrap();
+        assert_eq!(
+            chat::revision(&db.get("demo").unwrap()).unwrap(),
+            chat::revision(&r).unwrap()
+        );
     }
 
     #[test]

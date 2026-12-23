@@ -25,6 +25,26 @@ import { Icon, Modal, Picker } from "./controls"
 
 export type PlaybackRequest = { at: number; end?: number }
 
+const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2, 5]
+const speedKey = "finch.player.speed"
+
+function readNumber(key: string) {
+  try {
+    return Number(localStorage.getItem(key)) || 0
+  } catch {
+    return 0
+  }
+}
+
+function rememberNumber(key: string, value: number) {
+  try {
+    if (!value) localStorage.removeItem(key)
+    else localStorage.setItem(key, String(value))
+  } catch {
+    // Playback still works when the webview cannot persist preferences.
+  }
+}
+
 export function pausePlayback() {
   document.querySelectorAll("audio").forEach((audio) => audio.pause())
 }
@@ -37,6 +57,7 @@ export function Player({
   edit,
   compact = false,
   toggleCompact,
+  markers,
   disabled = false,
 }: {
   audio: AudioData
@@ -46,14 +67,24 @@ export function Player({
   edit?: () => void
   compact?: boolean
   toggleCompact?: () => void
+  markers?: number[]
   disabled?: boolean
 }) {
   const player = useRef<HTMLAudioElement>(null)
   const stopAt = useRef<number | undefined>(undefined)
   const t = useText()
-  const [time, setTime] = useState(0),
+  // Managed filenames change when audio is replaced. Ignore import and trim previews.
+  const key = update ? "finch.player.at." + audio.file.split(/[\\/]/).pop() : ""
+  const [resume] = useState(() => {
+    const saved = key ? readNumber(key) : 0
+    return saved > 0 && saved < audio.duration - 1 ? saved : 0
+  })
+  const [time, setTime] = useState(resume),
     [playing, setPlaying] = useState(false),
-    [rate, setRate] = useState(1),
+    [rate, setRate] = useState(() => {
+      const speed = key && readNumber(speedKey)
+      return speed && speeds.includes(speed) ? speed : 1
+    }),
     [broken, fail] = useState(false)
   const duration = audio.duration
   const toggleLabel = compact
@@ -63,6 +94,18 @@ export function Player({
     void el.play().catch((e) => {
       if (e.name !== "AbortError") fail(true)
     })
+  }
+  const lastSaved = useRef(resume)
+  function savePosition(el: HTMLAudioElement) {
+    if (!key || !el.readyState) return
+    const value =
+      el.ended || el.currentTime >= duration - 1
+        ? 0
+        : Math.floor(el.currentTime)
+    if (value !== lastSaved.current) {
+      lastSaved.current = value
+      rememberNumber(key, value)
+    }
   }
   const syncTime = useCallback(
     (at: number) => {
@@ -158,7 +201,19 @@ export function Player({
       <audio
         ref={player}
         src={convertFileSrc(audio.file)}
-        onTimeUpdate={(e) => syncTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget
+          el.playbackRate = rate
+          if (!seek && resume && !el.currentTime) {
+            el.currentTime = resume
+            syncTime(resume)
+          }
+        }}
+        onTimeUpdate={(e) => {
+          syncTime(e.currentTarget.currentTime)
+          savePosition(e.currentTarget)
+        }}
+        onEnded={(e) => savePosition(e.currentTarget)}
         onSeeked={(e) => syncTime(e.currentTarget.currentTime)}
         onPlay={() => setPlaying(true)}
         onPlaying={() => fail(false)}
@@ -190,6 +245,15 @@ export function Player({
             }}
           />
         ))}
+        {duration > 0 &&
+          markers?.map((at, index) => (
+            <b
+              key={index}
+              className="waveHit"
+              aria-hidden
+              style={{ left: Math.min(99.8, (100 * at) / duration) + "%" }}
+            />
+          ))}
         <input
           aria-label={t("Seek", "跳转")}
           type="range"
@@ -237,13 +301,11 @@ export function Player({
             className="rate"
             value={String(rate)}
             label={t("Playback speed", "播放速度")}
-            options={[0.5, 0.75, 1, 1.25, 1.5, 2, 5].map((v) => [
-              String(v),
-              `${v}×`,
-            ])}
+            options={speeds.map((v) => [String(v), `${v}×`])}
             onChange={(value) => {
               player.current!.playbackRate = Number(value)
               setRate(Number(value))
+              if (key) rememberNumber(speedKey, Number(value))
             }}
           />
           {edit && (

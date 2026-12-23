@@ -7,6 +7,9 @@ export type Intent = {
   segment?: RecordingData["transcript"]["segments"][number]
   note?: Note
   recap?: boolean
+  selection?: string
+  proofread?: boolean
+  newNote?: boolean
 }
 
 export type Origin = Intent & {
@@ -67,6 +70,7 @@ export function proposals(text: string): Proposal[] | undefined {
 }
 
 export function validTargets(changes: Proposal[], origin: Origin) {
+  if (origin.proofread) return false
   const { record, row, note, recap, scope } = origin
   if (origin.timestamp || changes.some((c) => c.target === "transcript")) {
     const change = changes[0]
@@ -127,6 +131,82 @@ export function validTargets(changes: Proposal[], origin: Origin) {
       (row === undefined || row === i)
     )
   })
+}
+
+export type Correction = {
+  id: number
+  start: number
+  before: string
+  after: string
+  certain: boolean
+}
+
+export function correctionBatch(text: string): Correction[] | undefined {
+  if (!text.startsWith('{"corrections":')) return
+  try {
+    const doc = JSON.parse(text)
+    const edits = doc.corrections
+    if (Object.keys(doc).length !== 1 || !Array.isArray(edits) || !edits.length)
+      return
+    let last = -1,
+      end = 0
+    for (const e of edits) {
+      if (
+        !e ||
+        Object.keys(e).length !== 5 ||
+        !Number.isSafeInteger(e.id) ||
+        e.id < 0 ||
+        e.id < last ||
+        !Number.isSafeInteger(e.start) ||
+        e.start < 0 ||
+        (e.id === last && e.start < end) ||
+        typeof e.before !== "string" ||
+        !e.before.trim() ||
+        typeof e.after !== "string" ||
+        !e.after.trim() ||
+        e.after === e.before ||
+        typeof e.certain !== "boolean"
+      )
+        return
+      last = e.id
+      end = e.start + e.before.length
+    }
+    return edits
+  } catch {
+    return
+  }
+}
+
+export function originalText(record: RecordingData, id: number) {
+  const { segments, text } = record.transcript
+  return id === 0 && !segments.length ? text : segments[id - 1]?.text
+}
+
+// The scanner sorts by original position. Build one replacement per segment
+// without shifting the anchors of later selected occurrences.
+export function correctionBodies(record: RecordingData, edits: Correction[]) {
+  const changes: { row?: number; body: string }[] = []
+  let cursor = 0,
+    id = -1,
+    original = ""
+  for (const e of edits) {
+    if (id !== e.id) {
+      if (changes.length)
+        changes[changes.length - 1].body += original.slice(cursor)
+      if (e.id < id) return
+      id = e.id
+      cursor = 0
+      original = originalText(record, id) ?? ""
+      changes.push({ row: id ? id - 1 : undefined, body: "" })
+    }
+    if (e.start < cursor || !original.startsWith(e.before, e.start)) return
+    changes[changes.length - 1].body +=
+      original.slice(cursor, e.start) + e.after
+    cursor = e.start + e.before.length
+  }
+  if (!changes.length) return
+  changes[changes.length - 1].body += original.slice(cursor)
+  return changes
 }
 
 export function sameNote(a?: Note, b?: Note) {

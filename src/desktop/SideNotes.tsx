@@ -6,6 +6,7 @@ import {
   call,
   client,
   report,
+  refreshLibrary,
   useText,
   type RecordingData,
   type SideNote,
@@ -42,6 +43,7 @@ export async function writeSideNote(
     } else if (saved) notes.push(saved)
     return { ...data, side_notes: notes }
   })
+  refreshLibrary()
   return saved
 }
 
@@ -253,7 +255,9 @@ function NotePreview({ body }: { body: string }) {
         onClick={() => setExpanded(!expanded)}
       >
         {expanded ? <ChevronDown /> : <ChevronRight />}
-        {!expanded && <span>{notePreview(body) || t("Side note", "旁注")}</span>}
+        {!expanded && (
+          <span>{notePreview(body) || t("Side note", "旁注")}</span>
+        )}
       </button>
       {expanded && (
         <div className="prose">

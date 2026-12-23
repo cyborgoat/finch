@@ -140,7 +140,9 @@ export function useAssistant(
         origin.record.transcript.correction !== record.transcript.correction
       )
         throw new Error(conflict)
-      return corrections.apply(origin.record, origin.row, c.body)
+      return corrections.apply(origin.record, [
+        { row: origin.row, body: c.body },
+      ])
     }
     if (c.target === "new") {
       const initial = {
@@ -221,6 +223,7 @@ export function useAssistant(
     dock.reveal()
   }
   return {
+    applyCorrections: corrections.apply,
     correcting:
       !!corrections.draft ||
       corrections.saving ||

@@ -1,6 +1,7 @@
 import { About } from "./About"
 import { Connection, type ProfileEditor } from "./Profiles"
 import { Templates } from "./Templates"
+import { Vocabulary } from "./Vocabulary"
 import { Voices } from "./Voices"
 import { FolderSettings } from "./FolderSettings"
 import { resolveUnsaved, type ExitGuard } from "./unsaved"
@@ -12,6 +13,7 @@ import {
   type Ref,
 } from "react"
 import {
+  BookOpen,
   UsersRound,
   FolderOpen,
   AudioLines,
@@ -53,6 +55,7 @@ export function Preferences({
 }) {
   const [templates, showTemplates] = useState(false)
   const profile = useRef<ProfileEditor>(null)
+  const vocabulary = useRef<ExitGuard>(null)
   const template = useRef<ExitGuard>(null)
   const [locked, lock] = useState(false)
   const [tab, setTab] = useState<Tab>(initial)
@@ -96,6 +99,8 @@ export function Preferences({
     name.current?.blur()
     await pending.current
     if (failures.current !== before) return false
+    if (vocabulary.current && !(await vocabulary.current.canLeave()))
+      return false
     if (template.current && !(await template.current.canLeave())) return false
     const editor = profile.current
     return !editor?.dirty || resolveUnsaved(t, editor.prompt, editor.save)
@@ -134,6 +139,12 @@ export function Preferences({
       t("Language models", "语言模型"),
       MessagesSquare,
       "llm chat model advanced thinking effort reasoning 高级设置 思考强度 推理 context window 32k 64k 128k 256k 32768 65536 131072 262144 max output tokens generation limit anthropic openai api key profile certificate tls url 对话 大语言模型 上下文窗口 最大输出令牌数 证书 密钥 接口 配置",
+    ],
+    [
+      "vocabulary",
+      t("Vocabulary", "词汇表"),
+      BookOpen,
+      "dictionary spelling names mishearings corrections transcript 词典 拼写 更正 转写 术语",
     ],
     [
       "speakers",
@@ -266,6 +277,8 @@ export function Preferences({
             <Shortcuts />
           ) : tab === "storage" ? (
             <FolderSettings blocked={libraryBusy} lock={lock} />
+          ) : tab === "vocabulary" ? (
+            <Vocabulary ref={vocabulary} entries={prefs.vocabulary ?? []} />
           ) : tab === "speakers" ? (
             <Voices prefs={prefs} lock={lock} save={save} />
           ) : tab === "speech" || tab === "llm" ? (
@@ -492,7 +505,8 @@ function Shortcuts() {
   const actions = [
     [t("Record", "录音"), mod + "N"],
     [t("Import audio", "导入音频"), mod + "O"],
-    [t("Search recordings", "搜索录音"), mod + "F"],
+    [t("Find in transcript or note", "在转写或笔记中查找"), mod + "F"],
+    [t("Search library", "搜索录音库"), mod + "Shift+F"],
     [t("Settings", "设置"), mod + ","],
     [t("Next transcript match", "下一处转写匹配"), "Enter"],
     [t("Previous transcript match", "上一处转写匹配"), "Shift + Enter"],

@@ -144,6 +144,7 @@ pub fn parse(v: &Value, span: &Segment, part: usize, local: bool) -> Result<Tran
         text,
         segments: pieces,
         correction: None,
+        originals: Default::default(),
         language: v["language"].as_str().map(str::to_owned),
     })
 }

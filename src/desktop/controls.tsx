@@ -10,7 +10,7 @@ import {
 import { Select } from "@base-ui/react/select"
 import { Tooltip } from "@base-ui/react/tooltip"
 import { Check, ChevronDown, CircleQuestionMark, X } from "lucide-react"
-import { useText } from "./api"
+import { useText, call, providerMessage, type Config } from "./api"
 
 // A modal dialog makes popups mounted outside it inert.
 const DialogContainer = createContext<
@@ -305,37 +305,85 @@ export function Divider({ resize }: { resize: (n: number) => void }) {
 }
 export function Rename({
   initial,
+  suggest,
   title,
   save,
   close,
 }: {
   initial: string
+  suggest?: { profile?: Config; id: string; setup: () => void }
   title: string
   save: (v: string) => Promise<void>
   close: () => void
 }) {
   const [value, set] = useState(initial)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState("")
   const t = useText()
   return (
     <Modal title={title} close={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (value.trim()) void save(value.trim())
+          if (!pending && value.trim()) void save(value.trim())
         }}
       >
         <input
           autoFocus
           value={value}
+          readOnly={pending}
           aria-label={title}
           onFocus={(e) => e.target.select()}
           onChange={(e) => set(e.target.value)}
         />
+        {suggest && (
+          <div className="titleSuggestion">
+            <button
+              className="link"
+              type="button"
+              disabled={pending}
+              onClick={async () => {
+                if (!suggest.profile) return suggest.setup()
+                setPending(true)
+                setError("")
+                try {
+                  set(
+                    await call("suggest_title", {
+                      id: suggest.id,
+                      profile: suggest.profile,
+                    }),
+                  )
+                } catch (error) {
+                  setError(providerMessage(String(error), t))
+                } finally {
+                  setPending(false)
+                }
+              }}
+            >
+              {pending
+                ? t("Suggesting…", "正在生成…")
+                : suggest.profile
+                  ? t("Suggest title with AI", "AI 推荐标题")
+                  : t("Set up AI titles", "配置 AI 标题")}
+            </button>
+            {suggest.profile && (
+              <small>
+                {t("Sends transcript excerpts to ", "发送转写片段至 ") +
+                  new URL(suggest.profile.url).host}
+              </small>
+            )}
+            {error && (
+              <small role="alert" className="danger">
+                {error}
+              </small>
+            )}
+          </div>
+        )}
         <footer>
           <button type="button" onClick={close}>
             {t("Cancel", "取消")}
           </button>
-          <button className="primary" disabled={!value.trim()}>
+          <button className="primary" disabled={pending || !value.trim()}>
             {t("Save", "保存")}
           </button>
         </footer>

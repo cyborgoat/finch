@@ -1,3 +1,4 @@
+import { NoteFind } from "./NoteFind"
 import { notePreview } from "./notePreview"
 import { MarkdownContent } from "@/components/documents/MarkdownContent"
 import { Templates } from "./Templates"
@@ -36,6 +37,7 @@ import {
   mod,
   useText,
   report,
+  refreshLibrary,
 } from "./api"
 import { Menu, Modal } from "./controls"
 import { lazyPanel } from "./RecordingPanel"
@@ -70,6 +72,7 @@ async function saveNote({ record, note }: Draft) {
     else notes[index] = saved
     return { ...data, notes }
   })
+  refreshLibrary()
   return id
 }
 
@@ -149,6 +152,7 @@ export type NotesPage =
   | {
       mode: "note"
       noteId: string
+      find?: string
       initial?: Note
       draftKey?: string
       fromChat?: boolean
@@ -191,7 +195,10 @@ export function Notes({
   const [mode, setMode] = useState<"read" | "edit" | "preview">(
     page.mode === "note" && !page.noteId ? "edit" : "read",
   )
-  const editing = mode === "edit"
+  const [find, setFind] = useState<string | undefined>(
+    page.mode === "note" ? page.find : undefined,
+  )
+  const editing = mode === "edit" && find === undefined
   const scroll = useRef<HTMLDivElement>(null)
   const selection = useRef<Range | null>(null)
   const mdx = useRef<MDXEditorMethods>(null)
@@ -241,6 +248,13 @@ export function Notes({
       )
         selection.current = range.cloneRange()
     }
+    function search() {
+      setFind((value) => value ?? "")
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLInputElement>(".noteFind input")?.select(),
+      )
+    }
+    window.addEventListener("finch-find", search)
     function shortcut(e: KeyboardEvent) {
       if (
         !(e.metaKey || e.ctrlKey) ||
@@ -251,6 +265,7 @@ export function Notes({
       )
         return
       e.preventDefault()
+      setFind(undefined)
       if (!e.repeat) setMode((value) => (value === "edit" ? "preview" : "edit"))
     }
     document.addEventListener("selectionchange", rememberCaret)
@@ -258,6 +273,7 @@ export function Notes({
     return () => {
       document.removeEventListener("selectionchange", rememberCaret)
       window.removeEventListener("keydown", shortcut, true)
+      window.removeEventListener("finch-find", search)
     }
   }, [isDocument])
 
@@ -290,6 +306,7 @@ export function Notes({
       (data) =>
         data && { ...data, notes: data.notes.filter((n) => n.id !== note.id) },
     )
+    refreshLibrary()
     await navigate({ mode: "notes-grid" })
   }
 
@@ -364,7 +381,13 @@ export function Notes({
               "Shift+E"
             }
           >
-            <button aria-pressed={editing} onClick={() => setMode("edit")}>
+            <button
+              aria-pressed={editing}
+              onClick={() => {
+                setFind(undefined)
+                setMode("edit")
+              }}
+            >
               <Pencil />
               {t("Edit", "编辑")}
             </button>
@@ -396,6 +419,14 @@ export function Notes({
             </button>
           </Menu>
         </header>
+        {find !== undefined && (
+          <NoteFind
+            value={find}
+            update={setFind}
+            scroll={scroll}
+            body={current.body}
+          />
+        )}
         <div className="noteScroll" ref={scroll}>
           {coverage && (
             <div className="noteCoverage">
@@ -474,6 +505,15 @@ export function Notes({
     closeDialog()
     return generate(kind)
   }
+  const summary = !!r.transcript.text && (
+    <button
+      disabled={busy}
+      onClick={() => void generateNote("meeting_summary")}
+    >
+      <Feather />
+      {t("Generate summary", "生成摘要")}
+    </button>
+  )
   const newNote = (
     <button
       className="primary"
@@ -593,7 +633,12 @@ export function Notes({
             <span className="noteCount">{r.notes.length}</span>
           )}
         </h2>
-        {r.notes.length > 0 && newNote}
+        {r.notes.length > 0 && (
+          <div className="noteActions">
+            {summary}
+            {newNote}
+          </div>
+        )}
       </header>
       {r.notes.length ? (
         <div className="noteGrid">
@@ -634,7 +679,10 @@ export function Notes({
                   )}
             </p>
           )}
-          {newNote}
+          <div className="noteActions">
+            {summary}
+            {newNote}
+          </div>
         </div>
       )}
     </section>

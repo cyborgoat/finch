@@ -83,10 +83,10 @@ export function Voices({
     const timer = setInterval(
       () =>
         void call("meter")
-          .then(({ peak, elapsed }) => {
+          .then(({ microphone, elapsed }) => {
             if (!active) return
             setSeconds(elapsed)
-            setLevel(peak)
+            setLevel(microphone?.peak ?? 0)
             if (elapsed >= 15) end(true)
           })
           .catch(() => {

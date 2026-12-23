@@ -1,3 +1,4 @@
+import { TranscriptSelection, type ChatRequest } from "./TranscriptSelection"
 import { TranscriptField, type TranscriptEditor } from "./TranscriptEditor"
 import { nearestTurn, speakerGroups } from "./transcriptTimeline"
 import { SideField, type SideEditor } from "./SideNotes"
@@ -19,7 +20,10 @@ import {
   ChevronUp,
   Search,
   X,
-  RefreshCw,
+  Feather,
+  SpellCheck,
+  MessageCircle,
+  History,
   Settings2,
   UsersRound,
   Play,
@@ -50,7 +54,8 @@ function findText(
 ) {
   const lines = new Map<number, ReactNode[]>()
   let count = 0
-  if (!query) return { lines, count }
+  const markers: number[] = []
+  if (!query) return { lines, count, markers }
   const literal = query.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&")
   const pattern = new RegExp(literal, "giu")
   function highlight(value: string, index: number) {
@@ -66,7 +71,11 @@ function findText(
       count++
       start = match.index + match[0].length
     }
-    if (parts.length) lines.set(index, [...parts, value.slice(start)])
+    if (parts.length) {
+      lines.set(index, [...parts, value.slice(start)])
+      const segment = segments[index < 0 ? -index - 1 : index]
+      if (segment) markers.push(segment.start)
+    }
   }
   detached.forEach((n, i) => highlight(n.body, segments.length + i + 1))
   if (!segments.length && !annotated) highlight(text, 0)
@@ -76,13 +85,19 @@ function findText(
     if (!annotated || n) highlight(s.text, i)
     if (n) highlight(n.body, -1 - i)
   })
-  return { lines, count }
+  return { lines, count, markers }
 }
 
-export type TranscriptTarget = { row: number } | { at: number }
+export type TranscriptTarget =
+  | { row: number }
+  | { at: number }
+  | { query: string; side?: string; row?: number }
 
 export function Transcript({
   corrections,
+  ask,
+  summary,
+  mark,
   side,
   reveal,
   preview,
@@ -95,6 +110,9 @@ export function Transcript({
   setup,
   speakers,
 }: {
+  ask: (request: ChatRequest) => void
+  summary: () => void
+  mark: (times: number[]) => void
   corrections: TranscriptEditor
   side: SideEditor
   reveal?: TranscriptTarget
@@ -148,7 +166,7 @@ export function Transcript({
   }
   const groups = useMemo(() => speakerGroups(segments), [segments])
   const current = filter && groups.has(filter) ? filter : undefined
-  const { lines, count } = useMemo(
+  const { lines, count, markers } = useMemo(
     () =>
       findText(
         segments,
@@ -162,6 +180,10 @@ export function Transcript({
       ),
     [segments, text, current, query, cursor, notes, annotated, detached],
   )
+  useEffect(() => {
+    mark(markers)
+    return () => mark([])
+  }, [markers, mark])
   if (cursor && cursor >= count) setCursor(0)
   function move(step: number) {
     if (count) setCursor((cursor + step + count) % count)
@@ -201,8 +223,9 @@ export function Transcript({
     markRevealed(reveal)
     setFollow("at" in reveal)
     setFilter(undefined)
-    showNotes(false)
-    setSearch(null)
+    showNotes("query" in reveal && !!reveal.side)
+    setSearch("query" in reveal ? reveal.query : null)
+    setCursor(0)
   }
   // Reopening Transcript should follow the current time, not an old scrub.
   const lastTarget = useRef<TranscriptTarget | undefined>(
@@ -211,6 +234,25 @@ export function Transcript({
   useLayoutEffect(() => {
     if (!reveal || reveal === lastTarget.current) return
     lastTarget.current = reveal
+    if ("query" in reveal) {
+      const hits = Array.from(panel.current?.querySelectorAll("mark") ?? [])
+      const index = hits.findIndex((hit) => {
+        if (reveal.side)
+          return (
+            hit.closest<HTMLElement>(".sideRead") &&
+            hit.closest<HTMLElement>("article")?.dataset.sideId === reveal.side
+          )
+        return (
+          hit.closest("[data-transcript-text]") &&
+          hit.closest<HTMLElement>("article")?.dataset.row ===
+            reveal.row?.toString()
+        )
+      })
+      const cursor = Math.max(0, index)
+      if (cursor) setCursor(cursor)
+      hits[cursor]?.scrollIntoView({ block: "center" })
+      return
+    }
     const row = "row" in reveal ? reveal.row : nearestTurn(segments, reveal.at)
     panel.current
       ?.querySelector<HTMLElement>('[data-row="' + row + '"]')
@@ -246,14 +288,41 @@ export function Transcript({
     return () => window.removeEventListener("keydown", key)
   })
   const findLabel = t("Find in transcript", "在转写中查找")
+  useEffect(() => {
+    function open() {
+      setSearch((value) => value ?? "")
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLInputElement>(".transcriptFind input")
+          ?.select(),
+      )
+    }
+    window.addEventListener("finch-find", open)
+    return () => window.removeEventListener("finch-find", open)
+  }, [])
   const speech = activeProfile(prefs.speech)?.profile
   const warning = speech && connectionWarning(speech, t)
   const busy = r.job?.status === "running"
   const editable = !partial && !busy && !!text.trim() && !corrections.saving
-  function startEdit(row?: number) {
+  function startEdit(row?: number, range?: [number, number]) {
     if (!editable) return
     setFollow(false)
-    void corrections.open(r, row)
+    void corrections.open(r, row, range)
+  }
+  function original(key: number) {
+    const value = r.transcript.originals?.[key]
+    return (
+      value &&
+      !partial && (
+        <details className="originalText">
+          <summary>
+            <History />
+            {t("Edited · Show original", "已更正 · 查看原文")}
+          </summary>
+          <p>{value}</p>
+        </details>
+      )
+    )
   }
   function pencil(row?: number) {
     return (
@@ -272,11 +341,9 @@ export function Transcript({
       className={text || segments.length ? "plain" : "primary"}
       onClick={speech ? run : setup}
     >
-      {speech ? text ? <RefreshCw /> : <AudioLines /> : <Settings2 />}
+      {speech ? <AudioLines /> : <Settings2 />}
       {speech
-        ? text
-          ? t("Transcribe again", "重新转写")
-          : t("Transcribe", "转写")
+        ? t("Transcribe", "转写")
         : t("Set up speech model", "配置语音识别模型")}
     </button>
   )
@@ -331,12 +398,37 @@ export function Transcript({
               <ArrowDown />
             </Icon>
           )}
-          {!partial && (!!text || !!segments.length) && command}
+          {!partial && !text && !!segments.length && command}
           <Icon label={t("Speaker settings", "说话人设置")} onClick={speakers}>
             <UsersRound />
           </Icon>
         </div>
       </header>
+      {editable && !editing && !side.draft && (
+        <>
+          <TranscriptSelection
+            panel={panel}
+            record={r}
+            ask={ask}
+            edit={startEdit}
+            annotate={editRow}
+          />
+          <div className="reviewActions">
+            <button onClick={summary}>
+              <Feather />
+              {t("Generate summary", "生成摘要")}
+            </button>
+            <button onClick={() => ask({ id: r.id, proofread: true })}>
+              <SpellCheck />
+              {t("Check spelling", "检查拼写")}
+            </button>
+            <button onClick={() => ask({ id: r.id })}>
+              <MessageCircle />
+              {t("Ask Finch", "问 Finch")}
+            </button>
+          </div>
+        </>
+      )}
       {!busy && warning && (
         <small className="danger transportWarning">{warning}</small>
       )}
@@ -460,7 +552,7 @@ export function Transcript({
             }}
           >
             {detached.map((n, i) => (
-              <article key={n.id} className="detachedNote">
+              <article key={n.id} className="detachedNote" data-side-id={n.id}>
                 <button
                   className="stamp"
                   disabled={n.replaced}
@@ -502,6 +594,7 @@ export function Transcript({
                     <article
                       key={i}
                       data-row={i}
+                      data-side-id={notes.get(i)?.id}
                       data-color={groups.get(s.speaker ?? "")?.color}
                       data-active={i === active}
                       aria-current={i === active ? "time" : undefined}
@@ -536,14 +629,16 @@ export function Transcript({
                           >
                             <i />
                             {s.speaker}
+                            <Pencil className="renameHint" />
                           </button>
                         )}
                         {editing?.target.row === i ? (
                           <TranscriptField editor={corrections} />
                         ) : s.text ? (
-                          <p onDoubleClick={() => startEdit(i)}>
-                            {lines.get(i) ?? s.text}
-                          </p>
+                          <>
+                            <p data-transcript-text>{lines.get(i) ?? s.text}</p>
+                            {original(i + 1)}
+                          </>
                         ) : (
                           <button
                             className="plain audition"
@@ -590,9 +685,12 @@ export function Transcript({
                   <TranscriptField editor={corrections} />
                 ) : (
                   <article>
-                    <p className="plainText" onDoubleClick={() => startEdit()}>
-                      {lines.get(0) ?? text}
-                    </p>
+                    <div className="turnText">
+                      <p className="plainText" data-transcript-text>
+                        {lines.get(0) ?? text}
+                      </p>
+                      {original(0)}
+                    </div>
                     {editable && pencil()}
                   </article>
                 ))}

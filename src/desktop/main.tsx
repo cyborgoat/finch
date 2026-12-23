@@ -1,3 +1,5 @@
+import { notePreview } from "./notePreview"
+import type { ChatRequest } from "./TranscriptSelection"
 import { saveTabs } from "./chatTabs"
 import { JobProgress } from "./Progress"
 import { createRoot } from "react-dom/client"
@@ -22,7 +24,9 @@ import { Toaster, toast } from "sonner"
 import {
   AudioLines,
   ArrowUpFromLine,
-  Check,
+  Pin,
+  PinOff,
+  RefreshCw,
   Download,
   Ellipsis,
   FileUp,
@@ -54,9 +58,10 @@ import {
   type Tab,
   type Settings,
   type Summary,
+  type LibraryHit,
   type RecordingData,
 } from "./api"
-import { Icon, Divider, Menu, Rename } from "./controls"
+import { Icon, Divider, Menu, Rename, Picker } from "./controls"
 import { Capture, type Action } from "./Capture"
 import { FloatingRecorder } from "./FloatingRecorder"
 import { Player, EditAudio, type PlaybackRequest } from "./Player"
@@ -191,6 +196,19 @@ function Workspace({ prefs }: { prefs: Settings }) {
     answering > 0 || rows.some((row) => row.job?.status === "running")
   const [selected, select] = useState(""),
     [query, search] = useState("")
+  const [filter, setFilter] = useState("all")
+  const [term, setTerm] = useState("")
+  useEffect(() => {
+    const timer = setTimeout(() => setTerm(query.trim()), 200)
+    return () => clearTimeout(timer)
+  }, [query])
+  const matches = useQuery({
+    queryKey: ["library-search", term],
+    queryFn: () => call("search_library", { query: term }),
+    enabled: !!term && term === query.trim(),
+    gcTime: 0,
+  })
+  const results = term === query.trim() ? matches.data : undefined
   const id = rows.some((r) => r.id === selected) ? selected : rows[0]?.id
   const detail = useQuery({
     queryKey: ["detail", id],
@@ -220,6 +238,18 @@ function Workspace({ prefs }: { prefs: Settings }) {
     mode: "transcript",
   })
   const dock = useDock()
+  const [request, setRequest] = useState<ChatRequest>()
+  const [markers, mark] = useState<number[]>([])
+  const [resumeAction, resumeAfterSetup] = useState<{
+    id: string
+    kind: string
+    recovery?: string
+    resume: boolean
+  }>()
+  function ask(request: ChatRequest) {
+    setRequest(request)
+    dock.show(true)
+  }
   // Load Chat on first use and keep its scroll position when the panel slides away.
   const [chatRecord, setChatRecord] = useState<string>()
   if (dock.open && chatRecord !== id) setChatRecord(id)
@@ -345,6 +375,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
       side.change()
       setReveal(undefined)
       select(next)
+      setRequest(undefined)
+      resumeAfterSetup(undefined)
       jump(undefined)
       playback.current = 0
       setTime(0)
@@ -368,6 +400,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
   }
   const saved = (next: string) => {
     search("")
+    setFilter("all")
     // A new row becomes the first library item before the draft prompt resolves.
     if (id) select(id)
     if (next === id) {
@@ -457,8 +490,21 @@ function Workspace({ prefs }: { prefs: Settings }) {
           setup("general")
           break
         case "f":
+          if (
+            !e.shiftKey &&
+            r &&
+            (page.mode === "note" ||
+              (page.mode === "transcript" &&
+                (r.transcript.text ||
+                  r.side_notes.length ||
+                  current?.segments.length)))
+          ) {
+            dock.reveal()
+            window.dispatchEvent(new Event("finch-find"))
+            break
+          }
           collapse(false)
-          requestAnimationFrame(() => field.current?.focus())
+          requestAnimationFrame(() => field.current?.select())
           break
         case "n":
           openCapture("record")
@@ -477,9 +523,28 @@ function Workspace({ prefs }: { prefs: Settings }) {
     window.addEventListener("keydown", key)
     return () => window.removeEventListener("keydown", key)
   })
-  const visible = rows.filter((row) =>
-    row.title.toLowerCase().includes(query.trim().toLowerCase()),
-  )
+  const visible = rows
+    .filter((row) => {
+      if (filter === "transcript" && !row.ready) return false
+      if (filter === "notes" && !row.noteCount) return false
+      if (filter === "pending" && row.job?.status !== "running") return false
+      return (
+        row.title.toLowerCase().includes(query.trim().toLowerCase()) ||
+        !!results?.[row.id]
+      )
+    })
+    .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned))
+  async function openHit(row: Summary, hit: LibraryHit) {
+    if (!(await guard())) return
+    change(row.id)
+    dock.reveal()
+    if (hit.note) {
+      setPage({ mode: "note", noteId: hit.note, find: term })
+    } else {
+      setPage({ mode: "transcript" })
+      setReveal({ query: term, side: hit.side, row: hit.row ?? undefined })
+    }
+  }
   async function run(kind: string, recovery?: string, resume = false) {
     if (
       !r ||
@@ -489,9 +554,11 @@ function Workspace({ prefs }: { prefs: Settings }) {
       return
     const config = activeProfile(kind === "speech" ? prefs.speech : prefs.llm)
     if (!config) {
+      resumeAfterSetup({ id: r.id, kind, recovery, resume })
       setup(kind === "speech" ? "speech" : "llm")
       return
     }
+    resumeAfterSetup(undefined)
     if (kind !== "speech" && !(await guard())) return
     const confirmedCorrection =
       kind === "speech"
@@ -555,12 +622,33 @@ function Workspace({ prefs }: { prefs: Settings }) {
     refresh()
   }
   function actions(row: Summary | RecordingData) {
+    const summary = "ready" in row ? row : rows.find((x) => x.id === row.id)
+    const pinned = !!summary?.pinned
     return (
       <Menu label={t("More actions", "更多操作")} icon={<Ellipsis />}>
+        <button
+          onClick={() =>
+            void call("pin_recording", { id: row.id, pinned: !pinned })
+              .then(() => client.invalidateQueries({ queryKey: ["library"] }))
+              .catch(report)
+          }
+        >
+          {pinned ? <PinOff /> : <Pin />}
+          {pinned ? t("Unpin", "取消置顶") : t("Pin recording", "置顶录音")}
+        </button>
         <button onClick={() => rename({ id: row.id, title: row.title })}>
           <Pencil />
           {t("Rename", "重命名")}
         </button>
+        {row.id === id && summary?.ready && (
+          <button
+            disabled={row.job?.status === "running"}
+            onClick={() => void run("speech").catch(report)}
+          >
+            <RefreshCw />
+            {t("Transcribe again", "重新转写")}
+          </button>
+        )}
         <button
           disabled={row.job?.status === "running"}
           className="danger"
@@ -602,7 +690,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
       throw error
     }
   }
-  const group = (x: Summary) => groupDate(x.created, prefs.language)
+  const group = (x: Summary) =>
+    x.pinned ? t("Pinned", "置顶") : groupDate(x.created, prefs.language)
   const job = r?.job,
     running = job?.status === "running"
   const recovery =
@@ -648,23 +737,50 @@ function Workspace({ prefs }: { prefs: Settings }) {
               ref={field}
               value={query}
               onChange={(e) => search(e.target.value)}
-              placeholder={t("Search recordings", "搜索录音")}
+              aria-label={t("Search library", "搜索录音库")}
+              placeholder={t("Search library", "搜索录音库")}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") search("")
+              }}
             />
             {query ? (
               <Icon label={t("Clear", "清除")} onClick={() => search("")}>
                 <X />
               </Icon>
             ) : (
-              <kbd>{mod}F</kbd>
+              <kbd>{mod}⇧F</kbd>
             )}
           </div>
+          {(rows.length > 0 || filter !== "all") && (
+            <div className="libraryFilter">
+              <Picker
+                label={t("Filter recordings", "筛选录音")}
+                value={filter}
+                onChange={setFilter}
+                options={[
+                  ["all", t("All recordings", "全部录音")],
+                  ["transcript", t("With transcript", "已转写")],
+                  ["notes", t("With notes", "有笔记")],
+                  ["pending", t("Processing", "处理中")],
+                ]}
+              />
+              <small>{visible.length}</small>
+            </div>
+          )}
         </div>
         <div className="entries">
+          {matches.error && term && (
+            <button className="link" onClick={() => void matches.refetch()}>
+              {t("Retry content search", "重试内容搜索")}
+            </button>
+          )}
           {!visible.length && (
             <small>
-              {query
-                ? t("No matching recordings", "没有匹配的录音")
-                : t("No recordings yet", "暂无录音")}
+              {query && (matches.isFetching || term !== query.trim())
+                ? t("Searching…", "搜索中…")
+                : query || filter !== "all"
+                  ? t("No matching recordings", "没有匹配的录音")
+                  : t("No recordings yet", "暂无录音")}
             </small>
           )}
           {visible.map((row, i) => (
@@ -679,25 +795,58 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   onClick={() => void switchTo(row.id)}
                 >
                   <span>{row.title}</span>
+                  {!query && row.preview && (
+                    <span className="entryPreview">
+                      {notePreview(row.preview)}
+                    </span>
+                  )}
                   {row.job?.status === "running" ? (
                     <JobProgress job={row.job} compact />
                   ) : (
                     <small>
-                      {clock(row.audio.duration)} ·{" "}
-                      {new Date(row.created).toLocaleTimeString(
-                        prefs.language,
-                        { hour: "2-digit", minute: "2-digit" },
+                      {clock(row.audio.duration)}
+                      {row.noteCount > 0 && (
+                        <span>
+                          ·{" "}
+                          {t(
+                            row.noteCount === 1
+                              ? "1 note"
+                              : row.noteCount + " notes",
+                            row.noteCount + " 篇笔记",
+                          )}
+                        </span>
                       )}
                       {row.job?.status === "failed" ? (
                         <em className="danger">{t("Failed", "失败")}</em>
+                      ) : row.job?.status === "cancelled" ? (
+                        t("Stopped", "已停止")
                       ) : row.ready ? (
-                        <Check />
-                      ) : null}
+                        <span>· {t("Transcribed", "已转写")}</span>
+                      ) : (
+                        <span>· {t("Audio only", "仅音频")}</span>
+                      )}
                     </small>
                   )}
                 </button>
                 {actions(row)}
               </div>
+              {results?.[row.id]?.map((hit, index) => (
+                <button
+                  key={index}
+                  className="libraryHit"
+                  onClick={() => void openHit(row, hit)}
+                >
+                  <b>
+                    {hit.note
+                      ? t("Note", "笔记")
+                      : hit.side
+                        ? t("Side note", "旁注")
+                        : t("Transcript", "转写")}
+                    {hit.at != null && " · " + clock(hit.at)}
+                  </b>
+                  <span>{hit.text}</span>
+                </button>
+              ))}
             </div>
           ))}
         </div>
@@ -952,7 +1101,40 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   )}
                 </div>
               )}
+              {resumeAction?.id === r.id &&
+                !settings &&
+                activeProfile(
+                  resumeAction.kind === "speech" ? prefs.speech : prefs.llm,
+                ) && (
+                  <div className="resumeAction">
+                    <span>{t("Model ready", "模型已就绪")}</span>
+                    <button
+                      className="link"
+                      disabled={running}
+                      onClick={() =>
+                        void run(
+                          resumeAction.kind,
+                          resumeAction.recovery,
+                          resumeAction.resume,
+                        ).catch(report)
+                      }
+                    >
+                      {resumeAction.kind === "speech"
+                        ? t("Transcribe", "转写")
+                        : resumeAction.kind === "meeting_summary"
+                          ? t("Generate summary", "生成摘要")
+                          : t("Generate note", "生成笔记")}
+                    </button>
+                    <Icon
+                      label={t("Dismiss", "关闭")}
+                      onClick={() => resumeAfterSetup(undefined)}
+                    >
+                      <X />
+                    </Icon>
+                  </div>
+                )}
               <Player
+                markers={markers}
                 key={r.audio.file}
                 audio={r.audio}
                 update={updateTime}
@@ -976,11 +1158,16 @@ function Workspace({ prefs }: { prefs: Settings }) {
                 key={
                   r.id +
                   page.mode +
-                  (page.mode === "note" ? (page.draftKey ?? page.noteId) : "")
+                  (page.mode === "note"
+                    ? (page.draftKey ?? page.noteId) + (page.find ?? "")
+                    : "")
                 }
               >
                 {page.mode === "transcript" ? (
                   <Transcript
+                    ask={ask}
+                    mark={mark}
+                    summary={() => void run("meeting_summary").catch(report)}
                     corrections={corrections}
                     side={side}
                     reveal={reveal}
@@ -993,7 +1180,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                       rename({ id: r.id, title, speaker: true })
                     }
                     run={() => void run("speech").catch(report)}
-                    setup={() => setup("speech")}
+                    setup={() => void run("speech").catch(report)}
                     speakers={() => setup("speakers")}
                   />
                 ) : (
@@ -1029,6 +1216,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     key={r.id}
                     assistant={assistant}
                     r={r}
+                    request={request?.id === r.id ? request : undefined}
+                    handled={() => setRequest(undefined)}
                     playback={playback}
                     updated={detail.dataUpdatedAt}
                     prefs={prefs}
@@ -1074,7 +1263,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       {editing && r && (
         <EditAudio r={r} close={() => edit(false)} done={saved} />
       )}
-      {renaming && (
+      {renaming && !settings && (
         <Rename
           title={
             renaming.speaker
@@ -1082,6 +1271,16 @@ function Workspace({ prefs }: { prefs: Settings }) {
               : t("Rename recording", "重命名录音")
           }
           initial={renaming.title}
+          suggest={
+            !renaming.speaker &&
+            rows.find((row) => row.id === renaming.id)?.ready
+              ? {
+                  profile: activeProfile(prefs.llm)?.profile,
+                  id: renaming.id,
+                  setup: () => setup("llm"),
+                }
+              : undefined
+          }
           close={() => rename(undefined)}
           save={async (title) => {
             try {

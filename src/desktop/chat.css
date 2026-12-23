@@ -220,6 +220,25 @@
   gap: 0;
   width: min(100%, 420px);
 }
+.selectionPrompts .chatSuggestions {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 4px var(--gutter);
+  gap: 6px;
+  width: min(100%, calc(var(--chat-width) + 2 * var(--gutter)));
+  margin: auto;
+}
+.selectionPrompts .chatSuggestion {
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  gap: 5px;
+  font-size: 12px;
+}
+.selectionPrompts .chatSuggestion svg {
+  width: 12px;
+}
 .chatSuggestion {
   white-space: normal;
   text-align: left;
@@ -580,6 +599,74 @@
   cursor: pointer;
   color: var(--sub);
 }
+.proposal .rememberSpelling,
+.proposal .remembered {
+  font-size: 12px;
+  gap: 5px;
+  margin: 4px 0;
+}
+.proposal .remembered {
+  min-height: 26px;
+}
+.proposal > :is(.rememberSpelling, .remembered) {
+  margin: 6px 10px 0;
+}
+.correctionReview {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.correctionGroups {
+  max-height: 42vh;
+  overflow: auto;
+  border-block: 1px solid var(--line);
+}
+.correctionGroup {
+  padding: 9px 10px;
+}
+.correctionGroup + .correctionGroup {
+  border-top: 1px solid var(--line);
+}
+.correctionGroup label,
+.correctionLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.correctionLine {
+  align-items: flex-start;
+  margin-top: 7px;
+  line-height: 1.55;
+}
+.correctionGroup input[type="checkbox"] {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+.correctionLine input {
+  margin-top: 3px;
+}
+.correctionLine .plain {
+  display: inline-flex;
+  min-height: 0;
+  padding: 0 3px;
+  margin-right: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  background: var(--tint);
+}
+.correctionLine del {
+  color: var(--red);
+}
+.correctionLine ins {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+.correctionReview footer {
+  flex-wrap: wrap;
+}
 .changeBefore,
 .changeAfter {
   padding: 9px 12px;
@@ -740,7 +827,7 @@
   color: var(--sub);
   margin-bottom: 3px;
 }
-.proposal :is(.changeBefore,.correctedText) mark {
+.proposal :is(.changeBefore, .correctedText) mark {
   font-weight: 600;
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent);

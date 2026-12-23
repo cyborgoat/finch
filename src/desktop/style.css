@@ -481,6 +481,170 @@ main {
 .search .icon {
   padding: 0;
 }
+.libraryFilter,
+.noteActions,
+.reviewActions,
+.resumeAction,
+.selectionTools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.libraryFilter {
+  margin: 8px 2px 0;
+  justify-content: space-between;
+}
+.libraryFilter .picker {
+  width: auto;
+  font-size: 12px;
+  border: 0;
+  background: transparent;
+  min-height: 26px;
+  padding: 2px 4px;
+}
+.libraryHit {
+  margin: 3px 5px;
+  padding: 5px 10px;
+  width: calc(100% - 10px);
+  align-items: stretch;
+  text-align: left;
+  flex-direction: column;
+  gap: 3px;
+  white-space: normal;
+  font-weight: 400;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.libraryHit b {
+  color: var(--accent);
+  font-size: 11px;
+}
+.entryPreview {
+  color: var(--sub);
+  font-weight: 400;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.entryButton small {
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+.titleSuggestion {
+  margin-top: 8px;
+}
+.titleSuggestion small {
+  margin: 3px 6px;
+  overflow-wrap: anywhere;
+}
+::highlight(finch-results) {
+  background: #f2cf7777;
+}
+::highlight(finch-current) {
+  background: #f5bd43;
+  color: #282316;
+}
+.waveHit {
+  position: absolute;
+  height: 75%;
+  width: 3px;
+  border-radius: 2px;
+  background: #de9916;
+  box-shadow: 0 0 0 1px var(--panel);
+  pointer-events: none;
+}
+.reviewActions,
+.resumeAction {
+  margin: 0 24px 10px;
+  flex-wrap: wrap;
+}
+.resumeAction {
+  margin-top: 8px;
+  padding: 2px 10px;
+  border-radius: 8px;
+  background: var(--tint);
+  font-size: 13px;
+}
+.resumeAction > span {
+  margin-right: auto;
+}
+.reviewActions button,
+.selectionTools button {
+  gap: 5px;
+  font-size: 12px;
+  min-height: 27px;
+  padding: 4px 8px;
+}
+.reviewActions svg.lucide {
+  color: var(--accent);
+  width: 14px;
+}
+.selectionTools {
+  position: fixed;
+  z-index: 24;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  flex-wrap: wrap;
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 4px;
+  gap: 1px;
+  border: 1px solid var(--line);
+  box-shadow: var(--popup-shadow);
+}
+.selectionTools button {
+  border: none;
+  background: transparent;
+}
+.originalText {
+  margin: 5px 0;
+  color: var(--sub);
+  font-size: 12px;
+}
+.originalText summary {
+  cursor: pointer;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  width: fit-content;
+}
+.originalText summary:hover {
+  color: var(--accent);
+}
+.turns .originalText p {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.speaker .renameHint {
+  width: 12px;
+  height: 12px;
+  opacity: 0.45;
+}
+.speaker:hover .renameHint,
+.speaker:focus-visible .renameHint {
+  opacity: 1;
+}
+@container (width < 580px) {
+  .reviewActions {
+    margin-inline: 12px;
+    gap: 4px;
+  }
+  .reviewActions button {
+    padding: 3px 6px;
+  }
+  .notes > header:has(.noteActions) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 8px;
+  }
+  .noteActions {
+    flex-wrap: wrap;
+  }
+}
 .entries {
   flex: 1;
   min-height: 0;
@@ -707,8 +871,23 @@ main {
   border-radius: 8px;
   background: var(--wave);
 }
-.wave .played,
-.wave.live i {
+.sourceLevel header {
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.sourceLevel [role="meter"] {
+  height: 7px;
+  border-radius: 5px;
+  background: var(--line);
+  overflow: hidden;
+}
+.sourceLevel i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 90ms linear;
+}
+.wave .played {
   background: var(--accent);
 }
 .player .wave,
@@ -1563,6 +1742,50 @@ dialog:has(> .preferences) {
 }
 .preferences section > h2 small {
   letter-spacing: normal;
+}
+.vocabulary .row > button {
+  flex: none;
+}
+.vocabulary .search {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+.vocabulary textarea {
+  margin-top: 5px;
+  resize: vertical;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.vocabularyList,
+.vocabularyEmpty {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.vocabularyEmpty {
+  padding: 24px;
+  text-align: center;
+}
+.vocabularyList > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) 30px 30px;
+  gap: 5px;
+  align-items: center;
+  padding: 8px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.vocabularyList > div:first-child {
+  background: var(--side);
+  font-size: 12px;
+  font-weight: 500;
+}
+.vocabularyList > div + div {
+  border-top: 1px solid var(--line);
+}
+.vocabularyList span {
+  color: var(--sub);
 }
 .filepick {
   border: 1px dashed var(--wave);

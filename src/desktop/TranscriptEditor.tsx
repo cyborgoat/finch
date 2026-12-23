@@ -5,8 +5,10 @@ import {
   client,
   providerMessage,
   report,
+  refreshLibrary,
   useText,
   type CorrectionTarget,
+  type TranscriptEdit,
   type RecordingData,
 } from "./api"
 import { resolveUnsaved } from "./unsaved"
@@ -26,16 +28,17 @@ export function correctionTarget(
   }
 }
 
-type Draft = { id: string; target: CorrectionTarget; original: string }
+type Draft = {
+  id: string
+  target: CorrectionTarget
+  original: string
+  range?: [number, number]
+}
 
-async function write(
-  id: string,
-  target: CorrectionTarget,
-  body: string,
-  undo?: { correction?: string },
-) {
-  await call("edit_transcript", { id, edit: { target, body, undo } })
-  void client.invalidateQueries({ queryKey: ["library"] })
+async function write(id: string, edits: TranscriptEdit[]) {
+  if (edits.length === 1) await call("edit_transcript", { id, edit: edits[0] })
+  else await call("edit_transcript_batch", { id, edits })
+  refreshLibrary()
   await client.invalidateQueries({ queryKey: ["detail", id] })
   return client.getQueryData<RecordingData>(["detail", id])
 }
@@ -61,21 +64,28 @@ export function useTranscriptEditor(
   function cancel() {
     if (!pending.current) setDraft(undefined)
   }
-  async function save({ id, target, original }: Draft, body: string) {
-    if (!body.trim())
+  async function save(id: string, edits: TranscriptEdit[]) {
+    if (edits.some(({ body }) => !body.trim()))
       throw new Error(t("Enter transcript text.", "请输入转写文本。"))
-    if (body === original) return
     if (latest.current.side.draft && !(await latest.current.side.close()))
       return false
-    const saved = await write(id, target, body)
+    const saved = await write(id, edits)
     if (
       !saved ||
-      saved.audio.file !== target.audio ||
+      saved.audio.file !== edits[0].target.audio ||
       !saved.transcript.correction
     )
       return
-    const after = correctionTarget(saved, target.row)
-    if ((after.segment?.text ?? after.text) !== body) return
+    const reverse: TranscriptEdit[] = []
+    for (const { target, body } of edits) {
+      const after = correctionTarget(saved, target.row)
+      if ((after.segment?.text ?? after.text) !== body) return
+      reverse.push({
+        target: after,
+        body: target.segment?.text ?? target.text!,
+        undo: { correction: target.correction },
+      })
+    }
     toast.success(t("Transcript updated", "转写已更新"), {
       duration: 10000,
       action: {
@@ -89,18 +99,18 @@ export function useTranscriptEditor(
             pending.current
           )
             return report(conflict)
-          void write(id, after, original, {
-            correction: target.correction,
-          }).catch((e) => report(providerMessage(String(e), t)))
+          void write(id, reverse).catch((e) =>
+            report(providerMessage(String(e), t)),
+          )
         },
       },
     })
     return true
   }
-  function commit(edit: Draft, body: string): Promise<boolean> {
+  function commit(id: string, edits: TranscriptEdit[]): Promise<boolean> {
     if (pending.current) return pending.current
     setSaving(true)
-    pending.current = save(edit, body)
+    pending.current = save(id, edits)
       .then((ok) => {
         if (ok === false) return false
         setDraft(undefined)
@@ -118,7 +128,11 @@ export function useTranscriptEditor(
   }
   function persist() {
     if (pending.current) return pending.current
-    return draft ? commit(draft, text.current) : Promise.resolve(true)
+    if (!draft || draft.original === text.current) {
+      setDraft(undefined)
+      return Promise.resolve(true)
+    }
+    return commit(draft.id, [{ target: draft.target, body: text.current }])
   }
   async function close() {
     if (pending.current) return pending.current
@@ -135,7 +149,11 @@ export function useTranscriptEditor(
     setDraft(undefined)
     return true
   }
-  async function open(r: RecordingData, row?: number) {
+  async function open(
+    r: RecordingData,
+    row?: number,
+    range?: [number, number],
+  ) {
     if (!(await close()) || !(await side.close())) return
     const target = correctionTarget(
       client.getQueryData<RecordingData>(["detail", r.id]) ?? r,
@@ -144,20 +162,21 @@ export function useTranscriptEditor(
     const original = target.segment?.text ?? target.text
     if (!original?.trim()) return
     text.current = original
-    setDraft({ id: r.id, target, original })
+    setDraft({ id: r.id, target, original, range })
   }
-  function apply(r: RecordingData, row: number, body: string) {
+  function apply(r: RecordingData, changes: { row?: number; body: string }[]) {
+    if (latest.current.record?.id !== r.id || !changes.length)
+      throw new Error(conflict)
     if (latest.current.draft || pending.current)
       throw new Error(
         t("Finish editing the transcript first.", "请先完成当前转写编辑。"),
       )
     return commit(
-      {
-        id: r.id,
+      r.id,
+      changes.map(({ row, body }) => ({
         target: correctionTarget(r, row),
-        original: r.transcript.segments[row].text,
-      },
-      body,
+        body,
+      })),
     )
   }
   return {
@@ -185,6 +204,10 @@ export function TranscriptField({ editor }: { editor: TranscriptEditor }) {
     area.current.style.height = "auto"
     area.current.style.height = area.current.scrollHeight + 2 + "px"
   }, [value])
+  useLayoutEffect(() => {
+    if (editor.draft?.range)
+      area.current?.setSelectionRange(...editor.draft.range)
+  }, [editor.draft])
   return (
     <div className="transcriptEdit">
       <textarea

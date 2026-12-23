@@ -1,7 +1,9 @@
 pub mod chat;
 pub mod corrections;
+pub mod library;
 pub mod note_runs;
 pub mod side_notes;
+pub mod vocabulary;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -39,6 +41,9 @@ pub struct Transcript {
     // Absent on unedited transcripts so existing chat revision hashes stay valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correction: Option<String>,
+    // Zero is the untimed transcript, timed rows are one-based.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub originals: std::collections::BTreeMap<usize, String>,
     pub text: String,
     pub segments: Vec<Segment>,
     pub language: Option<String>,
@@ -234,6 +239,8 @@ pub struct Settings {
     pub appearance: Appearance,
     #[serde(default)]
     pub templates: Vec<crate::templates::Template>,
+    #[serde(default)]
+    pub vocabulary: Vec<vocabulary::Spelling>,
     #[serde(default = "enabled")]
     pub diarization: bool,
     #[serde(default)]
@@ -259,6 +266,7 @@ impl Default for Settings {
         Self {
             appearance: Appearance::default(),
             templates: vec![],
+            vocabulary: vec![],
             diarization: true,
             match_voice: false,
             language: "en".into(),
@@ -324,6 +332,7 @@ impl Store {
    FOREIGN KEY(recording,kind) REFERENCES note_runs(recording,kind) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS prefs(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS pins(recording TEXT PRIMARY KEY REFERENCES library(id) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS note_findings(recording TEXT REFERENCES library(id) ON DELETE CASCADE,
    note TEXT, findings TEXT NOT NULL, PRIMARY KEY(recording,note));
  CREATE TABLE IF NOT EXISTS analysis(recording TEXT PRIMARY KEY,stamp TEXT NOT NULL,turns TEXT NOT NULL);
@@ -401,20 +410,6 @@ impl Store {
         )
         .map_err(err)?;
         Ok(p)
-    }
-    pub fn list(&self) -> Result<Vec<serde_json::Value>> {
-        let db = self.db.lock().unwrap();
-        let mut stmt=db.prepare("SELECT json_remove(data,'$.transcript','$.notes','$.side_notes','$.audio.peaks'),length(json_extract(data,'$.transcript.text')) FROM library ORDER BY json_extract(data,'$.created') DESC").map_err(err)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-            .map_err(err)?;
-        rows.map(|row| {
-            let (raw, size) = row.map_err(err)?;
-            let mut v: serde_json::Value = serde_json::from_str(&raw).map_err(err)?;
-            v["ready"] = (size > 0).into();
-            Ok(v)
-        })
-        .collect()
     }
     fn read(db: &Connection, id: &str) -> Result<Recording> {
         let raw: String = db

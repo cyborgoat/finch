@@ -1,9 +1,17 @@
 import type { Assistant } from "./Assistant"
+import { CorrectionReview } from "./CorrectionReview"
 import { ChangeReview } from "./ChangeReview"
-import { proposals, sameNote, type Intent } from "./proposals"
+import { correctionBatch, proposals, sameNote, type Intent } from "./proposals"
 import { timestampLookup, timestampToken } from "./transcriptTimeline"
 import { correctionTarget } from "./TranscriptEditor"
-import { useRef, useState, type RefObject } from "react"
+import type { ChatRequest } from "./TranscriptSelection"
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+} from "react"
 import {
   ArrowDown,
   X,
@@ -63,6 +71,8 @@ type Sources = {
   openNote: (id: string) => void
 }
 type Props = Sources & {
+  request?: ChatRequest
+  handled: () => void
   playback: RefObject<number>
   updated: number
   prefs: Settings
@@ -144,7 +154,10 @@ function Answer({
   const live = turn.status === "running"
   const thinking = !!turn.thinking?.trim() && live && !turn.answer.trim()
   const incomplete = turn.status !== "complete" && !live
-  const editing = /^\s*(?:```(?:json)?\s*)?\{\s*"changes"/.test(turn.answer)
+  const batch = turn.status === "complete" && correctionBatch(turn.answer)
+  const editing =
+    turn.answer.startsWith('{"corrections":') ||
+    /^\s*(?:```(?:json)?\s*)?\{\s*"changes"/.test(turn.answer)
   const changes =
     editing && turn.status === "complete" && proposals(turn.answer)
   const review = chat.review(turn.id)
@@ -204,9 +217,11 @@ function Answer({
   }
   async function copy() {
     await navigator.clipboard.writeText(
-      changes
-        ? changes.map((c) => answerText(c.body)).join("\n\n")
-        : answerText(),
+      batch
+        ? batch.map((e) => e.before + " → " + e.after).join("\n")
+        : changes
+          ? changes.map((c) => answerText(c.body)).join("\n\n")
+          : answerText(),
     )
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
@@ -237,7 +252,16 @@ function Answer({
         )}
         {!thinking && (
           <div className="chatMarkdown">
-            {changes ? (
+            {batch ? (
+              <CorrectionReview
+                edits={batch}
+                review={review}
+                stale={turn.stale}
+                assistant={assistant}
+                seek={seek}
+                decide={(keys, status) => chat.decide(turn.id, keys, status)}
+              />
+            ) : changes ? (
               <ChangeReview
                 changes={changes}
                 stale={turn.stale}
@@ -345,6 +369,8 @@ export default function Chat({
   assistant,
   r,
   playback,
+  request,
+  handled,
   updated,
   prefs,
   seek,
@@ -382,6 +408,32 @@ export default function Chat({
       timestamp: correctionTarget(r, index),
     }
   }
+  const begin = useEffectEvent((action: ChatRequest) => {
+    const row = action.row
+    const segment = row === undefined ? undefined : r.transcript.segments[row]
+    if (action.proofread || action.selection) {
+      const intent = action.proofread
+        ? { proofread: true }
+        : {
+            ...(row !== undefined && segment ? timeIntent(row) : {}),
+            selection: action.selection,
+          }
+      chat.compose({
+        intent,
+        text: action.selection
+          ? (segment ? "@" + clock(segment.start) + " " : "") +
+            "“" +
+            action.selection +
+            "” "
+          : "",
+      })
+    }
+    handled()
+    requestAnimationFrame(() => input.current?.focus())
+  })
+  useEffect(() => {
+    if (request && !chat.initializing) begin(request)
+  }, [request, chat.initializing])
   function chooseTime(index: number) {
     if (!lookup || timeBlocked) return
     const token =
@@ -440,11 +492,15 @@ export default function Chat({
     row !== undefined
       ? t("Segment · ", "片段 · ") +
         clock(r.transcript.segments[row]?.start ?? 0)
-      : intent?.recap
-        ? t("Cited recap", "引用回顾")
-        : intent?.note
-          ? t("Current note including draft", "当前笔记及草稿")
-          : undefined
+      : intent?.selection
+        ? t("Selected text", "选中文本")
+        : intent?.proofread
+          ? t("Correct transcript", "更正转写")
+          : intent?.recap
+            ? t("Cited recap", "引用回顾")
+            : intent?.note
+              ? t("Current note including draft", "当前笔记及草稿")
+              : undefined
   const scopes: Partial<Record<ChatScope, string>> = {
     all: t("Sources", "来源"),
   }
@@ -462,11 +518,14 @@ export default function Chat({
         ? t("This segment and its side note", "仅此片段及其旁注")
         : t("Current note only", "仅当前笔记")
   }
-  const scope: ChatScope = intent?.timestamp
-    ? "focus"
-    : scopes[chat.scope]
-      ? chat.scope
-      : "all"
+  const scope: ChatScope =
+    intent?.proofread || (intent?.selection && !intent.timestamp)
+      ? "transcript"
+      : intent?.timestamp
+        ? "focus"
+        : scopes[chat.scope]
+          ? chat.scope
+          : "all"
   const sourceActions = (
     <div className="chatSourceActions">
       <button disabled={r.job?.status === "running"} onClick={transcribe}>
@@ -481,23 +540,146 @@ export default function Chat({
       </button>
     </div>
   )
-  const prompts = [
-    t("What decisions were made?", "做出了哪些决定？"),
-    t(
-      "What are the next steps and who owns them?",
-      "接下来要做什么？由谁负责？",
-    ),
-    transcript && noteCount
-      ? t(
-          "Where do my notes differ from the transcript?",
-          "我的笔记与转写有哪些出入？",
-        )
-      : t("What questions are still open?", "还有哪些问题未解决？"),
-  ]
+  const prompts: {
+    label: string
+    text: string
+    intent?: Intent
+    scope?: ChatScope
+  }[] =
+    intent?.selection || intent?.timestamp
+      ? [
+          {
+            label: t("Explain", "解释"),
+            text: t("Explain this passage.", "解释这段话。"),
+          },
+          {
+            label: t("Correct", "更正"),
+            text: t("Correct this to ", "将这里更正为 "),
+          },
+          {
+            label: t("Translate", "翻译"),
+            text: t("Translate this passage into ", "将这段话翻译成 "),
+          },
+        ]
+      : focused &&
+          !intent &&
+          !chat.mentions.length &&
+          scope !== "transcript" &&
+          scope !== "notes"
+        ? [
+            {
+              label: t("Improve writing", "润色"),
+              text: t(
+                "Improve the writing in this note while preserving its meaning.",
+                "润色这篇笔记，保留原意。",
+              ),
+              intent: { note: focused },
+              scope: "focus",
+            },
+            {
+              label: t("Shorten", "精简"),
+              text: t(
+                "Shorten this note while keeping key facts.",
+                "精简这篇笔记，保留关键信息。",
+              ),
+              intent: { note: focused },
+              scope: "focus",
+            },
+            {
+              label: t("Extract tasks", "提取任务"),
+              text: t(
+                "List tasks, owners and deadlines in this note.",
+                "列出这篇笔记中的任务、负责人及期限。",
+              ),
+              intent: { note: focused },
+              scope: "focus",
+            },
+          ]
+        : r.side_notes.length > 1 &&
+            !intent &&
+            scope !== "transcript" &&
+            !chat.mentions.length
+          ? [
+              {
+                label: t("Generate recap", "生成回顾"),
+                text: t(
+                  "Create a new cited recap note from my annotations.",
+                  "根据旁注新建带引用的回顾笔记。",
+                ),
+                intent: { recap: true },
+              },
+              {
+                label: t("Review annotations", "回顾旁注"),
+                text: t(
+                  "Review my side notes and list unresolved questions.",
+                  "回顾我的旁注并列出未解决的问题。",
+                ),
+              },
+            ]
+          : [
+              {
+                label: t("Summarize", "总结"),
+                text: t("Summarize the meeting.", "总结会议。"),
+              },
+              {
+                label: t("Find action items", "查看待办"),
+                text: t(
+                  "List all action items with owners and deadlines.",
+                  "列出全部待办事项、负责人及期限。",
+                ),
+              },
+              ...(transcript && scope !== "notes" && !chat.mentions.length
+                ? [
+                    {
+                      label: t("Check spelling", "检查拼写"),
+                      text: t(
+                        "Check this transcript for misspellings.",
+                        "检查转写中的错别字和拼写错误。",
+                      ),
+                      intent: { proofread: true },
+                    },
+                  ]
+                : [
+                    {
+                      label: t("Open questions", "待解问题"),
+                      text: t(
+                        "What questions are still open?",
+                        "还有哪些问题未解决？",
+                      ),
+                    },
+                  ]),
+            ]
+  function choosePrompt(prompt: (typeof prompts)[number]) {
+    const text =
+      intent?.timestamp || intent?.selection
+        ? chat.text.trimEnd() + " " + prompt.text
+        : prompt.text
+    chat.edit({
+      text,
+      intent: prompt.intent ?? intent,
+      scope: prompt.scope ?? chat.scope,
+    })
+    input.current?.focus()
+  }
+  const suggestions = (
+    <div className="chatSuggestions">
+      {prompts.map((prompt) => (
+        <Suggestion key={prompt.label} onClick={() => choosePrompt(prompt)}>
+          {prompt.label}
+        </Suggestion>
+      ))}
+    </div>
+  )
   function send(previous?: ChatTurn) {
     const question =
       previous?.question ??
-      [intent?.prompt, chat.text.trim()].filter(Boolean).join("\n")
+      (intent?.proofread
+        ? chat.text.trim() ||
+          t(
+            "Check the transcript for misspellings.",
+            "检查转写中的错别字和拼写错误。",
+          )
+        : [intent?.prompt, chat.text.trim()].filter(Boolean).join("\n"))
     if (!question.trim() || !ready || chat.busy || chat.loading || chat.error)
       return
     if (
@@ -605,28 +787,7 @@ export default function Chat({
                       "配置语言模型后即可开始对话",
                     )}
             </h2>
-            {ready ? (
-              <div className="chatSuggestions">
-                {prompts.map((prompt) => (
-                  <Suggestion
-                    key={prompt}
-                    onClick={() => {
-                      chat.edit({
-                        text: prompt,
-                        intent: chat.intent?.timestamp
-                          ? undefined
-                          : chat.intent,
-                      })
-                      input.current?.focus()
-                    }}
-                  >
-                    {prompt}
-                  </Suggestion>
-                ))}
-              </div>
-            ) : (
-              sourceActions
-            )}
+            {ready ? !intent && !chat.text && suggestions : sourceActions}
           </div>
         ) : (
           <MessageScrollerProvider autoScroll defaultScrollPosition="end">
@@ -690,6 +851,16 @@ export default function Chat({
             </MessageScroller>
           </MessageScrollerProvider>
         )}
+        {(intent?.selection ||
+          intent?.timestamp ||
+          (chat.turns.length > 0 &&
+            !chat.busy &&
+            !intent &&
+            !chat.text &&
+            !chat.mentions.length &&
+            (focused || r.side_notes.length > 1))) && (
+          <div className="selectionPrompts">{suggestions}</div>
+        )}
         {(ready || focused) && (
           <div className="contextBar">
             {intent ? (
@@ -712,9 +883,15 @@ export default function Chat({
                 ) : (
                   <div>
                     <strong>{contextLabel}</strong>{" "}
-                    {intent.prompt ||
-                      target?.title ||
-                      r.transcript.segments[row ?? -1]?.text}
+                    {intent.proofread
+                      ? t(
+                          "Checks the full transcript in batches.",
+                          "分批检查全部转写。",
+                        )
+                      : intent.selection ||
+                        intent.prompt ||
+                        target?.title ||
+                        r.transcript.segments[row ?? -1]?.text}
                   </div>
                 )}
                 <Icon
@@ -735,6 +912,14 @@ export default function Chat({
               </>
             ) : (
               <>
+                {transcript && !chat.mentions.length && (
+                  <button
+                    disabled={assistant.correcting}
+                    onClick={() => attach({ proofread: true })}
+                  >
+                    {t("Correct transcript", "更正转写")}
+                  </button>
+                )}
                 {focused && (
                   <button onClick={() => attach({ note: focused })}>
                     {t("Edit current note", "编辑当前笔记")}
@@ -744,6 +929,7 @@ export default function Chat({
                   <button
                     onClick={() =>
                       attach({
+                        newNote: true,
                         prompt: t(
                           "Create a new note from this recording.",
                           "根据本录音新建笔记。",
@@ -785,22 +971,27 @@ export default function Chat({
             value={chat.text}
             label={t("Ask about this recording", "询问此录音")}
             placeholder={
-              transcript && r.transcript.segments.length && !timeBlocked
-                ? noteCount && scope === "all"
-                  ? t(
-                      "Ask, @mention a note or use @00:14…",
-                      "提问、@ 引用笔记或用 @00:14 引用片段…",
-                    )
-                  : t(
-                      "Ask or reference a segment with @00:14…",
-                      "提问或用 @00:14 引用片段…",
-                    )
-                : noteCount && (scope === "all" || scope === "notes")
-                  ? t(
-                      "Ask a question or @mention a note…",
-                      "提问或用 @ 引用笔记…",
-                    )
-                  : t("Ask about this recording…", "询问此录音…")
+              intent?.proofread
+                ? t(
+                    "Specify a term or send to check spelling…",
+                    "输入要更正的词，或直接发送以检查拼写…",
+                  )
+                : transcript && r.transcript.segments.length && !timeBlocked
+                  ? noteCount && scope === "all"
+                    ? t(
+                        "Ask, @mention a note or use @00:14…",
+                        "提问、@ 引用笔记或用 @00:14 引用片段…",
+                      )
+                    : t(
+                        "Ask or reference a segment with @00:14…",
+                        "提问或用 @00:14 引用片段…",
+                      )
+                  : noteCount && (scope === "all" || scope === "notes")
+                    ? t(
+                        "Ask a question or @mention a note…",
+                        "提问或用 @ 引用笔记…",
+                      )
+                    : t("Ask about this recording…", "询问此录音…")
             }
             onChange={(text, mentions) => {
               if (text.includes("@") && !lookup) snapshot(playback.current)
@@ -824,37 +1015,39 @@ export default function Chat({
               )
             }
           >
-            {Object.keys(scopes).length > 1 && (
-              <select
-                className="sourceScope"
-                value={scope}
-                aria-label={t("Chat sources", "对话来源")}
-                title={
-                  scope === "all"
-                    ? t("Choose chat sources", "选择对话来源")
-                    : t(
-                        "Only selected sources will be sent, without chat history.",
-                        "仅发送所选来源，不含对话历史。",
-                      )
-                }
-                onChange={(e) =>
-                  chat.edit({ scope: e.target.value as ChatScope })
-                }
-              >
-                {Object.entries(scopes).map(([id, label]) => (
-                  <option
-                    key={id}
-                    value={id}
-                    disabled={
-                      !!chat.mentions.length &&
-                      (id === "transcript" || id === "focus")
-                    }
-                  >
-                    {label}
-                  </option>
-                ))}
-              </select>
-            )}
+            {!intent?.proofread &&
+              !intent?.selection &&
+              Object.keys(scopes).length > 1 && (
+                <select
+                  className="sourceScope"
+                  value={scope}
+                  aria-label={t("Chat sources", "对话来源")}
+                  title={
+                    scope === "all"
+                      ? t("Choose chat sources", "选择对话来源")
+                      : t(
+                          "Only selected sources will be sent, without chat history.",
+                          "仅发送所选来源，不含对话历史。",
+                        )
+                  }
+                  onChange={(e) =>
+                    chat.edit({ scope: e.target.value as ChatScope })
+                  }
+                >
+                  {Object.entries(scopes).map(([id, label]) => (
+                    <option
+                      key={id}
+                      value={id}
+                      disabled={
+                        !!chat.mentions.length &&
+                        (id === "transcript" || id === "focus")
+                      }
+                    >
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              )}
             {profile ? (
               <>
                 <QuickProfile kind="llm" profiles={prefs.llm} />
@@ -893,7 +1086,9 @@ export default function Chat({
                 className="primary send"
                 type="submit"
                 disabled={
-                  (!chat.text.trim() && !intent?.prompt) ||
+                  (!chat.text.trim() &&
+                    !intent?.prompt &&
+                    !intent?.proofread) ||
                   !profile ||
                   chat.busy ||
                   chat.loading ||

@@ -7,7 +7,8 @@ export type CaptureSource = "microphone" | "system"
 export type CaptureStatus = {
   elapsed: number
   paused: boolean
-  peak: number
+  microphone: { peak: number; silent: boolean } | null
+  system: { peak: number; silent: boolean } | null
   // null means the source was not selected when recording started.
   muted: Record<CaptureSource, boolean | null>
 }
@@ -66,7 +67,22 @@ export type CorrectionTarget = {
   segment?: Segment
   text?: string
 }
+export type TranscriptEdit = {
+  target: CorrectionTarget
+  body: string
+  undo?: { correction?: string }
+}
+export type LibraryHit = {
+  text: string
+  row?: number | null
+  at?: number | null
+  note?: string
+  side?: string
+}
 export type Summary = {
+  pinned: boolean
+  preview: string
+  noteCount: number
   id: string
   title: string
   created: number
@@ -74,11 +90,15 @@ export type Summary = {
   job: Job | null
   ready: boolean
 }
-export type RecordingData = Omit<Summary, "ready" | "audio"> & {
+export type RecordingData = Omit<
+  Summary,
+  "ready" | "audio" | "pinned" | "preview" | "noteCount"
+> & {
   audio: AudioData
   notes: Note[]
   side_notes: SideNote[]
   transcript: {
+    originals?: Record<number, string>
     correction?: string
     text: string
     language: string | null
@@ -110,7 +130,14 @@ export type Appearance = {
   density: "compact" | "comfortable"
   reading_size: "small" | "default" | "large"
 }
+export type Spelling = { term: string; variants: string[] }
+export type VocabularyChange =
+  | { action: "remember"; before: string; after: string }
+  | { action: "save"; previous?: Spelling; item: Spelling }
+  | { action: "delete"; previous: Spelling }
+
 export type Settings = {
+  vocabulary: Spelling[]
   appearance: Appearance
   templates: Template[]
   language: string
@@ -143,6 +170,7 @@ export function activeProfile(profiles: Config[]) {
 export type Tab =
   | Category
   | "general"
+  | "vocabulary"
   | "notes"
   | "speakers"
   | "appearance"
@@ -220,6 +248,8 @@ type Commands = {
         retry?: string
         mentions: string[]
         recap: boolean
+        proofread: boolean
+        new_note: boolean
         explicit_focus: boolean
         timestamp?: CorrectionTarget
         scope: ChatScope
@@ -240,25 +270,21 @@ type Commands = {
     Pick<Settings, "output" | "style" | "format">,
     Template[],
   ]
+  update_vocabulary: [{ change: VocabularyChange }, Settings]
   save_template: [{ item: Template }, Settings]
   delete_template: [Id, Settings]
   preferences: [{ prefs: Settings }, Settings]
   library: [void, Summary[]]
+  pin_recording: [Id & { pinned: boolean }, void]
+  search_library: [{ query: string }, Record<string, LibraryHit[]>]
+  suggest_title: [Id & { profile: Config }, string]
   detail: [Id, RecordingData]
   rename: [Id & { title: string }, void]
   speaker: [Id & { old: string; name: string }, void]
   delete_recording: [Id, void]
   save_note: [Id & { note: Note }, string]
-  edit_transcript: [
-    Id & {
-      edit: {
-        target: CorrectionTarget
-        body: string
-        undo?: { correction?: string }
-      }
-    },
-    void,
-  ]
+  edit_transcript: [Id & { edit: TranscriptEdit }, void]
+  edit_transcript_batch: [Id & { edits: TranscriptEdit[] }, void]
   edit_side_note: [
     Id & {
       edit: {
@@ -344,8 +370,13 @@ export const client = new QueryClient({
 })
 // Test status stays in memory for this app session only.
 client.setQueryDefaults(["last-test"], { gcTime: Infinity })
-export function refresh(id?: string) {
+export function refreshLibrary() {
   void client.invalidateQueries({ queryKey: ["library"] })
+  void client.invalidateQueries({ queryKey: ["library-search"] })
+}
+
+export function refresh(id?: string) {
+  refreshLibrary()
   if (id) void client.invalidateQueries({ queryKey: ["detail", id] })
 }
 export const report = (e: unknown) => {
@@ -436,6 +467,11 @@ export function providerMessage(
     if (message.startsWith(prefix))
       return t(prefix, zh) + providerMessage(message.slice(prefix.length), t)
   }
+  if (
+    message ===
+    "Could not verify the transcript corrections. Retry with a more specific request."
+  )
+    return t(message, "无法核实转写更正。请提供更具体的要求后重试。")
   if (message === "A referenced note is no longer available.")
     return t(message, "引用的笔记已不可用，请移除后重试。")
   if (message === "Switch to a scope that includes notes.")

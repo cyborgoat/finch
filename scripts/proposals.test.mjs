@@ -13,6 +13,8 @@ import {
   withoutTab,
 } from "../src/desktop/chatTabs.ts"
 import {
+  correctionBatch,
+  correctionBodies,
   focusFor,
   proposals,
   sameNote,
@@ -56,6 +58,57 @@ const record = {
   notes: [note],
   side_notes: [{ row: 0, body: "Verify" }],
 }
+
+test("correction batches preserve context and apply only selected original spans", () => {
+  const record = {
+    transcript: {
+      segments: [
+        { text: "map team uses map. Open the map." },
+        { text: "🙂飞书" },
+      ],
+    },
+  }
+  const first = { id: 1, start: 0, before: "map", after: "MAAP", certain: true }
+  const edits = [
+    first,
+    { ...first, start: 14 },
+    { id: 2, start: 2, before: "飞书", after: "Feishu", certain: false },
+  ]
+  const answer = JSON.stringify({ corrections: edits })
+  assert.deepEqual(correctionBatch(answer), edits)
+  assert.equal(proposals(answer), undefined)
+  assert.deepEqual(correctionBodies(record, edits), [
+    { row: 0, body: "MAAP team uses MAAP. Open the map." },
+    { row: 1, body: "🙂Feishu" },
+  ])
+  assert.deepEqual(correctionBodies(record, [edits[1]]), [
+    { row: 0, body: "map team uses MAAP. Open the map." },
+  ])
+  assert.equal(
+    correctionBodies(record, [{ ...first, before: "old" }]),
+    undefined,
+  )
+  assert.equal(correctionBodies(record, [{ ...first, id: 0 }]), undefined)
+  assert.equal(correctionBatch(answer.slice(0, -1)), undefined)
+  for (const edit of [
+    { ...first, start: 2 },
+    { ...first, start: -1 },
+    { ...first, after: "" },
+    first,
+  ])
+    assert.equal(
+      correctionBatch(JSON.stringify({ corrections: [first, edit] })),
+      undefined,
+    )
+})
+
+test("untimed corrections use T0 and keep the rest of the transcript", () => {
+  const recording = { transcript: { segments: [], text: "遇到 Finch 团对" } }
+  const edit = { id: 0, start: 9, before: "团对", after: "团队", certain: true }
+  assert.deepEqual(correctionBodies(recording, [edit]), [
+    { row: undefined, body: "遇到 Finch 团队" },
+  ])
+})
 
 test("only explicit draft targets include unsaved writing", () => {
   const draft = { ...note, body: "Unpublished text" }

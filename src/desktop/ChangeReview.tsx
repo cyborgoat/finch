@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { Check, X } from "lucide-react"
 import { MarkdownContent } from "@/components/documents/MarkdownContent"
+import { RememberSpelling } from "./Vocabulary"
 import type { Review } from "./chatSession"
 import type { Assistant } from "./Assistant"
 import type { Proposal } from "./proposals"
@@ -21,13 +22,30 @@ function difference(before: string, after: string) {
     a.at(-1 - right) === b.at(-1 - right)
   )
     right++
-  return [a, b].map((tokens) => (
+  const span = (tokens: string[]) =>
+    tokens.slice(left, tokens.length - right).join("")
+  const from = span(a).trim(),
+    to = span(b).trim()
+  // Offer only a short term replacement, never an entire rewritten turn.
+  const spelling =
+    from !== to &&
+    [from, to].every(
+      (term) =>
+        /[\p{L}\p{N}]/u.test(term) &&
+        Array.from(term).length <= 100 &&
+        term.split(/\s+/).length <= 8 &&
+        !/[\r\n。！？!?]/.test(term),
+    )
+      ? { before: from, after: to }
+      : undefined
+  const highlighted = [a, b].map((tokens) => (
     <>
       {tokens.slice(0, left).join("")}
-      <mark>{tokens.slice(left, tokens.length - right).join("")}</mark>
+      <mark>{span(tokens)}</mark>
       {tokens.slice(tokens.length - right).join("")}
     </>
   ))
+  return { highlighted, spelling }
 }
 
 export function ChangeReview({
@@ -117,19 +135,24 @@ export function ChangeReview({
             {before && (
               <details open>
                 <summary>{t("Before", "原文")}</summary>
-                <div className="changeBefore">{diff?.[0] ?? before}</div>
+                <div className="changeBefore">
+                  {diff?.highlighted[0] ?? before}
+                </div>
               </details>
             )}
             <div className="changeAfter">
               {correction ? (
                 <div className="correctedText">
                   <small>{t("After", "更正后")}</small>
-                  {diff?.[1] ?? c.body}
+                  {diff?.highlighted[1] ?? c.body}
                 </div>
               ) : (
                 <MarkdownContent citation={citation}>{c.body}</MarkdownContent>
               )}
             </div>
+            {status === "accepted" && diff?.spelling && (
+              <RememberSpelling {...diff.spelling} />
+            )}
             {source && (
               <footer>
                 {status ? (

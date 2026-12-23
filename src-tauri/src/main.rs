@@ -19,6 +19,7 @@ fn settings(db: State<Store>) -> Result<Settings> {
 #[tauri::command]
 fn preferences(db: State<Store>, mut prefs: Settings) -> Result<Settings> {
     db.update_settings(|current| {
+        prefs.vocabulary = std::mem::take(&mut current.vocabulary);
         prefs.templates = std::mem::take(&mut current.templates);
         prefs.speech = std::mem::take(&mut current.speech);
         prefs.llm = std::mem::take(&mut current.llm);
@@ -100,10 +101,14 @@ fn main() {
             folders::switch_data_folder,
             settings,
             preferences,
+            store::vocabulary::update_vocabulary,
             templates::built_in_templates,
             templates::save_template,
             templates::delete_template,
             library,
+            store::library::pin_recording,
+            store::library::search_library,
+            providers::suggest_title,
             detail,
             rename,
             speaker,
@@ -111,6 +116,7 @@ fn main() {
             save_note,
             store::side_notes::edit_side_note,
             store::corrections::edit_transcript,
+            store::corrections::edit_transcript_batch,
             delete_note,
             media::media_limits,
             media::import_audio,

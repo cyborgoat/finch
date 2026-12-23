@@ -19,6 +19,8 @@ pub(super) struct Library {
     pub priority: Vec<String>,
     pub pin_focus: bool,
     pub limit: usize,
+    pub proofread: proofread::Mode,
+    pub vocabulary: Vec<vocabulary::Spelling>,
 }
 
 // Accept the same minute:second and hour:minute:second labels used by the player.
@@ -189,6 +191,8 @@ impl Library {
             priority,
             limit,
             pin_focus: false,
+            proofread: proofread::Mode::Disabled,
+            vocabulary: vec![],
         }
     }
 
@@ -198,6 +202,15 @@ impl Library {
         };
         let mut target = self.pieces.iter().filter(|p| &p.id == id).peekable();
         target.peek().is_some() && target.all(|p| selected.contains(&p.value))
+    }
+
+    pub fn transcript_parts(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.pieces.iter().filter_map(|p| {
+            let id = p.id.strip_prefix('T')?.parse().ok()?;
+            let value = p.value.get("source").unwrap_or(&p.value);
+            let text = value.get(3).or_else(|| value.get("text"))?.as_str()?;
+            Some((id, text))
+        })
     }
 
     pub fn review_pages(&self, recap: bool) -> Vec<String> {

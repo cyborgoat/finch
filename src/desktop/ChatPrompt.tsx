@@ -310,6 +310,7 @@ export function ToolActivity({
     read_transcript: t("Read transcript", "读取转写"),
     read_side_notes: t("Read side notes", "读取旁注"),
     search_recording: t("Searched recording", "搜索录音"),
+    proofread: t("Checking transcript", "检查转写"),
     review_recording: t("Reviewing batches", "分批阅读"),
     answer: t("Preparing answer", "整理回答"),
     fallback: t("Local retrieval", "本地检索"),

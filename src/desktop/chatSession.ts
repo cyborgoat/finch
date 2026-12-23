@@ -17,6 +17,7 @@ import {
 
 import {
   commitTab,
+  newTab,
   restoreTabs,
   saveTabs,
   unsaved,
@@ -24,7 +25,14 @@ import {
   type Draft,
   type TabState,
 } from "./chatTabs"
-import { focusFor, proposals, validTargets, type Origin } from "./proposals"
+import {
+  correctionBatch,
+  correctionBodies,
+  focusFor,
+  proposals,
+  validTargets,
+  type Origin,
+} from "./proposals"
 
 export type Review = {
   origin: Origin
@@ -240,6 +248,8 @@ export function useChats(id: string, updated: number) {
             origin
           const context = {
             scope,
+            proofread: origin.proofread,
+            newNote: origin.newNote,
             note,
             row,
             segment,
@@ -281,9 +291,11 @@ export function useChats(id: string, updated: number) {
         )
       }
       let canReplace = false
+      let scanning = false
       const delta = new Channel<ChatDelta>((chunk) => {
         if (chunk.kind === "start") return start()
         if (chunk.kind === "activity") {
+          if (chunk.text.action === "proofread") scanning = true
           if (chunk.text.action === "answer")
             canReplace = !!chunk.text.can_replace_focus
           const retrying = chunk.text.action === "retry_answer"
@@ -293,7 +305,7 @@ export function useChats(id: string, updated: number) {
             const turn = s.turns[request]
             const steps = [...(turn.activity ?? [])]
             if (
-              chunk.text.action === "review_recording" &&
+              ["review_recording", "proofread"].includes(chunk.text.action) &&
               steps.at(-1)?.action === chunk.text.action
             )
               steps.pop()
@@ -321,6 +333,8 @@ export function useChats(id: string, updated: number) {
             retry,
             mentions: mentions.map((m) => m.id),
             recap: !!origin.recap,
+            proofread: !!origin.proofread,
+            new_note: !!origin.newNote,
             explicit_focus: !!origin.explicitFocus,
             timestamp: origin.timestamp,
             scope: origin.scope,
@@ -331,14 +345,24 @@ export function useChats(id: string, updated: number) {
         start()
         flush()
         const current = client.getQueryData<Session>(sessionKey)?.live
-        const changes = current?.id === request && proposals(current.answer)
+        const answer = current?.id === request ? current.answer : ""
+        const batch = scanning && correctionBatch(answer)
+        const changes = !scanning && proposals(answer)
         if (
-          changes &&
-          (canReplace ||
-            changes.every(
-              (c) => c.target !== "note" && c.target !== "transcript",
-            )) &&
-          validTargets(changes, origin)
+          (batch &&
+            !origin.timestamp &&
+            !origin.recap &&
+            !origin.explicitFocus &&
+            !origin.newNote &&
+            !mentions.length &&
+            (origin.scope === "transcript" || origin.scope === "all") &&
+            correctionBodies(origin.record, batch)) ||
+          (changes &&
+            (canReplace ||
+              changes.every(
+                (c) => c.target !== "note" && c.target !== "transcript",
+              )) &&
+            validTargets(changes, origin))
         ) {
           patch((s) => ({
             ...s,
@@ -380,6 +404,16 @@ export function useChats(id: string, updated: number) {
     move,
     close,
     hasDraft,
+    compose: (draft: Draft) => {
+      if (!hasDraft(thread) && !session.starting)
+        return edit({ ...draft, mentions: [] })
+      const active = newTab()
+      patch((s) => ({
+        ...s,
+        tabs: { active, ids: [...(s.tabs ?? tabs).ids, active] },
+        drafts: { ...s.drafts, [active]: draft },
+      }))
+    },
     initializing: !list.data,
     starting: session.starting,
     select,
@@ -392,12 +426,18 @@ export function useChats(id: string, updated: number) {
     mentions: composer.mentions ?? [],
     context: (turn: string) => session.turns[turn]?.context,
     review: (turn: string) => session.turns[turn]?.review,
-    decide: (id: string, target: string, decision: "accepted" | "rejected") =>
+    decide: (
+      id: string,
+      target: string | string[],
+      decision: "accepted" | "rejected",
+    ) =>
       patch((s) => {
         const turn = s.turns[id]
         const review = turn?.review
         if (!review) return s
-        const decisions = { ...review.decisions, [target]: decision }
+        const decisions = { ...review.decisions }
+        for (const key of Array.isArray(target) ? target : [target])
+          decisions[key] = decision
         return {
           ...s,
           turns: {

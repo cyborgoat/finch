@@ -4,6 +4,8 @@
 
 Choose **Record**, select **Microphone**, **System audio**, or both, then choose **Start recording**. Finch starts with the microphone selected by default. System audio records sound from other apps. Select system audio alone to record without opening your microphone.
 
+The recorder shows a separate level meter for each selected source. If an unmuted source stays quiet for 15 seconds, Finch flags it so you can check your input or the app playing audio. Recording continues.
+
 Use the microphone and speaker buttons in the recorder, compact bar, or floating timer to mute and unmute the sources you selected. A crossed-out icon means that source is muted in Finch. Your computer's volume and microphone settings in other apps stay unchanged. **All muted** means Finch records silence while the timer continues. Choose **Pause** to leave a break out of the audio and elapsed time. Resuming keeps your mute choices.
 
 Choose **Minimize** while recording or paused to keep a small timer above other apps. Drag the timer to move it. Finch remembers its position. You can pause or resume from the timer, or select **Restore Finch** to return to the full recorder without interrupting the session. **Stop and review** brings Finch back so you can listen, name the recording and decide whether to save or discard it.
@@ -14,23 +16,45 @@ Choose **Save** to keep the recording local. **Save & transcribe** saves it and 
 
 In **Settings → General → Transcript language**, choose **Auto-detect** (default), **English**, or **中文**. This tells the speech provider which language is spoken in the audio. It applies to future transcriptions and leaves existing transcripts, the interface language, and the note language unchanged.
 
+## Find a recording
+
+The library shows a preview, duration, note count and processing status. Filter to recordings with transcripts, recordings with notes or jobs in progress. Open **More actions → Pin recording** to keep a recording at the top.
+
+**Search library** searches titles, transcripts, saved notes and side notes locally. Each recording can show a matching excerpt for each type of content. Select an excerpt to open the match. Timed matches show their timestamp.
+
+For a transcribed recording, open **More actions → Rename → Suggest title with AI** to send transcript excerpts to the active language model. Review or edit the suggestion, then choose **Save** to rename the recording.
+
 ## Review a meeting
 
-1. Search titles in the left sidebar and select a recording. Click or drag the waveform to seek. The transcript scrolls to the corresponding segment and highlights the current one during playback. In silence, the nearest segment comes into view. Use the scissors to trim or remove silence. **Save as new** keeps both versions. **Replace** clears the transcript and processing caches but retains notes, which may refer to the old audio.
+1. Select a recording. Finch remembers your last playback position in each recording and your preferred speed on this device. Click or drag the waveform to seek. The transcript scrolls to the corresponding segment and highlights the current one during playback. In silence, the nearest segment comes into view. Use the scissors to trim or remove silence. **Save as new** keeps both versions. **Replace** clears the transcript and processing caches but retains notes, which may refer to the old audio.
 2. Choose **Transcribe**. Finch automatically identifies speakers locally when **Settings → Speakers → Separate speakers on this device** is on. Fast mode can show text before speaker labels arrive. Select a running recording for progress and cancellation. See [processing modes and retries](long-audio.md).
 3. Click a timestamp to listen continuously. On recordings with speaker turns only, **Play turn** stops at the end of the turn. Check speaker transitions against the audio before quoting anyone. Scroll to pause automatic following. Select **Follow playback** or seek on the waveform to resume.
 4. Filter by speaker or click a name to rename that speaker within the recording. Named speakers appear first. Within each group, speakers with more total speaking time come first. [Enroll your own voice](voiceprint-profiles.md) to recognize your turns across recordings.
-5. Select the magnifying glass in **Transcript** to find text within the visible turns. Use **Enter** and **Shift+Enter** to move between matches and **Escape** to close. Finding a match leaves playback alone. Click its timestamp to listen.
+5. Select the magnifying glass in **Transcript** to find text within the visible turns. Use **Enter** and **Shift+Enter** to move between matches and **Escape** to close. The waveform marks matching segments. Finding a match leaves playback alone. Click its timestamp to listen.
+
+After transcription, choose **Generate summary**, **Check spelling** or **Ask Finch**. You can also generate a summary directly from **Notes**. If you need to configure a model, close Settings after setup and continue the task from the recording.
+
+Chat suggests actions based on what you're reviewing. Open a note to improve the writing, shorten it or extract tasks. With multiple side notes, you can ask for a recap or review open questions. You can edit the suggested prompt before sending.
 
 ## Correct a transcript
 
-Double-click a segment’s words or select its **Edit transcript** pencil. Change the text and choose **Save** or **Cancel**. Direct editing works offline. For a transcript without timestamps, edit the text as one block. Wait until processing finishes before editing.
+Select text within a segment to **Ask Finch**, **Correct**, add a side note or copy with a timestamp. **Ask Finch** opens Chat with the quotation and offers to explain, correct or translate it.
+
+Choose **Correct** to edit the selection or use the **Edit transcript** pencil for the whole segment. Change the text and choose **Save** or **Cancel**. Direct editing works offline. For a transcript without timestamps, edit the text as one block. Wait until processing finishes before editing.
 
 In **Chat**, type `@` to see nearby turns and saved notes. Enter a time such as `@00:14` or `@01:03:20`, or choose a turn with the arrow keys and Enter. If a time falls in silence or several speakers match, select a segment by its speaker and preview. Click the timestamp to reveal that segment in Transcript. Remove the reference with ×.
 
 For example, type “At @00:14, the term map is actually called MAAP.” Finch sends your instruction and the selected transcript segment to the language model. Audio stays on your device. Use one segment per request, without note attachments. Review the highlighted changes, then choose **Accept correction** or **Reject**. Asking a question about a segment also works without requesting an edit.
 
-Both editing methods preserve the speaker and timing. **Undo** is available for ten seconds after saving. The updated text appears in search, transcript exports, linked side-note quotations and future model requests. Existing notes and annotations keep their own wording. If you choose **Transcribe again**, Finch warns before replacing corrections. Failed or cancelled transcription keeps them.
+To check the entire recording, choose **Correct transcript** in Chat. Send an empty prompt to check spelling or enter a specific correction such as “The product is called MAAP.” You can also request corrections directly in Chat. Use the shortcut if your model doesn't recognize the request. Finch checks for likely variants in context. The scan can send the full transcript to your selected language model in batches. It excludes audio and notes. Stop the scan to cancel without applying changes.
+
+Review the highlighted words. Click a timestamp to listen, select a whole group or individual occurrences, then choose **Apply selected** or **Discard**. Uncertain suggestions start unchecked. For example, keep “open the map” unchanged when correcting the product name. One **Undo** reverses the entire selection.
+
+After accepting a correction, choose **Remember this spelling** beside a corrected term to save the preferred spelling and the misheard form in this library. For a timestamped edit, this option appears for short replacements. Saving a term is optional and independent of transcript Undo.
+
+Open **Settings → Vocabulary** to search, add, edit or remove terms. Enter one common mishearing per line. During subsequent transcript checks, Finch sends matching terms and relevant variants to the active language model as hints. You still choose which occurrences to change. Vocabulary stays out of speech recognition, generated notes and ordinary Chat questions.
+
+All editing methods preserve the speaker and timing. **Undo** is available for ten seconds after saving. The updated text appears in search, transcript exports, linked side-note quotations and future model requests. Existing notes and annotations keep their own wording. For new edits, **Edited · Show original** reveals the wording before the first change. If you choose **More actions → Transcribe again**, Finch warns before replacing corrections. Failed or cancelled transcription keeps them.
 
 ## Annotate a recording
 
@@ -158,7 +182,8 @@ Open **Settings → Shortcuts** to search the list. With a chat tab focused, pre
 | --- | --- | --- |
 | Record | ⌘ N | Ctrl N |
 | Import | ⌘ O | Ctrl O |
-| Search recording titles | ⌘ F | Ctrl F |
+| Find in the current transcript or note | ⌘ F | Ctrl F |
+| Search the library | ⌘ Shift F | Ctrl Shift F |
 | Settings | ⌘ , | Ctrl , |
 | Toggle Chat | ⌘ J | Ctrl J |
 | Save a transcript correction | ⌘ Enter | Ctrl Enter |

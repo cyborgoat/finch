@@ -315,14 +315,14 @@ function PrivacyNotice({ kind }: { kind: Category }) {
           <>
             <p>
               {t(
-                "AI notes send your template, writing preferences and transcript to the active model. Long recordings are reviewed in batches.",
-                "生成 AI 笔记时，会将模板、写作偏好和转写文本发送给当前模型。长录音会分批处理。",
+                "AI notes send your template, writing preferences and transcript to the active model. Long recordings are reviewed in batches. Suggesting a title sends transcript excerpts.",
+                "生成 AI 笔记时，会将模板、写作偏好和转写文本发送给当前模型。长录音会分批处理。建议标题时会发送转写片段。",
               )}
             </p>
             <p>
               {t(
-                "Chat sends your question, source metadata and recent history, then reads relevant excerpts within your chosen scope. Narrowing sources excludes history. Mentions prioritize saved notes. Targeting a draft includes its text. Full reviews can send all allowed content over multiple requests. Switching providers sends future requests to the new provider.",
-                "对话会发送问题、来源概况和近期历史，再按需读取所选范围内的片段。缩小范围后不发送历史。@ 引用的已保存笔记优先读取。指定草稿也会发送其内容。完整回顾可能分多次发送全部允许的内容。切换服务后，后续请求将发送给新服务。",
+                "Chat sends your question, source metadata and recent history, then reads relevant excerpts within your chosen scope. Narrowing sources excludes history. Mentions prioritize saved notes. Targeting a draft includes its text. Full reviews can send all allowed content over multiple requests. Transcript corrections can send the entire transcript in batches, along with matching vocabulary entries. Switching providers sends future requests to the new provider.",
+                "对话会发送问题、来源概况和近期历史，再按需读取所选范围内的片段。缩小范围后不发送历史。@ 引用的已保存笔记优先读取。指定草稿也会发送其内容。完整回顾可能分多次发送全部允许的内容。更正转写时可能分批发送全部转写文本和匹配的词条。切换服务后，后续请求将发送给新服务。",
               )}
             </p>
           </>
