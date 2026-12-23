@@ -1,26 +1,23 @@
-Finch 0.0.4 gives you more control over meeting summaries and speeds up note generation for long recordings.
+Finch 0.0.5 fixes repeated output token limit errors in Notes and Chat and simplifies language model settings.
 
-## Choose how much detail to keep
+## More reliable notes and chat
 
-In **Settings → Notes**, choose a **Summary style**. Finch uses it when reviewing the transcript, combining findings and writing the meeting summary.
+- Increased the default output limit from 4,096 to 8,192 tokens when **Max output tokens** is set to **Auto**, and removed hard-coded lower caps that ignored higher configured or model-reported limits in Notes, tool selection and batch reviews.
+- Raised the default context estimate for new note runs from 8,192 to 32,768 tokens when a model server does not report its limit (common with Ollama and OpenAI-compatible endpoints). Existing saved runs keep their recorded boundary on resume.
+- Prevented fixed prompt overhead on short requests from inflating token estimates for the rest of a note job.
+- Automatically requests lower thinking effort for internal steps (note extraction/merging, source selection and batch reviews), and falls back transparently if an endpoint rejects the auto-injected parameter or `max_completion_tokens`.
+- Reports clearly when reasoning tokens exhaust the output limit before any visible answer is generated, without retrying batch reviews with the same cap.
 
-- **Concise** gives you a brief overview and up to five key outcomes.
-- **Balanced** is the default. It starts with a short overview, then groups decisions, next steps, owners, dates and open questions by topic.
-- **Detailed** also explains the reasoning, alternatives, trade-offs and risks discussed in the meeting.
+## Simpler language model settings
 
-The meeting summary preview reflects your style, note language and choice of bullets or paragraphs. Other templates keep their own structure. Existing notes stay unchanged.
+- **Settings → Language models → Advanced settings** now keeps only **Context window**, **Max output tokens** and **Thinking effort**.
+- Removed the manual **Output limit parameter** picker; legacy `max_tokens` compatibility is handled automatically for OpenAI-compatible gateways that require it.
 
-## Faster notes for long recordings
-
-- Finch can review and combine up to four batches at once on remote models across all note templates. It assembles the findings in transcript order. Models on localhost still process one request at a time.
-- If the provider rate-limits a request, Finch shows a waiting message, follows the provider’s retry interval and reduces concurrency. It retries the affected batch once if the request budget allows.
-- **Resume generation** reuses completed batches after an interruption, even when they finished out of order. Additional model requests may be billed.
-
-[Long recordings and retries](https://github.com/x21labs/finch/blob/v0.0.4/docs/long-audio.md) · [Notes and Chat](https://github.com/x21labs/finch/blob/v0.0.4/docs/features.md)
+[Long recordings and retries](https://github.com/x21labs/finch/blob/v0.0.5/docs/long-audio.md) · [API setup](https://github.com/x21labs/finch/blob/v0.0.5/docs/quickstart.md)
 
 ## Downloads
 
-- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.4/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.4/Finch-0.0.4-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.5/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
+- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.5/Finch-0.0.5-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
