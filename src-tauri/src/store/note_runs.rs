@@ -49,7 +49,7 @@ impl<'a> Run<'a> {
             }
             if config.context_window == ContextWindow::Auto && config.model_context_limit.is_none()
             {
-                config.model_context_limit = std::num::NonZeroU32::new(8192);
+                config.model_context_limit = std::num::NonZeroU32::new(32768);
             }
             tx.execute(
                 "DELETE FROM note_runs WHERE recording=? AND kind=?",

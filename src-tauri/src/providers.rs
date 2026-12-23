@@ -10,7 +10,7 @@ use reqwest::{
 };
 use serde_json::{json, Value};
 use std::{
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -74,11 +74,50 @@ fn network_error(error: reqwest::Error) -> String {
     }
 }
 
+pub(super) fn helper_effort(configured: ThinkingEffort) -> ThinkingEffort {
+    match configured {
+        ThinkingEffort::High => ThinkingEffort::Medium,
+        ThinkingEffort::Medium | ThinkingEffort::Low | ThinkingEffort::Auto => ThinkingEffort::Low,
+    }
+}
+
+fn unsupported_param(lower: &str, names: &[&str], allow_invalid: bool) -> bool {
+    let mentions_name = names.iter().any(|name| lower.contains(name));
+    let generic_extra = lower.contains("extra inputs are not permitted")
+        || lower.contains("extra_forbidden");
+    let mentions_reason = [
+        "unsupported",
+        "not supported",
+        "does not support",
+        "unknown parameter",
+        "unknown field",
+        "unknown argument",
+        "unrecognized",
+        "unexpected",
+        "extra_forbidden",
+        "extra inputs are not permitted",
+        "not allowed",
+        "not permitted",
+        "invalid parameter",
+    ]
+    .iter()
+    .any(|term| lower.contains(term))
+        || (allow_invalid && lower.contains("invalid"));
+    (mentions_name && mentions_reason) || (generic_extra && mentions_name)
+}
+
+pub(super) enum LlmOutcome {
+    Response(reqwest::Response),
+    Rejected(u16, String),
+}
+
 struct Api {
     client: Client,
     config: Config,
     key: profiles::Secret,
     parallelism: AtomicUsize,
+    skip_auto_effort: AtomicBool,
+    use_legacy_max_tokens: AtomicBool,
     slots: &'static Semaphore,
 }
 impl Api {
@@ -89,6 +128,7 @@ impl Api {
         key: Option<String>,
     ) -> Result<Self> {
         let key = credentials.secret(kind, &config, key)?;
+        let legacy_max_tokens = config.legacy_max_tokens;
         let mut builder = Client::builder();
         let endpoint = reqwest::Url::parse(&config.url).map_err(err)?;
         // This client serves one profile and never follows redirects.
@@ -114,6 +154,8 @@ impl Api {
             config,
             key,
             parallelism: AtomicUsize::new(if local { 1 } else { 4 }),
+            skip_auto_effort: AtomicBool::new(false),
+            use_legacy_max_tokens: AtomicBool::new(legacy_max_tokens),
             slots: if local { &LOCAL } else { &REMOTE },
         })
     }
@@ -240,32 +282,69 @@ impl Api {
         Ok(payload)
     }
     async fn complete_limited(&self, text: &str, limit: Option<usize>) -> Result<String> {
+        self.complete_with_effort(text, limit, None).await
+    }
+    async fn complete_with_effort(
+        &self,
+        text: &str,
+        limit: Option<usize>,
+        effort_override: Option<ThinkingEffort>,
+    ) -> Result<String> {
         let anthropic = self.config.protocol == "anthropic";
         let payload = self.completion_payload(text, limit)?;
         let _permit = self.slots.acquire().await.map_err(err)?;
-        let v = self.send(self.llm_request(payload)).await?;
+        let res = match self.send_llm(payload, effort_override).await? {
+            LlmOutcome::Response(res) => res,
+            LlmOutcome::Rejected(status, _) => {
+                return Err(format!("HTTP {status} · Check the model and response format"));
+            }
+        };
+        let v = self.decode(res).await?;
         if let Err(error) = chat::completion(&v, anthropic) {
             // A reasoning model may spend the entire allowance before writing
-            // an answer. Never retry a truncated but visible answer.
+            // an answer. Never retry a truncated or reasoning-exhausted reply
+            // with the same cap.
             if error == chat::LIMIT
                 && matches!(reply_text(&v, anthropic), Err(e) if e == EMPTY_REPLY)
             {
-                return Err(EMPTY_REPLY.into());
+                return Err(chat::REASONING_LIMIT.into());
             }
             return Err(error);
         }
         reply_text(&v, anthropic)
     }
-    fn llm_request(&self, mut payload: Value) -> reqwest::RequestBuilder {
-        // Auto must omit the parameter for gateways without effort controls.
-        let effort = self.config.thinking_effort;
-        if effort != ThinkingEffort::Auto {
-            if self.config.protocol == "anthropic" {
-                payload["output_config"] = json!({"effort":effort});
+    fn prepare_llm_payload(
+        &self,
+        mut payload: Value,
+        effort_override: Option<ThinkingEffort>,
+    ) -> (Value, bool, bool) {
+        let anthropic = self.config.protocol == "anthropic";
+        if !anthropic && self.use_legacy_max_tokens.load(Ordering::Relaxed) {
+            if let Some(value) = payload
+                .as_object_mut()
+                .and_then(|obj| obj.remove("max_completion_tokens"))
+            {
+                payload["max_tokens"] = value;
+            }
+        }
+        let auto_effort =
+            effort_override.is_some() && self.config.thinking_effort == ThinkingEffort::Auto;
+        let effort = if auto_effort && self.skip_auto_effort.load(Ordering::Relaxed) {
+            ThinkingEffort::Auto
+        } else {
+            effort_override.unwrap_or(self.config.thinking_effort)
+        };
+        let has_effort = effort != ThinkingEffort::Auto;
+        if has_effort {
+            if anthropic {
+                payload["output_config"] = json!({"effort": effort});
             } else {
                 payload["reasoning_effort"] = json!(effort);
             }
         }
+        (payload, auto_effort, has_effort)
+    }
+    fn post_llm(&self, payload: &Value) -> reqwest::RequestBuilder {
         let path = if self.config.protocol == "anthropic" {
             "v1/messages"
         } else {
@@ -273,7 +352,70 @@ impl Api {
         };
         self.client
             .post(format!("{}/{path}", self.config.url.trim_end_matches('/')))
-            .json(&payload)
+            .json(payload)
+    }
+    async fn send_llm(
+        &self,
+        payload: Value,
+        effort_override: Option<ThinkingEffort>,
+    ) -> Result<LlmOutcome> {
+        let (mut current, auto_effort, mut has_effort) =
+            self.prepare_llm_payload(payload, effort_override);
+        let mut tried_effort = false;
+        let mut tried_legacy = false;
+        loop {
+            let res = self
+                .request(self.post_llm(&current))
+                .await
+                .map_err(network_error)?;
+            let status = res.status().as_u16();
+            if !matches!(status, 400 | 422) {
+                return Ok(LlmOutcome::Response(res));
+            }
+            let lower = res.text().await.unwrap_or_default().to_ascii_lowercase();
+            if chat::context_rejection(&lower) {
+                return Ok(LlmOutcome::Rejected(status, lower));
+            }
+            if auto_effort
+                && has_effort
+                && !tried_effort
+                && unsupported_param(
+                    &lower,
+                    &["reasoning_effort", "output_config", "effort", "thinking"],
+                    true,
+                )
+            {
+                self.skip_auto_effort.store(true, Ordering::Relaxed);
+                if let Some(obj) = current.as_object_mut() {
+                    obj.remove("reasoning_effort");
+                    obj.remove("output_config");
+                }
+                has_effort = false;
+                tried_effort = true;
+                continue;
+            }
+            if !tried_legacy
+                && self.config.protocol != "anthropic"
+                && current.get("max_completion_tokens").is_some()
+                && unsupported_param(&lower, &["max_completion_tokens"], false)
+            {
+                self.use_legacy_max_tokens.store(true, Ordering::Relaxed);
+                if let Some(value) = current
+                    .as_object_mut()
+                    .and_then(|obj| obj.remove("max_completion_tokens"))
+                {
+                    current["max_tokens"] = value;
+                }
+                tried_legacy = true;
+                continue;
+            }
+            return Ok(LlmOutcome::Rejected(status, lower));
+        }
+    }
+    #[cfg(test)]
+    fn llm_request(&self, payload: Value) -> reqwest::RequestBuilder {
+        let (prepared, _, _) = self.prepare_llm_payload(payload, None);
+        self.post_llm(&prepared)
     }
 }
 
@@ -646,7 +788,7 @@ mod tests {
                 json!({"max_completion_tokens":8192}),
             ),
             ("openai", true, Some(12345), json!({"max_tokens":12345})),
-            ("anthropic", false, None, json!({"max_tokens":4096})),
+            ("anthropic", false, None, json!({"max_tokens":8192})),
             ("anthropic", false, Some(16384), json!({"max_tokens":16384})),
             (
                 "openai",
@@ -710,6 +852,14 @@ mod tests {
             let bytes = request.body().unwrap().as_bytes().unwrap();
             assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn helper_effort_lowers_internal_steps() {
+        assert_eq!(helper_effort(ThinkingEffort::Auto), ThinkingEffort::Low);
+        assert_eq!(helper_effort(ThinkingEffort::Low), ThinkingEffort::Low);
+        assert_eq!(helper_effort(ThinkingEffort::Medium), ThinkingEffort::Low);
+        assert_eq!(helper_effort(ThinkingEffort::High), ThinkingEffort::Medium);
     }
 
     #[test]

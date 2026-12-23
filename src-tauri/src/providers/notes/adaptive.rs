@@ -51,7 +51,9 @@ impl Writer<'_> {
     }
 
     fn capacity_at(&self, template: &str, window: usize, scale: usize) -> usize {
-        let reserve = self.output.min(window / 2);
+        // Keep input batch sizing stable even when the user allows a large
+        // output ceiling (e.g. 16K-32K) for reasoning models.
+        let reserve = self.output.min(8192).min(window / 2);
         (Self::available(window).saturating_sub(reserve) * 100 / scale)
             .saturating_sub(context::tokens(template) + 8)
     }
@@ -61,7 +63,11 @@ impl Writer<'_> {
         let window = self.window.load(Ordering::Relaxed);
         let room = Self::available(window).checked_sub(input)?;
         let (_, reserve) = context::budget(&self.api.config);
-        let goal = if compact { 16384 } else { self.output };
+        let goal = if compact {
+            self.output.max(16384)
+        } else {
+            self.output
+        };
         let max = context::output_limit(&self.api.config).unwrap_or(goal);
         let limit = room.min(goal).min(max);
         (limit > 0 && limit >= reserve.min(window / 4).max(1)).then_some(limit)
@@ -75,6 +81,7 @@ impl Writer<'_> {
         stream: bool,
         budget: &mut BatchBudget,
     ) -> Result<Reply> {
+        let effort = (stage != "compose").then(|| helper_effort(self.api.config.thinking_effort));
         loop {
             let _permits = self.dispatch.acquire(self, stage).await?;
             let input = self.estimate(prompt);
@@ -85,11 +92,19 @@ impl Writer<'_> {
             if stream {
                 body["stream"] = true.into();
             }
-            let res = self
-                .api
-                .request(self.api.llm_request(body))
-                .await
-                .map_err(network_error)?;
+            let res = match self.api.send_llm(body, effort).await? {
+                LlmOutcome::Response(res) => res,
+                LlmOutcome::Rejected(status, detail) => {
+                    if chat::context_rejection(&detail) {
+                        self.window
+                            .fetch_min((input + limit + FRAMING) * 3 / 4, Ordering::Relaxed);
+                        return Ok(Reply::Context);
+                    }
+                    return Err(format!(
+                        "HTTP {status} · Check model ID, token parameters and gateway compatibility."
+                    ));
+                }
+            };
             if res.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
                 if budget.rate_retry || budget.calls >= MAX_CALLS {
                     return Err("HTTP 429 · Rate limit reached. Resume generation when the gateway allows requests again.".into());
@@ -157,15 +172,21 @@ impl Writer<'_> {
         }
         let response = self.api.decode(res).await?;
         let usage = &response["usage"];
-        if let Some(actual) = usage["prompt_tokens"]
-            .as_u64()
-            .or_else(|| usage["input_tokens"].as_u64())
-        {
-            let ratio = actual
-                .saturating_mul(100)
-                .div_ceil(context::tokens(prompt).max(1) as u64);
-            self.scale
-                .fetch_max(ratio.min(400) as usize, Ordering::Relaxed);
+        let estimated = context::tokens(prompt);
+        // Ignore short prompts so fixed chat-template overhead does not
+        // permanently inflate the multiplier for the entire note run.
+        if estimated >= 512 {
+            if let Some(actual) = usage["prompt_tokens"]
+                .as_u64()
+                .or_else(|| usage["input_tokens"].as_u64())
+            {
+                let ratio = actual
+                    .saturating_sub(64)
+                    .saturating_mul(100)
+                    .div_ceil(estimated as u64);
+                self.scale
+                    .fetch_max(ratio.clamp(100, 400) as usize, Ordering::Relaxed);
+            }
         }
         let text = reply_text(&response, anthropic);
         match chat::completion(&response, anthropic) {

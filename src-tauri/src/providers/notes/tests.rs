@@ -61,8 +61,7 @@ impl Gateway {
         let config = Config {
             url: format!("http://{}", listener.local_addr().unwrap()),
             model: "mock".into(),
-            model_context_limit: (window != 8192)
-                .then(|| std::num::NonZeroU32::new(window as u32).unwrap()),
+            model_context_limit: std::num::NonZeroU32::new(window as u32),
             mode: Mode::Precise,
             protocol: "openai".into(),
             ..Default::default()
@@ -1193,4 +1192,153 @@ async fn parallel_limit_recovery_stays_bounded_and_resumes_completed_splits() {
     let history = gateway.requests.lock().unwrap();
     assert_eq!(history.len(), completed + 1);
     assert!(history.last().unwrap().contains("Start with TITLE:"));
+}
+
+#[tokio::test]
+async fn unknown_context_defaults_to_32k_and_preserves_resumed_8k_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let r = fixture(1);
+    let mut config = Config {
+        url: "http://127.0.0.1:1".into(),
+        model: "mock".into(),
+        ..Default::default()
+    };
+    let _run = note_runs::Run::open(&db, &r.id, "meeting_summary", &[1, 2, 3], &mut config, false)
+        .unwrap();
+    assert_eq!(config.model_context_limit.unwrap().get(), 32_768);
+    // An existing run saved with 8,192 keeps that boundary on resume.
+    let mut legacy_config = Config {
+        url: "http://127.0.0.1:1".into(),
+        model: "mock".into(),
+        model_context_limit: std::num::NonZeroU32::new(8_192),
+        ..Default::default()
+    };
+    let _run = note_runs::Run::open(&db, &r.id, "meeting_summary", &[4, 5, 6], &mut legacy_config, false)
+        .unwrap();
+    let mut resumed = Config {
+        url: "http://127.0.0.1:1".into(),
+        model: "mock".into(),
+        ..Default::default()
+    };
+    let _run = note_runs::Run::open(&db, &r.id, "meeting_summary", &[4, 5, 6], &mut resumed, true)
+        .unwrap();
+    assert_eq!(resumed.model_context_limit.unwrap().get(), 8_192);
+}
+
+#[tokio::test]
+async fn notes_honor_higher_output_limit_and_lower_helper_effort() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let captured = seen.clone();
+    let r = fixture(2);
+    let server = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut head = String::new();
+            while !head.ends_with("\r\n\r\n") {
+                assert!(reader.read_line(&mut head).unwrap() > 0);
+            }
+            let size: u64 = head
+                .to_lowercase()
+                .lines()
+                .find_map(|s| s.strip_prefix("content-length: ")?.parse().ok())
+                .unwrap();
+            let body: Value = serde_json::from_reader(reader.take(size)).unwrap();
+            let prompt = body["messages"][0]["content"].as_str().unwrap();
+            let answer = if prompt.starts_with("Extract findings") {
+                "Marker-01 decided."
+            } else {
+                "TITLE: Launch\n# Summary\n\nMarker-01 decided."
+            };
+            captured.lock().unwrap().push(body);
+            let data = json!({
+                "choices":[{"finish_reason":"stop","message":{"content":answer}}],
+                "usage":{"prompt_tokens":200}
+            })
+            .to_string();
+            write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", data.len(), data).unwrap();
+        }
+    });
+    let config = Config {
+        url,
+        model: "mock".into(),
+        protocol: "openai".into(),
+        model_context_limit: std::num::NonZeroU32::new(32_768),
+        max_output_tokens: std::num::NonZeroU32::new(16_384),
+        ..Default::default()
+    };
+    let mut api = Api::new(&Default::default(), "llm", config.clone(), None).unwrap();
+    let prefs = Settings {
+        llm: vec![config],
+        ..Default::default()
+    };
+    let track = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+    let Output::Generated(_) =
+        generate(&db, &mut api, &r, &prefs, "meeting_summary", &track, false)
+            .await
+            .unwrap()
+    else {
+        panic!()
+    };
+    server.join().unwrap();
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    for call in calls.iter().take(2) {
+        assert_eq!(call["max_completion_tokens"], 16_384);
+        assert_eq!(call["reasoning_effort"], "low");
+    }
+    assert_eq!(calls[2]["max_completion_tokens"], 16_384);
+    assert!(calls[2].get("reasoning_effort").is_none());
+}
+
+#[tokio::test]
+async fn short_prompt_overhead_does_not_inflate_token_scale() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let mut r = fixture(1);
+    r.transcript.segments[0].text = "Quick sync confirmed Friday launch.".into();
+    let gateway = Gateway::with_window(8192, |text, _| {
+        let mut res = answer("TITLE: Sync\n# Summary\n\nFriday launch confirmed.".into());
+        assert!(context::tokens(text) < 512);
+        res.1["usage"] = json!({"prompt_tokens": context::tokens(text) * 4});
+        Some(res)
+    });
+    let track = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+    let run = note_runs::Run::open(
+        &db,
+        &r.id,
+        "meeting_summary",
+        &[9],
+        &mut gateway.api().config,
+        false,
+    )
+    .unwrap();
+    let plan = NotePlan::new("meeting_summary", &Settings::default());
+    let api = gateway.api();
+    let writer = Writer {
+        plan,
+        api: &api,
+        run,
+        track: &track,
+        dispatch: parallel::Dispatch::new(1),
+        retried: AtomicBool::new(false),
+        direct: true,
+        reduced: AtomicBool::new(false),
+        condensed: AtomicBool::new(false),
+        scale: AtomicUsize::new(100),
+        window: AtomicUsize::new(8192),
+        output: 8192,
+        language: "en",
+        kind: "meeting_summary",
+    };
+    let _ = writer
+        .step("compose", 0, SOURCE, "Quick sync confirmed Friday launch.")
+        .await
+        .unwrap();
+    assert_eq!(writer.scale.load(Ordering::Relaxed), 100);
 }

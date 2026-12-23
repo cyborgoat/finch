@@ -487,6 +487,14 @@ export function providerMessage(
       "Reply reached the model output limit. Check Max output tokens in Settings → Language models, or ask for a shorter reply.",
       "回答已达到模型输出上限。请在设置 → 语言模型中检查最大输出令牌数，或要求模型简短回答。",
     )
+  if (
+    message ===
+    "Output limit reached before any answer (reasoning used the allowance)."
+  )
+    return t(
+      "Output limit reached before any answer because reasoning used the allowance. Increase Max output tokens or lower Thinking effort in Settings → Language models.",
+      "推理消耗了全部输出令牌，模型未能生成正文。请在设置 → 语言模型中提高最大输出令牌数或降低思考强度。",
+    )
   const translations: Record<string, string> = {
     "TLS certificate issuer is not trusted.": "不信任此 TLS 证书的签发机构。",
     "TLS certificate validation failed. Check the hostname, certificate validity and system clock.":

@@ -214,6 +214,8 @@ pub(super) fn context_rejection(details: &str) -> bool {
 const CLOSED: &str = "Connection closed before the reply finished.";
 const INTERRUPTED: &str = "The provider interrupted the reply.";
 pub(super) const LIMIT: &str = "Reply reached the model output limit.";
+pub(super) const REASONING_LIMIT: &str =
+    "Output limit reached before any answer (reasoning used the allowance).";
 
 pub(super) fn completion(v: &Value, anthropic: bool) -> Result<bool> {
     let choice = &v["choices"][0];
@@ -419,10 +421,15 @@ impl Api {
 
     async fn chat_attempt(&self, body: Value, emit: &mut impl FnMut(ChatDelta)) -> Result<bool> {
         let _permit = self.slots.acquire().await.map_err(err)?;
-        let response = self
-            .request(self.llm_request(body))
-            .await
-            .map_err(network_error)?;
+        let response = match self.send_llm(body, None).await? {
+            LlmOutcome::Response(response) => response,
+            LlmOutcome::Rejected(_, details) => {
+                if context_rejection(&details) {
+                    return Err(CONTEXT_ERROR.into());
+                }
+                return Err("Check the model and its streaming support.".into());
+            }
+        };
         self.chat_response(response, emit).await
     }
 
@@ -452,7 +459,10 @@ impl Api {
             Content::Thinking(text) => forward(ChatDelta::Thinking(text)),
             _ => {}
         }
-        result.map(|_| answered)
+        match result {
+            Err(e) if e == LIMIT && !answered => Err(REASONING_LIMIT.into()),
+            other => other.map(|_| answered),
+        }
     }
 
     async fn read_chat(
@@ -885,7 +895,7 @@ mod tests {
         assert_eq!(parts[0], "chat-budget");
         assert!(parts[1].parse::<usize>().unwrap() > 35000);
         assert_eq!(parts[2], "1");
-        assert_eq!(&parts[4..], &["4096", "32768"]);
+        assert_eq!(&parts[4..], &["8192", "32768"]);
         assert!(payload(
             &small,
             sources(&r, None, Scope::Transcript).unwrap(),

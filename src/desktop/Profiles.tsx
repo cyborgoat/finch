@@ -907,8 +907,8 @@ export function Connection({
                 title={
                   draft.context_window === "auto" && !draft.model_context_limit
                     ? t(
-                        "Unknown context limit. Notes use 8,192 tokens and Chat uses 262,144.",
-                        "无法检测上下文上限时，笔记按 8,192 个令牌估算，对话按 262,144 个令牌估算。",
+                        "Unknown context limit. Notes use 32,768 tokens and Chat uses 262,144.",
+                        "无法检测上下文上限时，笔记按 32,768 个令牌估算，对话按 262,144 个令牌估算。",
                       )
                     : undefined
                 }
@@ -932,12 +932,12 @@ export function Connection({
                   draft.max_output_tokens === null && !draft.model_output_limit
                     ? draft.protocol === "anthropic"
                       ? t(
-                          "If the limit is unknown, Finch requests up to 4,096 tokens.",
-                          "若无法检测输出上限，Finch 最多请求 4,096 个令牌。",
+                          "If the limit is unknown, Finch requests up to 8,192 tokens.",
+                          "若无法检测输出上限，Finch 最多请求 8,192 个令牌。",
                         )
                       : t(
-                          "If the limit is unknown, the server decides for Chat. Notes reserve space for each step.",
-                          "若无法检测输出上限，对话由服务商决定，笔记按步骤预留输出空间。",
+                          "If the limit is unknown, Finch uses 8,192 tokens for notes, planning and reviews. Chat final replies use the server default.",
+                          "若无法检测输出上限，笔记、来源选择和分批阅读默认使用 8,192 个令牌，对话最终回复由服务商决定。",
                         )
                     : undefined
                 }
@@ -1035,45 +1035,22 @@ export function Connection({
               </small>
             )}
 
-            <div className="row profileIdentity">
-              <Picker<Config["thinking_effort"]>
-                label={t("Thinking effort", "思考强度")}
-                showLabel
-                value={draft.thinking_effort}
-                onChange={(thinking_effort) => update({ thinking_effort })}
-                options={[
-                  ["auto", t("Auto", "自动")],
-                  ["low", t("Low", "低")],
-                  ["medium", t("Medium", "中")],
-                  ["high", t("High", "高")],
-                ]}
-              />
-              {draft.protocol === "openai" && (
-                <Picker
-                  label={t("Output limit parameter", "输出上限参数")}
-                  showLabel
-                  value={
-                    draft.legacy_max_tokens
-                      ? "max_tokens"
-                      : "max_completion_tokens"
-                  }
-                  onChange={(field) =>
-                    update({ legacy_max_tokens: field === "max_tokens" })
-                  }
-                  options={[
-                    ["max_completion_tokens", "max_completion_tokens"],
-                    [
-                      "max_tokens",
-                      t("max_tokens (legacy)", "max_tokens（旧版）"),
-                    ],
-                  ]}
-                />
-              )}
-            </div>
+            <Picker<Config["thinking_effort"]>
+              label={t("Thinking effort", "思考强度")}
+              showLabel
+              value={draft.thinking_effort}
+              onChange={(thinking_effort) => update({ thinking_effort })}
+              options={[
+                ["auto", t("Auto", "自动")],
+                ["low", t("Low", "低")],
+                ["medium", t("Medium", "中")],
+                ["high", t("High", "高")],
+              ]}
+            />
             <small>
               {t(
-                "Auto leaves thinking effort to the model. Only choose a level if your provider supports it.",
-                "自动模式由模型决定思考强度。仅在服务商支持时选择具体等级。",
+                "Auto uses the model default for final replies and lower effort for internal steps like extraction and source selection when supported.",
+                "自动模式在最终回复时采用模型默认设置，在支持的服务端对提取、合并和来源选择等内部步骤自动降低思考强度。",
               )}
             </small>
           </div>

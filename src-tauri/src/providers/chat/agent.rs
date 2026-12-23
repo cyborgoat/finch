@@ -137,20 +137,21 @@ fn unsupported(s: &str) -> bool {
 
 async fn plan(api: &Api, body: Value) -> Result<Option<Value>> {
     let _permit = api.slots.acquire().await.map_err(err)?;
-    let response = api
-        .request(api.llm_request(body))
-        .await
-        .map_err(network_error)?;
-    if matches!(response.status().as_u16(), 400 | 422) {
-        let reason = response.text().await.unwrap_or_default().to_lowercase();
-        if context_rejection(&reason) {
-            return Err(CONTEXT_ERROR.into());
+    let response = match api
+        .send_llm(body, Some(helper_effort(api.config.thinking_effort)))
+        .await?
+    {
+        LlmOutcome::Response(response) => response,
+        LlmOutcome::Rejected(_, reason) => {
+            if context_rejection(&reason) {
+                return Err(CONTEXT_ERROR.into());
+            }
+            if unsupported(&reason) {
+                return Ok(None);
+            }
+            return Err("Check the model and response format.".into());
         }
-        if unsupported(&reason) {
-            return Ok(None);
-        }
-        return Err("Check the model and response format.".into());
-    }
+    };
     api.decode(response).await.map(Some)
 }
 
@@ -171,7 +172,7 @@ fn request(api: &Api, intro: &Value, rounds: &[Vec<Value>]) -> Result<Value> {
         messages.truncate(if anthropic { 1 } else { 2 });
         messages.extend(rounds[start..].iter().flatten().cloned());
         if let Ok(budget) = context::Budget::new(&api.config, &body.to_string()) {
-            budget.apply_limit(&api.config, &mut body, Some(4096));
+            budget.apply_limit(&api.config, &mut body, Some(8192));
             return Ok(body);
         }
     }
@@ -260,9 +261,12 @@ pub(super) async fn run(
                 Err(reason)
                     if matches!(
                         reason.as_str(),
-                        "Invalid tool arguments." | "Invalid tool call." | LIMIT
+                        "Invalid tool arguments." | "Invalid tool call." | LIMIT | REASONING_LIMIT
                     ) =>
                 {
+                    if matches!(reason.as_str(), LIMIT | REASONING_LIMIT) {
+                        emit(activity("limited", "planner", 0, 0));
+                    }
                     fallback = true;
                     limited = true;
                     break;
@@ -654,12 +658,14 @@ mod tests {
                 .contains("Pricing approved"));
             assert!(!json!(bodies).to_string().contains("Unrelated"));
             if protocol == "openai" {
-                assert_eq!(bodies[0]["max_completion_tokens"], 4096);
+                assert_eq!(bodies[0]["max_completion_tokens"], 8192);
+                assert_eq!(bodies[0]["reasoning_effort"], "low");
                 assert_eq!(
                     bodies[1]["messages"][2]["reasoning_content"],
                     "planner state"
                 );
                 assert!(!bodies.last().unwrap().to_string().contains("planner state"));
+                assert!(bodies.last().unwrap().get("reasoning_effort").is_none());
             }
             if !fallback {
                 assert!(bodies[1].to_string().matches("test_call").count() >= 2);
@@ -1066,7 +1072,89 @@ mod tests {
         let bodies = handle.join().unwrap();
         assert_ne!(bodies[0], bodies[1]);
         assert_eq!(bodies[1], bodies[2]);
-        assert_eq!(bodies[0]["max_completion_tokens"], 4096);
+        assert_eq!(bodies[0]["max_completion_tokens"], 8192);
+        assert_eq!(bodies[0]["reasoning_effort"], "low");
+    }
+
+    #[tokio::test]
+    async fn review_does_not_retry_reasoning_exhaustion_with_same_cap() {
+        let (api, handle) = mock(
+            "openai",
+            vec![(
+                200,
+                json!({"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"too much thinking"}}]}),
+            )],
+        );
+        let err = review::review(
+            &api,
+            "Summary",
+            vec!["first".into(), "second".into()],
+            |event| {
+                if matches!(event, review::Progress::Retry) {
+                    panic!("should not retry reasoning limit");
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err, REASONING_LIMIT);
+        let bodies = handle.join().unwrap();
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies[0]["max_completion_tokens"], 8192);
+        assert_eq!(bodies[0]["reasoning_effort"], "low");
+    }
+
+    #[tokio::test]
+    async fn empty_length_stop_reports_reasoning_limit() {
+        let (api, handle) = mock(
+            "openai",
+            vec![(
+                200,
+                json!({"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"long reasoning"}}]}),
+            )],
+        );
+        let err = api
+            .stream_chat(json!({"stream":true}), true, |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(err, REASONING_LIMIT);
+        assert_eq!(handle.join().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn auto_fallback_strips_effort_and_switches_to_legacy_max_tokens() {
+        let (api, handle) = mock(
+            "openai",
+            vec![
+                (400, json!({"error":{"message":"Unknown parameter: 'reasoning_effort'"}})),
+                (400, json!({"error":{"message":"Unsupported parameter: 'max_completion_tokens'"}})),
+                reply("ok", false),
+                reply("ok2", false),
+            ],
+        );
+        let first = api
+            .complete_with_effort("hello", Some(8192), Some(ThinkingEffort::Low))
+            .await
+            .unwrap();
+        let second = api
+            .complete_with_effort("again", Some(8192), Some(ThinkingEffort::Low))
+            .await
+            .unwrap();
+        assert_eq!(first, "ok");
+        assert_eq!(second, "ok2");
+        let bodies = handle.join().unwrap();
+        assert_eq!(bodies.len(), 4);
+        assert_eq!(bodies[0]["reasoning_effort"], "low");
+        assert_eq!(bodies[0]["max_completion_tokens"], 8192);
+        assert!(bodies[1].get("reasoning_effort").is_none());
+        assert_eq!(bodies[1]["max_completion_tokens"], 8192);
+        assert!(bodies[2].get("reasoning_effort").is_none());
+        assert!(bodies[2].get("max_completion_tokens").is_none());
+        assert_eq!(bodies[2]["max_tokens"], 8192);
+        // Cached flags apply immediately on subsequent calls with no 400 retry.
+        assert!(bodies[3].get("reasoning_effort").is_none());
+        assert!(bodies[3].get("max_completion_tokens").is_none());
+        assert_eq!(bodies[3]["max_tokens"], 8192);
     }
 
     #[tokio::test]

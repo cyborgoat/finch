@@ -8,7 +8,7 @@ pub(super) fn tokens(text: &str) -> usize {
 }
 
 const TOO_LARGE: &str = "The input and reply budget exceed the selected context window.";
-const DEFAULT_REPLY: usize = 4096;
+const DEFAULT_REPLY: usize = 8192;
 
 pub(super) fn output_limit(config: &Config) -> Option<usize> {
     match (config.max_output_tokens, config.model_output_limit) {
@@ -62,11 +62,16 @@ impl Budget {
         self.apply_limit(config, payload, None)
     }
 
-    pub(super) fn apply_limit(self, config: &Config, payload: &mut Value, ceiling: Option<usize>) {
+    pub(super) fn apply_limit(
+        self,
+        config: &Config,
+        payload: &mut Value,
+        default_ceiling: Option<usize>,
+    ) {
         let anthropic = config.protocol == "anthropic";
         let Some(limit) = output_limit(config)
+            .or(default_ceiling)
             .or(anthropic.then_some(DEFAULT_REPLY))
-            .or(ceiling)
         else {
             // Let the OpenAI-compatible server choose the final reply limit.
             return;
@@ -76,10 +81,7 @@ impl Budget {
         } else {
             "max_completion_tokens"
         };
-        payload[field] = limit
-            .min(self.available)
-            .min(ceiling.unwrap_or(usize::MAX))
-            .into();
+        payload[field] = limit.min(self.available).into();
     }
 }
 
@@ -204,15 +206,17 @@ mod tests {
             config.context_window = preset;
             let budget = Budget::new(&config, &text).unwrap();
             assert_eq!(budget.available, size - 35000 - 32);
-            assert_eq!(budget.reserve, 4096);
+            assert_eq!(budget.reserve, 8192.min(size / 4));
         }
         config.model_context_limit = std::num::NonZeroU32::new(40_000);
         config.max_output_tokens = std::num::NonZeroU32::new(8192);
+        assert_eq!(Budget::new(&config, &text).unwrap_err(), TOO_LARGE);
+        config.model_context_limit = std::num::NonZeroU32::new(45_000);
         let mut budget = Budget::new(&config, &text).unwrap();
-        assert!(!budget.include_turn(1000));
+        assert!(!budget.include_turn(2000));
         let mut body = json!({});
         budget.apply(&config, &mut body);
-        assert_eq!(body["max_completion_tokens"], 40000 - 35000 - 32);
+        assert_eq!(body["max_completion_tokens"], 8192);
     }
 
     #[test]
@@ -225,12 +229,22 @@ mod tests {
         );
         config.model_context_limit = limits.context_limit;
         config.model_output_limit = limits.output_limit;
-        assert_eq!(budget(&config), (1_000_000, 4096));
+        assert_eq!(budget(&config), (1_000_000, 8192));
         let mut body = json!({});
         Budget::new(&config, "Hello")
             .unwrap()
             .apply(&config, &mut body);
         assert_eq!(body["max_completion_tokens"], 64_000);
+        Budget::new(&config, "Hello")
+            .unwrap()
+            .apply_limit(&config, &mut body, Some(8192));
+        assert_eq!(body["max_completion_tokens"], 64_000);
+        config.model_output_limit = None;
+        let mut default_body = json!({});
+        Budget::new(&config, "Hello")
+            .unwrap()
+            .apply_limit(&config, &mut default_body, Some(8192));
+        assert_eq!(default_body["max_completion_tokens"], 8192);
         config.protocol = "anthropic".into();
         let limits = reported_limits(&json!({"max_input_tokens":128_000,"max_tokens":8192}), true);
         config.model_context_limit = limits.context_limit;

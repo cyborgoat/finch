@@ -527,8 +527,7 @@ pub(super) async fn generate(
     let (window, _) = context::budget(&api.config);
     let output = context::output_limit(&api.config)
         .unwrap_or(8192)
-        .min(8192)
-        .min(window / 2);
+        .min(window.saturating_sub(SAFETY + 32).max(1));
     let plan = NotePlan::new(kind, prefs);
     let template = prompt(kind, prefs, SOURCE)?;
     let mut writer = Writer {

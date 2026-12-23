@@ -92,11 +92,12 @@ pub(super) async fn review(
             );
             // The output budget also covers reasoning. The prompt still limits
             // the size of the visible findings for the next pass.
-            let mut result = api.complete_limited(&request, Some(4096)).await;
+            let effort = Some(helper_effort(api.config.thinking_effort));
+            let mut result = api.complete_with_effort(&request, Some(8192), effort).await;
             if !retried && matches!(&result, Err(error) if error == EMPTY_REPLY) {
                 retried = true;
                 progress(Progress::Retry);
-                result = api.complete_limited(&request, Some(4096)).await;
+                result = api.complete_with_effort(&request, Some(8192), effort).await;
             }
             findings.push(result.map_err(|error| {
                 if error == EMPTY_REPLY {
