@@ -1051,29 +1051,33 @@ async fn rate_limit_pauses_queue_then_retries_only_the_affected_batch() {
     let r = fixture(10);
     let arrivals = Arc::new(std::sync::Mutex::new(vec![]));
     let times = arrivals.clone();
+    let (paused, wait_for_pause) = std::sync::mpsc::sync_channel(1);
     let gateway = Gateway::delayed(
         8192,
         move |_, i| {
             times.lock().unwrap().push(std::time::Instant::now());
             (i == 1).then(|| (429, json!({})))
         },
-        |i| {
-            Duration::from_millis(match i {
-                1 => 80,
-                2..=4 => 150,
-                _ => 50,
-            })
+        move |i| {
+            if i == 1 {
+                return Duration::ZERO;
+            }
+            // Don't let a successful response free a slot before the client sees the 429.
+            if i == 2 {
+                wait_for_pause
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("client did not report the rate limit");
+            }
+            Duration::from_millis(50)
         },
     );
     let prefs = Settings {
         llm: vec![gateway.config.clone()],
         ..Default::default()
     };
-    let waiting = Arc::new(AtomicBool::new(false));
-    let seen = waiting.clone();
     let track = pipeline::Tracker::new(&r, CancellationToken::new(), move |update| {
         if update.job.stage == "rate_limit" {
-            seen.store(true, Ordering::Relaxed);
+            let _ = paused.try_send(());
         }
     });
     let Output::Generated(_) = generate(
@@ -1089,7 +1093,6 @@ async fn rate_limit_pauses_queue_then_retries_only_the_affected_batch() {
     .unwrap() else {
         panic!()
     };
-    assert!(waiting.load(Ordering::Relaxed));
     let history = gateway.requests.lock().unwrap();
     assert_eq!(
         history

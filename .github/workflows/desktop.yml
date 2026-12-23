@@ -130,7 +130,8 @@ jobs:
   publish:
     needs: [version, build]
     if: github.repository == 'x21labs/finch' && github.ref == 'refs/heads/main' && needs.version.outputs.installers == 'true'
-    runs-on: macos-15
+    # Packaging uses lipo and codesign, so it doesn't need a second ARM runner.
+    runs-on: macos-15-intel
     permissions:
       contents: write
     concurrency: release-${{ needs.version.outputs.version }}
