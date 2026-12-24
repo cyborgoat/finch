@@ -1,4 +1,5 @@
-import { Icon, Picker } from "./controls"
+import { labels } from "./labels"
+import { Icon, Menu, Picker } from "./controls"
 import { ModelGuide } from "./ModelGuide"
 import { toast } from "sonner"
 import { resolveUnsaved } from "./unsaved"
@@ -15,6 +16,9 @@ import {
   AudioLines,
   Check,
   ChevronLeft,
+  ChevronDown,
+  Settings2,
+  ShieldAlert,
   CircleCheck,
   CircleX,
   Copy,
@@ -28,6 +32,7 @@ import {
   Trash2,
 } from "lucide-react"
 import {
+  activeProfile,
   call,
   client,
   connectionWarning,
@@ -116,7 +121,7 @@ function TestNotice({
           <p>
             {t(
               "Continuing skips certificate checks for this profile. Someone impersonating the server could read your API key and data.",
-              "继续将跳过此配置的证书验证。冒充服务器的人可能会读取你的 API 密钥和数据。",
+              "继续将跳过此配置的证书验证。冒充服务器的人可能会读取你的 API key 和数据。",
             )}
           </p>
           <button onClick={onContinue}>
@@ -273,8 +278,71 @@ function ProfileSelect({
   )
 }
 
-export function QuickProfile({ profiles, kind }: Profiles) {
+export function QuickProfile({
+  profiles,
+  kind,
+  manage,
+}: Profiles & { manage?: () => void }) {
+  const t = useText()
   const [pending, setPending] = useState(false)
+  function select(id: string) {
+    if (profiles[0]?.id === id || pending) return
+    setPending(true)
+    void call("select_profile", { kind, id })
+      .then((prefs) => client.setQueryData(["settings"], prefs))
+      .catch(report)
+      .finally(() => setPending(false))
+  }
+  if (manage) {
+    const destination = activeProfile(profiles)
+    if (!destination)
+      return (
+        <button type="button" className="link setupModel" onClick={manage}>
+          {t("Set up language model", "配置语言模型")}
+        </button>
+      )
+    const { profile } = destination
+    const warning = connectionWarning(profile, t)
+    return (
+      <fieldset className="chatProfile" disabled={pending}>
+        <Menu
+          label={warning ? profile.model + " · " + warning : profile.model}
+          icon={
+            <>
+              {warning && (
+                <ShieldAlert className="danger" aria-label={warning} />
+              )}
+              <span>{profile.model}</span>
+              <ChevronDown />
+            </>
+          }
+        >
+          {warning && <small className="danger">{warning}</small>}
+          {profiles.map((item) => (
+            <button
+              type="button"
+              key={item.id}
+              aria-pressed={item.id === profile.id}
+              title={item.url}
+              onClick={() => select(item.id)}
+            >
+              <span>
+                {item.name}
+                <small>
+                  {item.model} · {activeProfile([item])?.host ?? item.url}
+                </small>
+              </span>
+              {item.id === profile.id && <Check />}
+            </button>
+          ))}
+          <button type="button" onClick={manage}>
+            <Settings2 />
+            {t("Manage profiles", "管理配置")}
+          </button>
+        </Menu>
+      </fieldset>
+    )
+  }
   if (profiles.length < 2) return null
   return (
     <fieldset
@@ -282,17 +350,7 @@ export function QuickProfile({ profiles, kind }: Profiles) {
       disabled={pending}
       onClick={(e) => e.stopPropagation()}
     >
-      <ProfileSelect
-        kind={kind}
-        profiles={profiles}
-        select={(id) => {
-          setPending(true)
-          void call("select_profile", { kind, id })
-            .then((prefs) => client.setQueryData(["settings"], prefs))
-            .catch(report)
-            .finally(() => setPending(false))
-        }}
-      />
+      <ProfileSelect kind={kind} profiles={profiles} select={select} />
     </fieldset>
   )
 }
@@ -322,7 +380,7 @@ function PrivacyNotice({ kind }: { kind: Category }) {
             <p>
               {t(
                 "Chat sends your question, source metadata and recent history, then reads relevant excerpts within your chosen scope. Narrowing sources excludes history. Mentions prioritize saved notes. Targeting a draft includes its text. Full reviews can send all allowed content over multiple requests. Quick check sends ambiguous excerpts and proposed spellings for review. Full AI review can send the whole transcript and matching vocabulary. Find variants works offline. Switching providers sends future requests to the new provider.",
-                "对话会发送问题、来源概况和近期历史，再按需读取所选范围内的片段。缩小范围后不发送历史。@ 引用的已保存笔记优先读取。指定草稿也会发送其内容。完整回顾可能分多次发送全部允许的内容。快速检查会发送存疑片段和建议拼写。完整 AI 检查可能分批发送全部转写和匹配的词条。查找变体可离线使用。切换服务后，后续请求将发送给新服务。",
+                "对话会发送问题、来源概况和近期历史，再按需读取所选范围内的片段。缩小范围后不发送历史。@ 引用的已保存笔记优先读取。指定草稿也会发送其内容。完整回顾可能分多次发送全部允许的内容。Quick check 会发送存疑片段和建议拼写。Full AI review 可能分批发送全部转写和匹配的词条。Find variants 可离线使用。切换服务后，后续请求将发送给新服务。",
               )}
             </p>
           </>
@@ -636,8 +694,8 @@ export function Connection({
                       )}
                       {speech &&
                         (profile.mode === "fast"
-                          ? t(" · Fast", " · 快速")
-                          : t(" · Precise", " · 精准"))}
+                          ? " · " + labels.fast
+                          : " · " + labels.precise)}
                     </span>
                     <span title={profile.url}>{profile.url}</span>
                     <LastTest
@@ -730,14 +788,18 @@ export function Connection({
           <input
             autoFocus
             value={draft.name}
-            placeholder={t("Work", "工作")}
+            placeholder={
+              speech
+                ? t("e.g. Local Whisper", "例如，本地 Whisper")
+                : t("e.g. Work GPT", "例如，工作用 GPT")
+            }
             maxLength={80}
             onChange={(e) => update({ name: e.target.value })}
           />
         </label>
         {!speech && (
           <Picker
-            label={t("API format", "API 格式")}
+            label={labels.apiFormat}
             showLabel
             value={draft.protocol}
             onChange={(protocol) => update({ protocol })}
@@ -751,7 +813,7 @@ export function Connection({
       {speech && <h3>{t("Transcription", "转写")}</h3>}
       <div className="row profileIdentity">
         <label>
-          {t("Model ID", "模型 ID")}
+          {labels.modelId}
           <input
             value={draft.model}
             spellCheck={false}
@@ -775,20 +837,8 @@ export function Connection({
               value={draft.mode}
               onChange={(mode) => update({ mode })}
               options={[
-                ["fast", t("Fast", "快速")],
-                ["precise", t("Precise", "精准")],
-              ]}
-            />
-            <Picker
-              label={t("Response format", "响应格式")}
-              showLabel
-              value={draft.format || "auto"}
-              onChange={(format) => update({ format })}
-              options={[
-                ["auto", t("Model default", "模型默认")],
-                ["verbose_json", `verbose_json · ${t("Timestamps", "时间戳")}`],
-                ["diarized_json", `diarized_json · ${t("Speakers", "说话人")}`],
-                ["text", "text"],
+                ["fast", labels.fast],
+                ["precise", labels.precise],
               ]}
             />
           </div>
@@ -807,7 +857,7 @@ export function Connection({
       )}
       <h3>{t("Connection", "连接")}</h3>
       <label>
-        {t("Base URL", "接口地址")}
+        {labels.baseUrl}
         <input
           value={draft.url}
           type="url"
@@ -835,28 +885,14 @@ export function Connection({
       )}
       <div className="keyField">
         <label>
-          {t("API key", "API 密钥")}
+          {labels.apiKey}
           <input
             type={revealed ? "text" : "password"}
             spellCheck={false}
             autoCapitalize="none"
             autoComplete="off"
             value={key ?? ""}
-            placeholder={
-              original?.keyed && key === null
-                ? changedUrl
-                  ? t(
-                      "New endpoint · enter a new key",
-                      "地址已更改 · 请输入新密钥",
-                    )
-                  : t(
-                      "Saved securely · type to replace",
-                      "已安全存储 · 输入以替换",
-                    )
-                : original?.keyed && key === ""
-                  ? t("Key will be removed on save", "保存后将移除密钥")
-                  : t("Optional for keyless endpoints", "无需验证的接口可留空")
-            }
+            aria-describedby="keyStatus"
             onChange={(e) => update({}, e.target.value || null)}
           />
         </label>
@@ -883,6 +919,28 @@ export function Connection({
           </button>
         )}
       </div>
+      <small id="keyStatus" role="status">
+        {key
+          ? original?.keyed
+            ? t("Saving replaces the stored key.", "保存后将替换已存储的密钥。")
+            : t("Saving stores this key securely.", "保存后将安全存储此密钥。")
+          : original?.keyed
+            ? key === ""
+              ? t("Saving removes the stored key.", "保存后将移除密钥。")
+              : changedUrl
+                ? t(
+                    "Endpoint changed. Enter a new key.",
+                    "地址已更改，请输入新密钥。",
+                  )
+                : t(
+                    "Key saved securely. Type a new key to replace it.",
+                    "密钥已安全存储。输入新密钥即可替换。",
+                  )
+            : t(
+                "Leave blank if this service needs no key.",
+                "服务无需密钥时可留空。",
+              )}
+      </small>
       <small>
         {speech
           ? t("Test sends a short sample clip.", "测试使用内置音频片段。")
@@ -890,7 +948,23 @@ export function Connection({
         {t("API usage may incur charges.", "可能产生 API 费用。")}
       </small>
       <PrivacyNotice kind={kind} />
-      {!speech && (
+      {speech ? (
+        <details className="modelAdvanced">
+          <summary>{t("Advanced settings", "高级设置")}</summary>
+          <Picker
+            label={labels.responseFormat}
+            showLabel
+            value={draft.format || "auto"}
+            onChange={(format) => update({ format })}
+            options={[
+              ["auto", t("Model default", "模型默认")],
+              ["verbose_json", `verbose_json · ${t("Timestamps", "时间戳")}`],
+              ["diarized_json", `diarized_json · ${t("Speakers", "说话人")}`],
+              ["text", "text"],
+            ]}
+          />
+        </details>
+      ) : (
         <details className="modelAdvanced">
           <summary>
             {t("Advanced settings", "高级设置")}
@@ -903,7 +977,7 @@ export function Connection({
           <div className="stack">
             <div className="row profileIdentity">
               <Picker<Config["context_window"]>
-                label={t("Context window (tokens)", "上下文窗口（令牌数）")}
+                label={labels.contextWindow}
                 title={
                   draft.context_window === "auto" && !draft.model_context_limit
                     ? t(
@@ -927,7 +1001,7 @@ export function Connection({
                 onChange={(context_window) => update({ context_window })}
               />
               <Picker
-                label={t("Max output tokens", "最大输出令牌数")}
+                label={labels.maxOutput}
                 title={
                   draft.max_output_tokens === null && !draft.model_output_limit
                     ? draft.protocol === "anthropic"
@@ -1036,7 +1110,7 @@ export function Connection({
             )}
 
             <Picker<Config["thinking_effort"]>
-              label={t("Thinking effort", "思考强度")}
+              label={labels.thinking}
               showLabel
               value={draft.thinking_effort}
               onChange={(thinking_effort) => update({ thinking_effort })}
@@ -1050,7 +1124,7 @@ export function Connection({
             <small>
               {t(
                 "Auto uses the model default for final replies and lower effort for internal steps like extraction and source selection when supported.",
-                "自动模式在最终回复时采用模型默认设置，在支持的服务端对提取、合并和来源选择等内部步骤自动降低思考强度。",
+                "自动模式在最终回复时采用模型默认设置，在支持的服务端对提取、合并和来源选择等内部步骤自动降低 Thinking effort。",
               )}
             </small>
           </div>

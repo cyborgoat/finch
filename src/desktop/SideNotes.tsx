@@ -176,7 +176,7 @@ export function SideField({
         <textarea
           autoFocus
           aria-label={t("Side note", "旁注")}
-          placeholder={t("Add a note…", "添加旁注…")}
+          placeholder={t("Note about this moment…", "记下这一刻的想法…")}
           rows={1}
           value={draft.body}
           onChange={(e) => change({ ...draft, body: e.target.value })}

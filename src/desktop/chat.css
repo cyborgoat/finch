@@ -352,7 +352,7 @@
   padding: 3px 6px;
 }
 .chatMeta span,
-.destination span {
+.chatProfile .plain span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -407,6 +407,9 @@
 .chatPrompt:focus-within {
   border-color: var(--accent);
 }
+.chatPrompt textarea:focus-visible {
+  box-shadow: none;
+}
 .chatPrompt textarea {
   padding: 0;
   font-size: var(--reading);
@@ -427,21 +430,59 @@
   gap: 6px;
   justify-content: center;
 }
-.chatTools > :first-child:not(.sourceScope) {
+.promptHint {
+  margin: 5px 3px 0;
+  font-size: 12px;
+}
+.chatTools .menu {
+  position: static;
+}
+.chatTools .popover {
+  top: auto;
+  bottom: calc(100% + 5px);
+  max-width: 100%;
+  max-height: 40vh;
+  overflow: auto;
+}
+.chatTools > .menu .popover {
+  left: 0;
+  right: auto;
+}
+.chatTools > .menu > .plain {
+  padding: 5px;
+}
+.chatTools .chatProfile {
+  margin-left: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.chatProfile .menu > .plain {
+  width: 100%;
+  padding: 3px 4px;
+  gap: 5px;
+  font-size: 12px;
+}
+.chatProfile .plain svg {
+  width: 14px;
+}
+.chatProfile .popover button {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chatProfile .popover button small {
+  padding: 0;
+}
+.chatProfile .popover button[aria-pressed="true"] {
+  color: var(--accent);
+}
+.chatProfile .popover button svg:last-child {
   margin-left: auto;
 }
-.chatTools .quickProfile {
-  max-width: 25%;
-}
-.chatTools .picker,
-.chatTools .destination {
-  padding: 3px 6px;
-  border: none;
-  box-shadow: none;
-  background: transparent;
-  color: var(--sub);
+.chatTools .setupModel {
+  margin-left: auto;
+  white-space: normal;
   font-size: 12px;
-  min-height: 28px;
 }
 .chatTools .send {
   flex-shrink: 0;
@@ -458,16 +499,6 @@
   padding: 18px;
 }
 @container (max-width: 620px) {
-  .chatTools {
-    flex-wrap: wrap;
-  }
-  .chatTools .destination {
-    flex: 1;
-    justify-content: flex-start;
-  }
-  .chatTools .send {
-    margin-left: auto;
-  }
   .composer {
     padding-bottom: 12px;
   }
@@ -698,9 +729,6 @@
   .chatBar .historyToggle {
     padding-inline: 6px;
   }
-  .chatTools .quickProfile {
-    max-width: 36%;
-  }
 }
 .chatTools .sourceScope {
   width: auto;
@@ -843,7 +871,12 @@
   vertical-align: baseline;
 }
 
+.contextBar .reviewContext {
+  max-height: none;
+}
 .contextBar select {
+  display: inline-block;
+  margin-bottom: 3px;
   font: inherit;
   width: auto;
   padding: 2px 4px;

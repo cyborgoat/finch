@@ -790,15 +790,21 @@ pub async fn process(
             let _ = handle.emit("job-progress", update);
         });
         let result = tokio::select! {biased; _=token.cancelled()=>Err("Cancelled".to_string()),output=run(&app,&r,&p,api.as_mut(),resume.unwrap_or(false),&kind,&track)=>output};
+        let db = app.state::<Store>();
+        // Close the cancellation window before accepting any result, including a recovery draft.
+        db.tasks.lock().unwrap().remove(&id);
         let cancelled = token.is_cancelled();
         // A dropped blocking inference future may still finish. Silence all late callbacks.
         token.cancel();
-        let db = app.state::<Store>();
-        db.tasks.lock().unwrap().remove(&id);
-        let warm = matches!(&result, Ok(Output::Text(t)) if !t.text.is_empty());
+        let warm = !cancelled && matches!(&result, Ok(Output::Text(t)) if !t.text.is_empty());
         let saved = db.change(&id, |record| {
             let job = record.job.as_mut().ok_or("Missing job")?;
             *job = track.snapshot();
+            if cancelled {
+                job.status = "cancelled".into();
+                job.recovery = None;
+                return Ok(());
+            }
             job.status = "completed".into();
             match result {
                 Ok(Output::Text(text)) => {
@@ -817,7 +823,7 @@ pub async fn process(
                     record.notes.insert(0, note)
                 }
                 Err(e) => {
-                    job.status = if cancelled { "cancelled" } else { "failed" }.into();
+                    job.status = "failed".into();
                     job.error = Some(e)
                 }
             }

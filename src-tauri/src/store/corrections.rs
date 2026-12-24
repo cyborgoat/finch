@@ -107,8 +107,7 @@ impl Store {
             };
             // The draft itself stays in Notes. Its old resume action is no longer valid.
             if r.job.as_ref().is_some_and(|j| {
-                matches!(j.status.as_str(), "failed" | "cancelled")
-                    && !matches!(j.kind.as_str(), "speech" | "speakers")
+                j.status == "failed" && !matches!(j.kind.as_str(), "speech" | "speakers")
             }) {
                 r.job = None;
             }

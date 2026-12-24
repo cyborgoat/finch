@@ -365,7 +365,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
         ? undefined
         : r.job.status === "completed"
           ? r.notes.find((n) => n.model && !previousIds.has(n.id))
-          : r.notes.find((n) => n.id === r.job?.recovery?.note_id)
+          : r.job.status === "failed"
+            ? r.notes.find((n) => n.id === r.job?.recovery?.note_id)
+            : undefined
     setPage(
       result ? { mode: "note", noteId: result.id } : { mode: "notes-grid" },
     )
@@ -699,6 +701,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const style = {
     "--sidebar": sidebar + "px",
   } as CSSProperties
+  const welcome =
+    !r && !list.error && !detail.error && !list.isLoading && !detail.isLoading
   const primary = (
     <button className="primary" onClick={() => openCapture("record")}>
       <b className="red" />
@@ -726,55 +730,57 @@ function Workspace({ prefs }: { prefs: Settings }) {
             <PanelLeft />
           </Icon>
         </header>
-        <div className="libTools">
-          <div className="row">
-            {primary}
-            {secondary}
-          </div>
-          <div className="search">
-            <Search />
-            <input
-              ref={field}
-              value={query}
-              onChange={(e) => search(e.target.value)}
-              aria-label={t("Search library", "搜索录音库")}
-              placeholder={t("Search library", "搜索录音库")}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") search("")
-              }}
-            />
-            {query ? (
-              <Icon label={t("Clear", "清除")} onClick={() => search("")}>
-                <X />
-              </Icon>
-            ) : (
-              <kbd>{mod}⇧F</kbd>
+        {!welcome && (
+          <div className="libTools">
+            <div className="row">
+              {primary}
+              {secondary}
+            </div>
+            <div className="search">
+              <Search />
+              <input
+                ref={field}
+                value={query}
+                onChange={(e) => search(e.target.value)}
+                aria-label={t("Search library", "搜索录音库")}
+                placeholder={t("Search library", "搜索录音库")}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") search("")
+                }}
+              />
+              {query ? (
+                <Icon label={t("Clear", "清除")} onClick={() => search("")}>
+                  <X />
+                </Icon>
+              ) : (
+                <kbd>{mod}⇧F</kbd>
+              )}
+            </div>
+            {(rows.length > 0 || filter !== "all") && (
+              <div className="libraryFilter">
+                <Picker
+                  label={t("Filter recordings", "筛选录音")}
+                  value={filter}
+                  onChange={setFilter}
+                  options={[
+                    ["all", t("All recordings", "全部录音")],
+                    ["transcript", t("With transcript", "已转写")],
+                    ["notes", t("With notes", "有笔记")],
+                    ["pending", t("Processing", "处理中")],
+                  ]}
+                />
+                <small>{visible.length}</small>
+              </div>
             )}
           </div>
-          {(rows.length > 0 || filter !== "all") && (
-            <div className="libraryFilter">
-              <Picker
-                label={t("Filter recordings", "筛选录音")}
-                value={filter}
-                onChange={setFilter}
-                options={[
-                  ["all", t("All recordings", "全部录音")],
-                  ["transcript", t("With transcript", "已转写")],
-                  ["notes", t("With notes", "有笔记")],
-                  ["pending", t("Processing", "处理中")],
-                ]}
-              />
-              <small>{visible.length}</small>
-            </div>
-          )}
-        </div>
+        )}
         <div className="entries">
           {matches.error && term && (
             <button className="link" onClick={() => void matches.refetch()}>
               {t("Retry content search", "重试内容搜索")}
             </button>
           )}
-          {!visible.length && (
+          {!welcome && !visible.length && (
             <small>
               {query && (matches.isFetching || term !== query.trim())
                 ? t("Searching…", "搜索中…")
@@ -818,8 +824,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
                       )}
                       {row.job?.status === "failed" ? (
                         <em className="danger">{t("Failed", "失败")}</em>
-                      ) : row.job?.status === "cancelled" ? (
-                        t("Stopped", "已停止")
                       ) : row.ready ? (
                         <span>· {t("Transcribed", "已转写")}</span>
                       ) : (
@@ -875,19 +879,23 @@ function Workspace({ prefs }: { prefs: Settings }) {
               >
                 <Settings2 />
               </Icon>
-              <Icon
-                label={t("Record", "录音")}
-                onClick={() => openCapture("record")}
-              >
-                <Mic />
-              </Icon>
-              <Icon
-                label={t("Import", "导入")}
-                disabled={recording}
-                onClick={() => openCapture("import")}
-              >
-                <FileUp />
-              </Icon>
+              {!welcome && (
+                <>
+                  <Icon
+                    label={t("Record", "录音")}
+                    onClick={() => openCapture("record")}
+                  >
+                    <Mic />
+                  </Icon>
+                  <Icon
+                    label={t("Import", "导入")}
+                    disabled={recording}
+                    onClick={() => openCapture("import")}
+                  >
+                    <FileUp />
+                  </Icon>
+                </>
+              )}
             </>
           )}
           {r ? (
@@ -1030,9 +1038,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
             style={{ "--chat-size": dock.width + "px" } as CSSProperties}
           >
             <div className="workContent" inert={dock.full && dock.open}>
-              {(running ||
-                job?.status === "failed" ||
-                job?.status === "cancelled") && (
+              {(running || job?.status === "failed") && (
                 <div className="job">
                   {running ? (
                     <>
@@ -1052,9 +1058,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                           job.error ? providerMessage(job.error, t) : undefined
                         }
                       >
-                        {job.status === "cancelled"
-                          ? t("Cancelled", "已取消")
-                          : job.error && providerMessage(job.error, t)}
+                        {job.error && providerMessage(job.error, t)}
                         {recovery &&
                           !recovery.coverage?.condensed &&
                           t(

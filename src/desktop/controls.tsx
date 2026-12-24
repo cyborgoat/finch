@@ -203,10 +203,12 @@ export function Modal({
 export function Menu({
   label,
   icon,
+  triggerClass = "plain",
   children,
 }: {
   label: string
   icon: ReactNode
+  triggerClass?: string
   children: ReactNode
 }) {
   const [open, set] = useState(false)
@@ -263,7 +265,8 @@ export function Menu({
     >
       <button
         ref={trigger}
-        className="plain"
+        type="button"
+        className={triggerClass}
         title={label}
         aria-label={label}
         aria-expanded={open}

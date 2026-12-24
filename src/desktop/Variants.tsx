@@ -1,3 +1,4 @@
+import { labels } from "./labels"
 import { useState, useEffect, useRef } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { call, useText, type RecordingData } from "./api"
@@ -52,12 +53,13 @@ export function Variants({
   }, [value])
   const locked = !!decisions.batch || editor.saving || stale
   return (
-    <Modal title={t("Find variants", "查找变体")} close={close} wide>
+    <Modal title={labels.findVariants} close={close} wide>
       <div className="variantSearch">
         <label>
           {t("Preferred spelling", "正确拼写")}
           <input
             ref={input}
+            placeholder={t("e.g. MAAP", "例如，MAAP")}
             maxLength={100}
             disabled={locked}
             value={value}
@@ -108,7 +110,7 @@ export function Variants({
           <small>
             {t(
               "Transcript changed. Reopen Find variants.",
-              "转写已更改，请重新查找变体。",
+              "转写已更改，请重新打开 Find variants。",
             )}
           </small>
         ) : !value.trim() ? (

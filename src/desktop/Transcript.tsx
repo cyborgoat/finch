@@ -23,7 +23,6 @@ import {
   X,
   Feather,
   SpellCheck,
-  MessageCircle,
   History,
   Settings2,
   UsersRound,
@@ -425,13 +424,21 @@ export function Transcript({
   return (
     <section className="transcript">
       <header>
-        <h2>
-          {partial
-            ? t("Live preview", "实时预览")
-            : t("Transcript", "转写文本")}{" "}
-          {!partial && language && <small>{language}</small>}
-        </h2>
+        {partial && <h2>{t("Live preview", "实时预览")}</h2>}
+        {editable && !editing && !side.draft && (
+          <div className="reviewActions">
+            <button onClick={summary}>
+              <Feather />
+              {t("Generate summary", "生成摘要")}
+            </button>
+            <button onClick={() => ask({ id: r.id, proofread: true })}>
+              <SpellCheck />
+              {t("Check spelling", "检查拼写")}
+            </button>
+          </div>
+        )}
         <div className="row">
+          {!partial && language && <small>{language}</small>}
           {!partial && r.side_notes.length > 0 && (
             <button
               className={"plain" + (annotated ? " active" : "")}
@@ -493,32 +500,16 @@ export function Transcript({
         />
       )}
       {editable && !editing && !side.draft && (
-        <>
-          <TranscriptSelection
-            panel={panel}
-            record={r}
-            ask={ask}
-            edit={startEdit}
-            variants={(before) =>
-              corrections.setVariants({ id: r.id, before, preferred: before })
-            }
-            annotate={editRow}
-          />
-          <div className="reviewActions">
-            <button onClick={summary}>
-              <Feather />
-              {t("Generate summary", "生成摘要")}
-            </button>
-            <button onClick={() => ask({ id: r.id, proofread: true })}>
-              <SpellCheck />
-              {t("Check spelling", "检查拼写")}
-            </button>
-            <button onClick={() => ask({ id: r.id })}>
-              <MessageCircle />
-              {t("Ask Finch", "问 Finch")}
-            </button>
-          </div>
-        </>
+        <TranscriptSelection
+          panel={panel}
+          record={r}
+          ask={ask}
+          edit={startEdit}
+          variants={(before) =>
+            corrections.setVariants({ id: r.id, before, preferred: before })
+          }
+          annotate={editRow}
+        />
       )}
       {!busy && warning && (
         <small className="danger transportWarning">{warning}</small>

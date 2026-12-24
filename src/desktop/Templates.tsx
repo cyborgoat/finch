@@ -186,7 +186,10 @@ export function Templates({
                   id="templatePrompt"
                   disabled={busy}
                   value={draft.body}
-                  placeholder={example}
+                  placeholder={t(
+                    "e.g. List decisions and next steps by owner.",
+                    "例如，按负责人列出决定和下一步行动。",
+                  )}
                   onChange={(e) => edit({ ...draft, body: e.target.value })}
                 />
               </div>

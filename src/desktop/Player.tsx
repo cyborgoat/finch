@@ -438,14 +438,14 @@ export function EditAudio({
         )}
         <footer>
           <button disabled={busy} onClick={() => void submit(true)}>
-            {t("Replace", "替换")}
+            {t("Replace original", "替换原录音")}
           </button>
           <button
             disabled={busy}
             className="primary"
             onClick={() => void submit(false)}
           >
-            {t("Save as new", "另存为新录音")}
+            {t("Save a copy", "另存为副本")}
           </button>
         </footer>
       </div>

@@ -132,19 +132,19 @@ export function Preferences({
       "speech",
       t("Speech models", "语音模型"),
       AudioLines,
-      "asr transcription processing fast precise response format api key profile certificate tls url 语音识别 转写 快速 精准 证书 密钥 接口 配置",
+      "asr transcription processing fast precise response format base url model id api key profile certificate tls 接口地址 模型 ID API 密钥 语音识别 转写 快速 精准 响应格式 证书 密钥 接口 配置",
     ],
     [
       "llm",
       t("Language models", "语言模型"),
       MessagesSquare,
-      "llm chat model advanced thinking effort reasoning 高级设置 思考强度 推理 context window 32k 64k 128k 256k 32768 65536 131072 262144 max output tokens generation limit anthropic openai api key profile certificate tls url 对话 大语言模型 上下文窗口 最大输出令牌数 证书 密钥 接口 配置",
+      "llm chat model api format API 格式 advanced thinking effort reasoning 高级设置 思考强度 推理 context window 32k 64k 128k 256k 32768 65536 131072 262144 max output tokens generation limit anthropic openai base url model id api key profile certificate tls 接口地址 模型 ID API 密钥 对话 大语言模型 上下文窗口 最大输出令牌数 证书 密钥 接口 配置",
     ],
     [
       "vocabulary",
       t("Vocabulary", "词汇表"),
       BookOpen,
-      "dictionary spelling names mishearings corrections transcript 词典 拼写 更正 转写 术语",
+      "dictionary spelling names mishearings corrections transcript find variants quick check full ai review 词典 拼写 更正 转写 术语 查找变体 快速检查 完整 AI 检查",
     ],
     [
       "speakers",
@@ -352,7 +352,7 @@ export function Preferences({
                   <p>
                     {t(
                       "Recordings, notes and chats are stored on this computer. API keys are kept in your system credential store.",
-                      "录音、笔记和对话存储在本机，API 密钥保存在系统凭据库中。",
+                      "录音、笔记和对话存储在本机，API key 保存在系统凭据库中。",
                     )}
                   </p>
                 </>

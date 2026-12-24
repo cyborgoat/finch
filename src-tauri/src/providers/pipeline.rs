@@ -520,6 +520,38 @@ mod tests {
         r
     }
     #[test]
+    fn cancelled_transcription_discards_chunks_and_keeps_saved_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        let r = recording(&db, Path::new("check.wav"));
+        db.change(&r.id, |record| {
+            record.transcript.text = "Saved transcript".into();
+            Ok(())
+        })
+        .unwrap();
+        db.save_chunk(
+            &r.id,
+            0,
+            "part",
+            &CachedChunk {
+                fragment: Transcript::default(),
+                words: false,
+                padded: false,
+            },
+        )
+        .unwrap();
+        db.change(&r.id, |record| {
+            record.job.as_mut().unwrap().status = "cancelled".into();
+            Ok(())
+        })
+        .unwrap();
+        drop(db);
+        let db = Store::open(dir.path().into()).unwrap();
+        assert!(db.chunk(&r.id, 0, "part").unwrap().is_none());
+        assert_eq!(db.get(&r.id).unwrap().transcript.text, "Saved transcript");
+    }
+
+    #[test]
     fn spans_are_contiguous_and_end_at_the_original_sample() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("audio.wav");

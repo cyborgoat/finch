@@ -104,8 +104,8 @@ export function Vocabulary({
   const [query, search] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, showError] = useState("")
-  const termLabel = t("Preferred spelling", "首选拼写")
-  const variantsLabel = t("Common mishearings", "常见误识别")
+  const termLabel = t("Preferred spelling", "正确拼写")
+  const variantsLabel = t("Other spellings in transcripts", "转写中出现的写法")
   const addLabel = t("Add term", "添加词条")
   const searchLabel = t("Search vocabulary", "搜索词汇表")
   const filtered = entries.filter((entry) =>
@@ -206,7 +206,7 @@ export function Vocabulary({
               autoFocus
               value={draft.term}
               readOnly={busy}
-              placeholder="MAAP"
+              placeholder={t("e.g. MAAP", "例如，MAAP")}
               onChange={(e) => edit({ ...draft, term: e.target.value })}
             />
           </label>
@@ -216,7 +216,7 @@ export function Vocabulary({
               rows={4}
               readOnly={busy}
               value={draft.variants}
-              placeholder={"map\nem ay"}
+              placeholder={"map\nM A A P"}
               onChange={(e) => edit({ ...draft, variants: e.target.value })}
             />
           </label>
@@ -239,16 +239,18 @@ export function Vocabulary({
       ) : (
         <>
           <div className="row">
-            <div className="search">
-              <Search />
-              <input
-                type="search"
-                aria-label={searchLabel}
-                placeholder={searchLabel}
-                value={query}
-                onChange={(e) => search(e.target.value)}
-              />
-            </div>
+            {entries.length > 0 && (
+              <div className="search">
+                <Search />
+                <input
+                  type="search"
+                  aria-label={searchLabel}
+                  placeholder={searchLabel}
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+              </div>
+            )}
             <button className="primary" disabled={busy} onClick={() => start()}>
               <Plus />
               {addLabel}

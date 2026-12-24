@@ -51,7 +51,7 @@ pub(super) fn validate_recovery(
     let recovery = r
         .job
         .as_ref()
-        .filter(|job| job.kind == kind && matches!(job.status.as_str(), "failed" | "cancelled"))
+        .filter(|job| job.kind == kind && job.status == "failed")
         .and_then(|job| job.recovery.as_ref())
         .filter(|entry| entry.note_id == id)
         .ok_or(STALE)?;

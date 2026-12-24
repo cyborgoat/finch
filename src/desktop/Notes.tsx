@@ -12,6 +12,7 @@ import {
 import type { MDXEditorMethods } from "@mdxeditor/editor"
 import type { Assistant } from "./Assistant"
 import {
+  ChevronDown,
   Plus,
   NotebookPen,
   Trash2,
@@ -39,7 +40,7 @@ import {
   report,
   refreshLibrary,
 } from "./api"
-import { Menu, Modal } from "./controls"
+import { Menu } from "./controls"
 import { lazyPanel } from "./RecordingPanel"
 
 function LoadingNote() {
@@ -188,7 +189,7 @@ export function Notes({
   backToChat: () => void
 }) {
   const t = useText()
-  const [dialog, setDialog] = useState<"new" | "templates">()
+  const [templatesOpen, setTemplatesOpen] = useState(false)
   const titleInput = useRef<HTMLInputElement>(null)
   const { draft, change, saving, failed } = editor
   // Keep the editing instance mounted during preview so undo history stays intact.
@@ -500,115 +501,16 @@ export function Notes({
 
   const generating =
     busy && r.job?.kind !== "speech" && r.job?.kind !== "speakers"
-  const closeDialog = () => setDialog(undefined)
+  const closeDialog = () => setTemplatesOpen(false)
   function generateNote(kind: string) {
     closeDialog()
     return generate(kind)
   }
-  const summary = !!r.transcript.text && (
-    <button
-      disabled={busy}
-      onClick={() => void generateNote("meeting_summary")}
-    >
-      <Feather />
-      {t("Generate summary", "生成摘要")}
-    </button>
-  )
-  const newNote = (
-    <button
-      className="primary"
-      aria-haspopup="dialog"
-      onClick={() => setDialog("new")}
-    >
-      <Plus />
-      {t("New note", "新建笔记")}
-    </button>
-  )
+  const warning = llm && connectionWarning(llm, t)
+  const noteLabel = t("New note", "新建笔记")
   return (
     <section className="notes">
-      {dialog === "new" && (
-        <Modal title={t("New note", "新建笔记")} close={closeDialog}>
-          <div className="stack noteChoices">
-            <button onClick={() => setDialog("templates")}>
-              <LayoutTemplate />
-              <span>
-                {t("Choose a template", "选择模板")}
-                <small>
-                  {t(
-                    "Pick or create a template to guide the AI.",
-                    "选择或创建模板，让 AI 按你的要求生成笔记。",
-                  )}
-                </small>
-              </span>
-            </button>
-            {r.transcript.text ? (
-              <button
-                disabled={busy}
-                onClick={() => void generateNote("meeting_summary")}
-              >
-                <Feather />
-                <span>
-                  {llm
-                    ? t("Generate AI summary", "生成 AI 摘要")
-                    : t("Set up language model", "配置语言模型")}
-                  <small>
-                    {busy
-                      ? t(
-                          "Wait for the current job to finish.",
-                          "请等待当前任务完成。",
-                        )
-                      : t(
-                          "Summarize the transcript using your note settings.",
-                          "按你的笔记设置生成转写摘要。",
-                        )}
-                  </small>
-                  {llm && connectionWarning(llm, t) && (
-                    <small className="danger">
-                      {connectionWarning(llm, t)}
-                    </small>
-                  )}
-                </span>
-              </button>
-            ) : (
-              <button
-                disabled={busy}
-                onClick={() => {
-                  closeDialog()
-                  transcribe()
-                }}
-              >
-                <AudioLines />
-                <span>
-                  {activeProfile(prefs.speech)
-                    ? t("Transcribe", "转写")
-                    : t("Set up speech model", "配置语音识别模型")}
-                  <small>
-                    {t(
-                      "AI notes need a transcript first.",
-                      "生成 AI 笔记需要先转写录音。",
-                    )}
-                  </small>
-                </span>
-              </button>
-            )}
-            <button
-              onClick={() => {
-                closeDialog()
-                void navigate(blankNotePage(r, untitled)).catch(report)
-              }}
-            >
-              <FileText />
-              <span>
-                {t("Write a blank note", "写空白笔记")}
-                <small>
-                  {t("Start writing without AI.", "手动记录，无需 AI。")}
-                </small>
-              </span>
-            </button>
-          </div>
-        </Modal>
-      )}
-      {dialog === "templates" && (
+      {templatesOpen && (
         <Templates
           prefs={prefs}
           close={closeDialog}
@@ -633,12 +535,62 @@ export function Notes({
             <span className="noteCount">{r.notes.length}</span>
           )}
         </h2>
-        {r.notes.length > 0 && (
-          <div className="noteActions">
-            {summary}
-            {newNote}
-          </div>
-        )}
+        <Menu
+          label={noteLabel}
+          triggerClass="primary"
+          icon={
+            <>
+              <Plus />
+              {noteLabel}
+              <ChevronDown />
+            </>
+          }
+        >
+          <button
+            onClick={() =>
+              void navigate(blankNotePage(r, untitled)).catch(report)
+            }
+          >
+            <FileText />
+            {t("Blank note", "空白笔记")}
+          </button>
+          {r.transcript.text ? (
+            <button
+              disabled={busy}
+              onClick={() => void generateNote("meeting_summary")}
+            >
+              <Feather />
+              <span>
+                {t("Generate summary", "生成摘要")}
+                {!llm && (
+                  <small>{t("Set up language model", "先配置语言模型")}</small>
+                )}
+              </span>
+            </button>
+          ) : (
+            <button disabled={busy} onClick={transcribe}>
+              <AudioLines />
+              <span>
+                {activeProfile(prefs.speech)
+                  ? t("Transcribe first", "先转写录音")
+                  : t("Set up speech model", "配置语音模型")}
+                <small>
+                  {t("Required for a summary", "生成摘要前需完成转写")}
+                </small>
+              </span>
+            </button>
+          )}
+          <button onClick={() => setTemplatesOpen(true)}>
+            <LayoutTemplate />
+            {t("Choose a template", "选择模板")}
+          </button>
+          {busy && (
+            <small>
+              {t("Wait for the current job to finish.", "请等待当前任务完成。")}
+            </small>
+          )}
+          {warning && <small className="danger">{warning}</small>}
+        </Menu>
       </header>
       {r.notes.length ? (
         <div className="noteGrid">
@@ -679,10 +631,6 @@ export function Notes({
                   )}
             </p>
           )}
-          <div className="noteActions">
-            {summary}
-            {newNote}
-          </div>
         </div>
       )}
     </section>

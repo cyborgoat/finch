@@ -1,3 +1,4 @@
+import { labels } from "./labels"
 import { useState } from "react"
 import { createPortal } from "react-dom"
 import { CircleQuestionMark } from "lucide-react"
@@ -116,33 +117,33 @@ export function ModelGuide({
                   {speech
                     ? t(
                         "Ask your server administrator for the base URL, model ID and any required key. The server must accept multipart WAV uploads at the transcription endpoint.",
-                        "向服务管理员获取接口地址、模型 ID 和所需密钥。转写接口须支持以 multipart 表单上传 WAV 文件。",
+                        "向服务管理员获取 Base URL、Model ID 和所需密钥。转写接口须支持以 multipart 表单上传 WAV 文件。",
                       )
                     : t(
                         "Use the base URL, model ID and key from your server administrator. For the default format, the server must support OpenAI Chat Completions with streaming.",
-                        "请向服务管理员获取接口地址、模型 ID 和密钥。默认格式要求服务支持 OpenAI Chat Completions 流式输出。",
+                        "请向服务管理员获取 Base URL、Model ID 和密钥。默认格式要求服务支持 OpenAI Chat Completions 流式输出。",
                       )}
                 </p>
               ) : (
                 <p>
                   {t(
                     `Create an API key with ${example.name}. Check which models your account can access and review pricing before testing.`,
-                    `在 ${example.name} 创建 API 密钥。测试前请确认账户可用的模型和费用。`,
+                    `在 ${example.name} 创建 API key。测试前请确认账户可用的模型和费用。`,
                   )}
                 </p>
               )}
               <dl>
-                <dt>{t("Base URL", "接口地址")}</dt>
+                <dt>{labels.baseUrl}</dt>
                 <dd>
                   {example?.url ??
-                    t("Your server’s API base URL", "服务提供的 API 基础地址")}
+                    t("Your server’s API base URL", "服务提供的 Base URL")}
                 </dd>
-                <dt>{t("Model ID", "模型 ID")}</dt>
+                <dt>{labels.modelId}</dt>
                 <dd>
                   {example?.model ||
-                    t("Exact ID from your provider", "服务提供的完整模型 ID")}
+                    t("Exact ID from your provider", "服务提供的完整 Model ID")}
                 </dd>
-                <dt>{t("API key", "API 密钥")}</dt>
+                <dt>{labels.apiKey}</dt>
                 <dd>
                   {local
                     ? t("Leave blank", "留空")
@@ -150,11 +151,7 @@ export function ModelGuide({
                       ? t("If required by your server", "按服务要求填写")
                       : t("Your provider’s key", "服务商提供的密钥")}
                 </dd>
-                <dt>
-                  {speech
-                    ? t("Response format", "响应格式")
-                    : t("API format", "API 格式")}
-                </dt>
+                <dt>{speech ? labels.responseFormat : labels.apiFormat}</dt>
                 <dd>
                   {speech
                     ? t("Model default", "模型默认")
@@ -166,7 +163,7 @@ export function ModelGuide({
               <p>
                 {t(
                   `Finch adds ${route} to the base URL. `,
-                  `Finch 会自动在接口地址后添加 ${route}。`,
+                  `Finch 会自动在 Base URL 后添加 ${route}。`,
                 )}
                 {local &&
                   t(
@@ -176,7 +173,7 @@ export function ModelGuide({
                 {anthropic &&
                   t(
                     "Select Anthropic Messages under API format. ",
-                    "在「API 格式」中选择 Anthropic Messages。",
+                    "在「API format」中选择 Anthropic Messages。",
                   )}
                 {t(
                   "Give the profile a unique name, test the connection, then save it.",

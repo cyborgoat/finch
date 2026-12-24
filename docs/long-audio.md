@@ -30,7 +30,7 @@ Choose **Fast** for an early preview. Finch looks for sustained pauses in the la
 
 Finch permits one active job per recording. Transcription shares four remote request slots and one loopback slot with Chat and note generation across recordings. For transcription, Finch retries connection failures and HTTP 429, 500, 502, 503 and 504 responses up to twice. Rate limiting reduces concurrency for that job. A numeric `Retry-After` longer than 60 seconds ends the attempt.
 
-**Cancel** stops new uploads. The provider may still bill received requests, and a native speaker pass already in progress may finish locally. After an interruption or failure, start transcription again with the same profile to reuse matching completed parts. Finch checks the audio, profile ID, model, endpoint, format, mode, transcript language, local labeling and part boundaries. Changing these can require new requests.
+**Cancel** stops new uploads and discards partial transcription results. Starting again sends the audio from the beginning. Previously saved transcripts and notes stay intact. The provider may still bill received requests, and a native speaker pass already in progress may finish locally. After an interruption or failure, start transcription again with the same profile to reuse matching completed parts. Finch checks the audio, profile ID, model, endpoint, format, mode, transcript language, local labeling and part boundaries. Changing these can require new requests.
 
 A successful transcription clears partial results. Transcribing again after success sends audio again, even if Finch can reuse local speaker analysis. Replacing the audio or deleting the recording clears both caches.
 
@@ -42,7 +42,8 @@ Choose **Generate note** after transcription finishes. Short transcripts can fit
 
 Remote models can process up to four batches at once during review and consolidation. Loopback models process one at a time. The progress count includes all completed batches, even if an earlier batch is still running.
 
-- **Resume generation** reuses completed steps after a cancellation, interruption or failure. Generating the same template also checks for matching work. Keep the transcript, model profile and template unchanged to reuse it.
+- **Cancel** discards the current generation’s saved steps. Starting it again runs a fresh review.
+- **Resume generation** reuses completed steps after an interruption or failure. Generating the same template also checks for matching work. Keep the transcript, model profile and template unchanged to reuse it.
 - **Retry final summary** or **Retry final note** resumes writing from saved findings. A recovery draft remains available in Notes if the final writing stage failed after a multi-batch review.
 - Finch checks the space available for each request. When the gateway rejects the input size, reasoning uses up the reply, or an answer is cut off, Finch splits or shortens the affected material and continues. Each original batch and the final writing step allow up to four additional requests for recovery. A plain empty answer can trigger one streaming retry per job.
 - **Reduced coverage** means Finch selected transcript excerpts locally for some passages. These may remain in the original language. Review the transcript for exact wording and attribution.

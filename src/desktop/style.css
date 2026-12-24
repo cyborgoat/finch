@@ -345,7 +345,7 @@ button.plain,
 .icon,
 button.link,
 .prefs,
-.menu button,
+.menu :where(button:not(.primary)),
 .speaker,
 .stamp,
 .preferences > nav button,
@@ -482,7 +482,6 @@ main {
   padding: 0;
 }
 .libraryFilter,
-.noteActions,
 .reviewActions,
 .resumeAction,
 .selectionTools {
@@ -554,7 +553,9 @@ main {
   box-shadow: 0 0 0 1px var(--panel);
   pointer-events: none;
 }
-.reviewActions,
+.reviewActions {
+  flex-wrap: wrap;
+}
 .resumeAction {
   margin: 0 24px 10px;
   flex-wrap: wrap;
@@ -593,6 +594,13 @@ main {
   border: 1px solid var(--line);
   box-shadow: var(--popup-shadow);
 }
+.selectionTools .popover {
+  text-align: left;
+}
+.selectionTools.openUp .popover {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
 .selectionTools button {
   border: none;
   background: transparent;
@@ -630,19 +638,10 @@ main {
 }
 @container (width < 580px) {
   .reviewActions {
-    margin-inline: 12px;
     gap: 4px;
   }
   .reviewActions button {
     padding: 3px 6px;
-  }
-  .notes > header:has(.noteActions) {
-    flex-wrap: wrap;
-    height: auto;
-    padding-block: 8px;
-  }
-  .noteActions {
-    flex-wrap: wrap;
   }
 }
 .entries {
@@ -1127,6 +1126,12 @@ main {
   height: 60px;
   padding-inline: var(--gutter);
 }
+.notes > header .popover button {
+  text-align: left;
+}
+.notes > header .popover button small {
+  padding: 0;
+}
 .notes > header h2 {
   display: flex;
   align-items: center;
@@ -1228,23 +1233,8 @@ main {
   margin-bottom: 8px;
   font-size: 14px;
 }
-.emptyNotes > button {
+.emptyNotes > :last-child {
   margin-bottom: auto;
-}
-.noteChoices button {
-  justify-content: flex-start;
-  text-align: left;
-  white-space: normal;
-  padding: 14px 16px;
-  gap: 14px;
-}
-.noteChoices button > svg.lucide {
-  color: var(--accent);
-  width: 20px;
-  height: 20px;
-}
-.noteChoices small {
-  margin-top: 3px;
 }
 .notes > .documentBar {
   height: 44px;
@@ -2065,6 +2055,7 @@ dialog:has(> .preferences) {
 }
 .profileManager,
 .connection,
+.chatProfile,
 .quickProfile {
   min-inline-size: 0;
   margin: 0;
@@ -3238,6 +3229,7 @@ dialog > .folderDecision {
   gap: 4px;
 }
 .transcript > header .row {
+  margin-left: auto;
   gap: 3px;
   flex-wrap: wrap;
 }

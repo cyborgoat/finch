@@ -600,6 +600,9 @@ impl Store {
         let tx = db.transaction().map_err(err)?;
         let mut r = Self::read(&tx, id)?;
         let running = r.busy();
+        // Older releases kept checkpoints after cancellation. Discard them before
+        // another job can replace the marker and silently reuse the old work.
+        let prior_cancel = r.job.take_if(|j| j.status == "cancelled");
         let old_audio = r.audio.file.clone();
         let correction = r.transcript.correction.clone();
         let previous = r
@@ -609,6 +612,20 @@ impl Store {
             .map(|n| n.id.clone())
             .collect::<Vec<_>>();
         edit(&mut r)?;
+        if let Some(job) = prior_cancel
+            .as_ref()
+            .or_else(|| r.job.as_ref().filter(|j| j.status == "cancelled"))
+        {
+            match job.kind.as_str() {
+                "speech" => tx.execute("DELETE FROM chunks WHERE recording=?", [id]),
+                "speakers" => Ok(0),
+                _ => tx.execute(
+                    "DELETE FROM note_runs WHERE recording=? AND kind=?",
+                    params![id, job.kind],
+                ),
+            }
+            .map_err(err)?;
+        }
         for removed in previous
             .iter()
             .filter(|key| !r.notes.iter().any(|n| n.id == **key))

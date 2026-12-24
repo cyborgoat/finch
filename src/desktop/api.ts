@@ -424,7 +424,7 @@ export function httpWarning(base: string, t: ReturnType<typeof useText>) {
     return ""
   return t(
     `HTTP sends your data and any API key to ${url.host} without encryption. Use HTTP only on a trusted network.`,
-    `HTTP 会将数据和 API 密钥以明文发送至 ${url.host}。请仅在可信网络上继续。`,
+    `HTTP 会将数据和 API key 以明文发送至 ${url.host}。请仅在可信网络上继续。`,
   )
 }
 export function connectionWarning(
@@ -529,19 +529,19 @@ export function providerMessage(
   )
     return t(
       "Couldn’t read the reply stream. Check the profile’s API format and streaming support.",
-      "无法读取回答数据流。请检查模型配置的 API 格式和流式输出支持。",
+      "无法读取回答数据流。请检查模型配置的 API format 和流式输出支持。",
     )
   if (
     message === "The input and reply budget exceed the selected context window."
   )
     return t(
       "The recording and reply need more context. In Settings → Language models, choose a larger supported context window or lower Max output tokens.",
-      "录音内容和回复所需的令牌超出上下文窗口。请在设置 → 语言模型中选择模型支持的更大上下文窗口，或降低最大输出令牌数。",
+      "录音内容和回复所需的令牌超出上下文窗口。请在设置 → 语言模型中选择更大的 Context window（须在模型支持范围内），或降低 Max output tokens。",
     )
   if (message === "Reply reached the model output limit.")
     return t(
       "Reply reached the model output limit. Check Max output tokens in Settings → Language models, or ask for a shorter reply.",
-      "回答已达到模型输出上限。请在设置 → 语言模型中检查最大输出令牌数，或要求模型简短回答。",
+      "回答已达到模型输出上限。请在设置 → 语言模型中检查 Max output tokens，或要求模型简短回答。",
     )
   if (
     message ===
@@ -549,7 +549,7 @@ export function providerMessage(
   )
     return t(
       "Output limit reached before any answer because reasoning used the allowance. Increase Max output tokens or lower Thinking effort in Settings → Language models.",
-      "推理消耗了全部输出令牌，模型未能生成正文。请在设置 → 语言模型中提高最大输出令牌数或降低思考强度。",
+      "推理消耗了全部输出令牌，模型未能生成正文。请在设置 → 语言模型中提高 Max output tokens 或降低 Thinking effort。",
     )
   const translations: Record<string, string> = {
     "TLS certificate issuer is not trusted.": "不信任此 TLS 证书的签发机构。",
@@ -570,7 +570,7 @@ export function providerMessage(
     "Provider unavailable. Check the gateway status and resume later.":
       "服务不可用，请检查网关状态，稍后继续生成。",
     "Check model ID, token parameters and gateway compatibility.":
-      "请检查模型 ID、令牌参数及网关兼容性。",
+      "请检查 Model ID、令牌参数及网关兼容性。",
     " The automatic retry was already used.": " 已用完本次任务的自动重试机会。",
     " Retry also returned no answer.": " 重试后仍未收到正文。",
     "The compact response also ran out of space or was empty. Increase the output limit or reduce reasoning effort.":
@@ -588,17 +588,17 @@ export function providerMessage(
     "DNS lookup failed. Check the server name and DNS settings.":
       "DNS 查询失败。请检查服务器名称和 DNS 设置。",
     "Enter a profile name.": "请输入配置名称。",
-    "Enter a model ID.": "请输入模型 ID。",
+    "Enter a model ID.": "请输入 Model ID。",
     "Choose a different profile name.": "该配置名称已存在，请换一个名称。",
     "Enter a base URL starting with https:// or http://.":
-      "请输入以 https:// 或 http:// 开头的接口地址。",
+      "请输入以 https:// 或 http:// 开头的 Base URL。",
     "The transcript changed. Review the current text and try again.":
       "转写已更改，请核对当前内容后重试。",
     "Enter transcript text.": "请输入转写文本。",
     "This segment is too long for the model. Edit it directly in Transcript.":
       "此片段超出模型可处理的长度，请直接在转写中编辑。",
     "Enter a base URL without credentials or query parameters.":
-      "接口地址不能包含登录信息、查询参数或片段。",
+      "Base URL 不能包含登录信息、查询参数或片段。",
   }
   return t(message, translations[message] ?? message)
 }

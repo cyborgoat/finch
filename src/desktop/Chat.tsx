@@ -1,3 +1,4 @@
+import { labels } from "./labels"
 import type { Assistant } from "./Assistant"
 import { CorrectionReview } from "./CorrectionReview"
 import { ChangeReview } from "./ChangeReview"
@@ -26,7 +27,9 @@ import {
   MessageCircle,
   RotateCcw,
   Square,
-  ShieldAlert,
+  Plus,
+  SpellCheck,
+  StickyNote,
 } from "lucide-react"
 import {
   MarkdownContent,
@@ -50,7 +53,6 @@ import { useChats } from "./chatSession"
 import {
   activeProfile,
   clock,
-  connectionWarning,
   providerMessage,
   report,
   useText,
@@ -61,7 +63,7 @@ import {
   type ChatTurn,
 } from "./api"
 import { ChatWorkspace } from "./ChatWorkspace"
-import { Icon } from "./controls"
+import { Icon, Menu } from "./controls"
 import { QuickProfile } from "./Profiles"
 import "./chat.css"
 
@@ -387,9 +389,7 @@ export default function Chat({
   const t = useText()
   const chat = useChats(r.id, updated)
   const input = useRef<HTMLTextAreaElement>(null)
-  const destination = activeProfile(prefs.llm)
-  const profile = destination?.profile
-  const warning = profile && connectionWarning(profile, t)
+  const profile = activeProfile(prefs.llm)?.profile
   const speech = activeProfile(prefs.speech)
   const noteCount = r.notes.filter((note) => note.body.trim()).length
   const transcript = !!r.transcript.text.trim()
@@ -490,7 +490,7 @@ export default function Chat({
     row !== undefined
   function attach(next: Intent) {
     chat.edit({ intent: next })
-    input.current?.focus()
+    requestAnimationFrame(() => input.current?.focus())
   }
   const contextLabel =
     row !== undefined
@@ -499,14 +499,16 @@ export default function Chat({
       : intent?.selection
         ? t("Selected text", "选中文本")
         : intent?.proofread
-          ? t("Correct transcript", "更正转写")
+          ? t("Check spelling", "检查拼写")
           : intent?.recap
-            ? t("Cited recap", "引用回顾")
-            : intent?.note
-              ? t("Current note including draft", "当前笔记及草稿")
-              : undefined
+            ? t("Recap side notes", "回顾旁注")
+            : intent?.newNote
+              ? t("Draft a note", "起草笔记")
+              : intent?.note
+                ? t("Current note including draft", "当前笔记及草稿")
+                : undefined
   const scopes: Partial<Record<ChatScope, string>> = {
-    all: t("Sources", "来源"),
+    all: t("All sources", "全部来源"),
   }
   if (transcript && hasNotes && !intent?.note && row === undefined) {
     if (!intent?.recap) scopes.transcript = t("Transcript only", "仅转写")
@@ -622,7 +624,7 @@ export default function Chat({
             ]
           : [
               {
-                label: t("Summarize", "总结"),
+                label: t("Summarize in Chat", "在对话中总结"),
                 text: t("Summarize the meeting.", "总结会议。"),
               },
               {
@@ -632,26 +634,13 @@ export default function Chat({
                   "列出全部待办事项、负责人及期限。",
                 ),
               },
-              ...(transcript && scope !== "notes" && !chat.mentions.length
-                ? [
-                    {
-                      label: t("Check spelling", "检查拼写"),
-                      text: t(
-                        "Check this transcript for misspellings.",
-                        "检查转写中的错别字和拼写错误。",
-                      ),
-                      intent: { proofread: true },
-                    },
-                  ]
-                : [
-                    {
-                      label: t("Open questions", "待解问题"),
-                      text: t(
-                        "What questions are still open?",
-                        "还有哪些问题未解决？",
-                      ),
-                    },
-                  ]),
+              {
+                label: t("Open questions", "待解问题"),
+                text: t(
+                  "What questions are still open?",
+                  "还有哪些问题未解决？",
+                ),
+              },
             ]
   function choosePrompt(prompt: (typeof prompts)[number]) {
     const text =
@@ -767,6 +756,21 @@ export default function Chat({
       mentions,
     })
   }
+  const canMention = !!noteCount && (scope === "all" || scope === "notes")
+  const canReferenceTime =
+    transcript && !!r.transcript.segments.length && !timeBlocked
+  const hint = intent?.proofread
+    ? t("Leave blank and send to check spelling.", "留空发送即可检查拼写。")
+    : canReferenceTime && canMention
+      ? t(
+          "Type @ for notes or @00:14 for a moment.",
+          "输入 @ 引用笔记，或用 @00:14 引用片段。",
+        )
+      : canReferenceTime
+        ? t("Use @00:14 to reference a moment.", "用 @00:14 引用片段。")
+        : canMention
+          ? t("Type @ to reference a note.", "输入 @ 引用笔记。")
+          : ""
   const other = chat.other
   function select(thread: string) {
     chat.select(thread)
@@ -786,12 +790,12 @@ export default function Chat({
           </div>
         ) : !chat.turns.length ? (
           <div className="chatEmpty">
-            <MessageCircle />
+            {intent?.proofread ? <SpellCheck /> : <MessageCircle />}
             <h2>
               {!ready
                 ? t("Start with a transcript or note", "先转写或添加笔记")
-                : intent?.proofread && !profile
-                  ? t("Check spelling on this device", "在本机检查拼写")
+                : intent?.proofread
+                  ? contextLabel
                   : profile
                     ? t(
                         "Ask about this recording",
@@ -802,7 +806,22 @@ export default function Chat({
                         "配置语言模型后即可开始对话",
                       )}
             </h2>
-            {ready ? !intent && !chat.text && suggestions : sourceActions}
+            {ready
+              ? !intent &&
+                !chat.text &&
+                (profile
+                  ? suggestions
+                  : transcript &&
+                    !chat.mentions.length && (
+                      <button
+                        disabled={assistant.correcting}
+                        onClick={() => attach({ proofread: true })}
+                      >
+                        <SpellCheck />
+                        {t("Check spelling on this device", "在本机检查拼写")}
+                      </button>
+                    ))
+              : sourceActions}
           </div>
         ) : (
           <MessageScrollerProvider autoScroll defaultScrollPosition="end">
@@ -876,132 +895,80 @@ export default function Chat({
             (focused || r.side_notes.length > 1))) && (
           <div className="selectionPrompts">{suggestions}</div>
         )}
-        {(ready || focused) && (
+        {(ready || focused) && intent && (
           <div className="contextBar">
-            {intent ? (
-              <>
-                {intent.timestamp && intent.segment && row !== undefined ? (
-                  <button
-                    type="button"
-                    className="timeTarget"
-                    onClick={() => assistant.reveal(row)}
-                  >
-                    <strong>
-                      @{lookup?.value || clock(intent.segment.start)}
-                    </strong>
-                    <span>
-                      {[intent.segment.speaker, intent.segment.text]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </button>
-                ) : (
-                  <div>
-                    <strong>{contextLabel}</strong>{" "}
-                    {intent.proofread ? (
-                      <>
-                        <select
-                          aria-label={t("Review mode", "检查方式")}
-                          value={intent.fullReview ? "full" : "quick"}
-                          onChange={(e) =>
-                            chat.edit({
-                              intent: {
-                                ...intent,
-                                fullReview: e.target.value === "full",
-                              },
-                            })
-                          }
-                        >
-                          <option value="quick">
-                            {t("Quick check", "快速检查")}
-                          </option>
-                          <option value="full" disabled={!profile}>
-                            {t("Full AI review", "完整 AI 检查")}
-                          </option>
-                        </select>{" "}
-                        {intent.fullReview
-                          ? t(
-                              "Sends all transcript passages to the model.",
-                              "将全部转写分批发送给模型。",
-                            )
-                          : profile
-                            ? t(
-                                "Finds matches locally and sends uncertain excerpts for AI review.",
-                                "本地查找，仅将存疑片段发送给 AI 核对。",
-                              )
-                            : t("Local suggestions only.", "仅显示本地建议。")}
-                      </>
-                    ) : (
-                      intent.selection ||
-                      intent.prompt ||
-                      target?.title ||
-                      r.transcript.segments[row ?? -1]?.text
-                    )}
-                  </div>
-                )}
-                <Icon
-                  label={t("Remove context", "移除上下文")}
-                  onClick={() => {
-                    if (intent.timestamp && lookup)
-                      chat.edit({
-                        intent: undefined,
-                        text:
-                          chat.text.slice(0, lookup.start) +
-                          chat.text.slice(lookup.end),
-                      })
-                    else chat.edit({ intent: undefined })
-                  }}
-                >
-                  <X />
-                </Icon>
-              </>
+            {intent.timestamp && intent.segment && row !== undefined ? (
+              <button
+                type="button"
+                className="timeTarget"
+                onClick={() => assistant.reveal(row)}
+              >
+                <strong>@{lookup?.value || clock(intent.segment.start)}</strong>
+                <span>
+                  {[intent.segment.speaker, intent.segment.text]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </button>
             ) : (
-              <>
-                {transcript && !chat.mentions.length && (
-                  <button
-                    disabled={assistant.correcting}
-                    onClick={() => attach({ proofread: true })}
-                  >
-                    {t("Correct transcript", "更正转写")}
-                  </button>
+              <div className={intent.proofread ? "reviewContext" : undefined}>
+                {(!intent.proofread || chat.turns.length > 0) && (
+                  <strong>{contextLabel} </strong>
                 )}
-                {focused && (
-                  <button onClick={() => attach({ note: focused })}>
-                    {t("Edit current note", "编辑当前笔记")}
-                  </button>
+                {intent.proofread ? (
+                  <>
+                    <select
+                      aria-label={t("Review mode", "检查方式")}
+                      value={intent.fullReview ? "full" : "quick"}
+                      onChange={(e) =>
+                        chat.edit({
+                          intent: {
+                            ...intent,
+                            fullReview: e.target.value === "full",
+                          },
+                        })
+                      }
+                    >
+                      <option value="quick">{labels.quickCheck}</option>
+                      <option value="full" disabled={!profile}>
+                        {labels.fullReview}
+                      </option>
+                    </select>{" "}
+                    {intent.fullReview
+                      ? t(
+                          "Sends all transcript passages to the model.",
+                          "将全部转写分批发送给模型。",
+                        )
+                      : profile
+                        ? t(
+                            "Checks locally and sends uncertain excerpts to AI.",
+                            "本地查找，仅将存疑片段发送给 AI 核对。",
+                          )
+                        : t("Local suggestions only.", "仅显示本地建议。")}
+                  </>
+                ) : (
+                  intent.selection ||
+                  intent.prompt ||
+                  target?.title ||
+                  r.transcript.segments[row ?? -1]?.text
                 )}
-                {ready && (
-                  <button
-                    onClick={() =>
-                      attach({
-                        newNote: true,
-                        prompt: t(
-                          "Create a new note from this recording.",
-                          "根据本录音新建笔记。",
-                        ),
-                      })
-                    }
-                  >
-                    {t("New note", "新建笔记")}
-                  </button>
-                )}
-                {!!r.side_notes.length && (
-                  <button
-                    onClick={() =>
-                      attach({
-                        recap: true,
-                        prompt: t(
-                          "Create a new cited recap note from my side notes and related segments. Cite decisions, tasks, owners and open questions.",
-                          "根据旁注与相关片段创建带引用的回顾笔记。为决策、任务、负责人和待解决问题逐条标明来源。",
-                        ),
-                      })
-                    }
-                  >
-                    {t("Recap", "回顾")}
-                  </button>
-                )}
-              </>
+              </div>
             )}
+            <Icon
+              label={t("Remove context", "移除上下文")}
+              onClick={() => {
+                if (intent.timestamp && lookup)
+                  chat.edit({
+                    intent: undefined,
+                    text:
+                      chat.text.slice(0, lookup.start) +
+                      chat.text.slice(lookup.end),
+                  })
+                else chat.edit({ intent: undefined })
+              }}
+            >
+              <X />
+            </Icon>
           </div>
         )}
         {ready || chat.answering ? (
@@ -1010,33 +977,28 @@ export default function Chat({
             lookup={timeBlocked ? undefined : lookup}
             segments={r.transcript.segments}
             pick={chooseTime}
-            notes={scope === "all" || scope === "notes" ? r.notes : []}
+            notes={canMention ? r.notes : []}
             mentions={chat.mentions}
             input={input}
             value={chat.text}
-            label={t("Ask about this recording", "询问此录音")}
+            label={
+              intent?.proofread
+                ? t("Preferred spelling or instructions", "正确拼写或检查要求")
+                : t("Ask about this recording", "询问此录音")
+            }
             placeholder={
               intent?.proofread
-                ? t(
-                    "Specify a term or send to check spelling…",
-                    "输入要更正的词，或直接发送以检查拼写…",
-                  )
-                : transcript && r.transcript.segments.length && !timeBlocked
-                  ? noteCount && scope === "all"
-                    ? t(
-                        "Ask, @mention a note or use @00:14…",
-                        "提问、@ 引用笔记或用 @00:14 引用片段…",
-                      )
-                    : t(
-                        "Ask or reference a segment with @00:14…",
-                        "提问或用 @00:14 引用片段…",
-                      )
-                  : noteCount && (scope === "all" || scope === "notes")
-                    ? t(
-                        "Ask a question or @mention a note…",
-                        "提问或用 @ 引用笔记…",
-                      )
-                    : t("Ask about this recording…", "询问此录音…")
+                ? t("e.g. The product is called MAAP", "例如，产品名是 MAAP")
+                : intent?.selection || intent?.timestamp
+                  ? t("Ask about this selection…", "针对选中的内容提问…")
+                  : intent?.note
+                    ? t("Describe your edits…", "描述想要的修改…")
+                    : intent?.prompt
+                      ? t("Add instructions (optional)…", "补充要求（可选）…")
+                      : t(
+                          "Ask about this recording…",
+                          "关于这段录音，你想问什么？",
+                        )
             }
             onChange={(text, mentions) => {
               if (text.includes("@") && !lookup) snapshot(playback.current)
@@ -1049,7 +1011,7 @@ export default function Chat({
             }}
             onSend={() => send()}
             footer={
-              other && (
+              other ? (
                 <button
                   type="button"
                   className="link"
@@ -1057,9 +1019,69 @@ export default function Chat({
                 >
                   {t("View the reply in progress", "查看正在生成的回答")}
                 </button>
+              ) : (
+                !chat.text &&
+                hint && <small className="promptHint">{hint}</small>
               )
             }
           >
+            {!intent && (ready || focused) && (
+              <Menu label={t("Chat actions", "对话操作")} icon={<Plus />}>
+                {transcript && !chat.mentions.length && (
+                  <button
+                    type="button"
+                    disabled={assistant.correcting}
+                    onClick={() => attach({ proofread: true })}
+                  >
+                    <SpellCheck />
+                    {t("Check spelling", "检查拼写")}
+                  </button>
+                )}
+                {focused && (
+                  <button
+                    type="button"
+                    onClick={() => attach({ note: focused })}
+                  >
+                    <NotebookPen />
+                    {t("Edit current note", "编辑当前笔记")}
+                  </button>
+                )}
+                {ready && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      attach({
+                        newNote: true,
+                        prompt: t(
+                          "Create a new note from this recording.",
+                          "根据本录音新建笔记。",
+                        ),
+                      })
+                    }
+                  >
+                    <FileText />
+                    {t("Draft a note", "起草笔记")}
+                  </button>
+                )}
+                {!!r.side_notes.length && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      attach({
+                        recap: true,
+                        prompt: t(
+                          "Create a new cited recap note from my side notes and related segments. Cite decisions, tasks, owners and open questions.",
+                          "根据旁注与相关片段创建带引用的回顾笔记。为决策、任务、负责人和待解决问题逐条标明来源。",
+                        ),
+                      })
+                    }
+                  >
+                    <StickyNote />
+                    {t("Recap side notes", "回顾旁注")}
+                  </button>
+                )}
+              </Menu>
+            )}
             {!intent?.proofread &&
               !intent?.selection &&
               Object.keys(scopes).length > 1 && (
@@ -1093,30 +1115,7 @@ export default function Chat({
                   ))}
                 </select>
               )}
-            {profile ? (
-              <>
-                <QuickProfile kind="llm" profiles={prefs.llm} />
-                <button
-                  type="button"
-                  className="plain destination"
-                  onClick={setup}
-                  title={[warning, profile.url, profile.model]
-                    .filter(Boolean)
-                    .join(" · ")}
-                >
-                  {warning && (
-                    <ShieldAlert className="danger" aria-label={warning} />
-                  )}
-                  <span>
-                    {profile.model} · {destination.host}
-                  </span>
-                </button>
-              </>
-            ) : (
-              <button type="button" className="link" onClick={setup}>
-                {t("Set up language model", "配置语言模型")}
-              </button>
-            )}
+            <QuickProfile kind="llm" profiles={prefs.llm} manage={setup} />
             {chat.answering ? (
               <button
                 type="button"

@@ -15,7 +15,7 @@ If macOS says the app is damaged or will harm your Mac, stop and review [Apple�
 
 For updates, choose **Settings → About → Check for updates**. **View downloads** opens the [official download page](https://finch.x21labs.com/#download). Save your work and quit Finch before replacing the Mac app or running the Windows installer.
 
-Choose **Record** and then **Start recording**. Select **Minimize** to keep a [floating timer](features.md#record-or-import) above other apps. Choose **Stop and review**, then **Save**. You can also import audio. Set up API profiles below for transcription, AI notes or Chat.
+Choose **Record** and then **Start recording**. Select **Minimize** to keep a [floating timer](features.md#record-or-import) above other apps. Choose **Stop and review**, then **Save locally**. You can also import audio. Set up API profiles below for transcription, AI notes or Chat.
 
 ## Run from source
 
@@ -62,7 +62,7 @@ Select **Edit** beside any profile and choose **Save changes** to update it. Edi
 
 ## Connect a speech API
 
-Finch appends `/audio/transcriptions` to the base URL. Set **Response format** to **Model default** to let the server choose its default JSON response. Enter the exact model ID separately from the profile's display name.
+Finch appends `/audio/transcriptions` to the base URL. Under **Advanced settings**, set **Response format** to **Model default** to let the server choose its default JSON response. Enter the exact model ID separately from the profile's display name.
 
 | Example | Base URL | Model ID | Key |
 | --- | --- | --- | --- |
@@ -88,7 +88,7 @@ For Chat, Auto uses the reported maximum output that fits after input. If the se
 
 **Thinking effort** leaves final replies up to the model by default while automatically requesting lower effort for internal steps (source selection, batch reviews, and note extraction/merging) when supported. If an endpoint rejects the auto-injected parameter or `max_completion_tokens`, Finch retries automatically without it (or with legacy `max_tokens`). Select **Low**, **Medium** or **High** only when supported by your model and gateway. Thinking shares the reply budget.
 
-To [ask a question about a recording](features.md#ask-about-a-recording), open **Chat** and check the destination beside the send button. The **What Finch sends** notice under **Settings → Language models** explains what each service receives. Transcription, note generation and chat start when you select the action, without a separate confirmation. Chat sends the question, source metadata and relevant history. It can then request excerpts from the selected sources. Type `@` to prioritize a saved note. Comprehensive reviews can send all permitted sources in batches and incur multiple API charges. Switching models can send those earlier turns to the new provider.
+To [ask a question about a recording](features.md#ask-about-a-recording), open **Chat** and select the model name beside the send button to check the destination, switch profiles or open **Manage profiles**. The **What Finch sends** notice under **Settings → Language models** explains what each service receives. Transcription, note generation and chat start when you select the action, without a separate confirmation. Chat sends the question, source metadata and relevant history. It can then request excerpts from the selected sources. Type `@` to prioritize a saved note. Comprehensive reviews can send all permitted sources in batches and incur multiple API charges. Switching models can send those earlier turns to the new provider.
 
 ## Test and save
 

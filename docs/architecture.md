@@ -16,7 +16,7 @@ Rust checks that the profile supplied by the UI still matches the active saved p
 - **Fast** plans contiguous WAV spans of up to 30 seconds. It looks for a quiet 100 ms window in the final two seconds before a cut. The uploader copies PCM samples into each WAV without re-encoding. Speaker analysis runs alongside speech recognition.
 - **Precise** uses the detected local turns as request boundaries. Without local speakers, it uses 12-minute spans. [Mode comparison](long-audio.md)
 - **Progress** travels through `job-progress` events carrying recording ID, job state, segments and a replacement flag. Results can arrive out of order. The UI appends only contiguous text. When Fast speaker analysis catches up, the backend sends a relabeled replacement preview. Running progress is capped at 99%.
-- **Completion** commits the final transcript, job state, history entry and checkpoint cleanup in one SQLite transaction. A `job-update` event refreshes the relevant queries. On cancellation, late callbacks are suppressed even if native inference is still finishing. Startup marks interrupted jobs failed so the user can explicitly retry.
+- **Completion** commits the final transcript, job state, history entry and checkpoint cleanup in one SQLite transaction. A `job-update` event refreshes the relevant queries. Cancellation discards the job’s speech chunks or template checkpoints and suppresses late callbacks even if native inference is still finishing. Completed speaker analysis remains reusable. Startup marks interrupted jobs failed so the user can explicitly retry.
 
 ## Storage and recovery
 

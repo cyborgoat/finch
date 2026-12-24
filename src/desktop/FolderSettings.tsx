@@ -195,7 +195,7 @@ export function FolderSettings({
                 <small>
                   {t(
                     "Saved API keys stay with the original library. Re-enter them in the copied profiles.",
-                    "已保存的 API 密钥仅供原录音库使用。请在复制的配置中重新输入密钥。",
+                    "已保存的 API key 仅供原录音库使用。请在复制的配置中重新输入密钥。",
                   )}
                 </small>
               )}

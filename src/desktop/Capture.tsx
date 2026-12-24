@@ -286,7 +286,7 @@ export function Capture({
                     {speech.mode === "fast"
                       ? t(
                           "Fast mode sends audio in chunks. Speaker timing may be approximate.",
-                          "快速模式将分段发送音频，说话人时间可能为估算值。",
+                          "Fast 模式将分段发送音频，说话人时间可能为估算值。",
                         )
                       : t(
                           "Separate requests per speaker turn may increase API usage.",
@@ -297,7 +297,7 @@ export function Capture({
                 <footer>
                   <button onClick={close}>{t("Discard", "丢弃")}</button>
                   <button className="primary" onClick={() => save(false)}>
-                    {t("Save", "保存")}
+                    {t("Save locally", "保存到本机")}
                   </button>
                   {speech && (
                     <button onClick={() => save(true)}>

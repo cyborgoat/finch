@@ -1,3 +1,4 @@
+import { labels } from "./labels"
 import {
   useEffect,
   useLayoutEffect,
@@ -6,7 +7,15 @@ import {
   type RefObject,
 } from "react"
 import { createPortal } from "react-dom"
-import { Copy, MessageCircle, Pencil, Search, StickyNote } from "lucide-react"
+import { Menu } from "./controls"
+import {
+  Copy,
+  Ellipsis,
+  MessageCircle,
+  Pencil,
+  Search,
+  StickyNote,
+} from "lucide-react"
 import { clock, report, useText, type RecordingData } from "./api"
 import { toast } from "sonner"
 
@@ -17,7 +26,13 @@ export type ChatRequest = {
   selection?: string
 }
 
-type Choice = { row?: number; text: string; start: number; rect: DOMRect }
+type Choice = {
+  compact: boolean
+  row?: number
+  text: string
+  start: number
+  rect: DOMRect
+}
 
 export function TranscriptSelection({
   panel,
@@ -61,6 +76,7 @@ export function TranscriptSelection({
       prefix.setEnd(range.startContainer, range.startOffset)
       const row = line.closest<HTMLElement>("[data-row]")?.dataset.row
       show({
+        compact: (root?.clientWidth ?? innerWidth) < 520,
         text,
         start: prefix.toString().length,
         row: row === undefined ? undefined : Number(row),
@@ -115,34 +131,8 @@ export function TranscriptSelection({
   const copy = segment
     ? t("Copy with timestamp", "复制并附上时间")
     : t("Copy", "复制")
-  return createPortal(
-    <div
-      className="selectionTools"
-      ref={menu}
-      role="group"
-      aria-label={t("Selected text", "选中文本")}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={() => {
-        window.getSelection()?.removeAllRanges()
-        show(undefined)
-      }}
-    >
-      <button onClick={() => ask({ id: record.id, row, selection: text })}>
-        <MessageCircle />
-        {t("Ask Finch", "问 Finch")}
-      </button>
-      <button onClick={() => edit(row, [start, start + text.length])}>
-        <Pencil />
-        {t("Correct", "更正")}
-      </button>
-      {Array.from(text.trim()).length <= 100 &&
-        /[\p{L}\p{N}]/u.test(text) &&
-        !/[\r\n]/.test(text.trim()) && (
-          <button onClick={() => variants(text.trim())}>
-            <Search />
-            {t("Find variants", "查找变体")}
-          </button>
-        )}
+  const extra = (
+    <>
       {row !== undefined && (
         <button onClick={() => annotate(row)}>
           <StickyNote />
@@ -164,7 +154,50 @@ export function TranscriptSelection({
         }
       >
         <Copy />
+        {choice.compact && copy}
       </button>
+    </>
+  )
+  return createPortal(
+    <div
+      className={
+        choice.rect.top > innerHeight - 120
+          ? "selectionTools openUp"
+          : "selectionTools"
+      }
+      ref={menu}
+      role="group"
+      aria-label={t("Selected text", "选中文本")}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={(e) => {
+        if ((e.target as Element).closest(".menu > button")) return
+        window.getSelection()?.removeAllRanges()
+        show(undefined)
+      }}
+    >
+      <button onClick={() => ask({ id: record.id, row, selection: text })}>
+        <MessageCircle />
+        {labels.askFinch}
+      </button>
+      <button onClick={() => edit(row, [start, start + text.length])}>
+        <Pencil />
+        {t("Edit text", "编辑文字")}
+      </button>
+      {Array.from(text.trim()).length <= 100 &&
+        /[\p{L}\p{N}]/u.test(text) &&
+        !/[\r\n]/.test(text.trim()) && (
+          <button onClick={() => variants(text.trim())}>
+            <Search />
+            {labels.findVariants}
+          </button>
+        )}
+      {choice.compact ? (
+        <Menu label={t("More actions", "更多操作")} icon={<Ellipsis />}>
+          {extra}
+        </Menu>
+      ) : (
+        extra
+      )}
     </div>,
     document.body,
   )

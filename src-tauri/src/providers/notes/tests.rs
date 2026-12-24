@@ -972,7 +972,7 @@ async fn parallel_passes_preserve_order_and_one_final_request() {
 }
 
 #[tokio::test]
-async fn cancelled_parallel_review_resumes_out_of_order_checkpoint() {
+async fn cancelled_parallel_review_discards_out_of_order_checkpoint() {
     static SLOTS: Semaphore = Semaphore::const_new(4);
     let dir = tempfile::tempdir().unwrap();
     let r = fixture(8);
@@ -1010,6 +1010,11 @@ async fn cancelled_parallel_review_resumes_out_of_order_checkpoint() {
     .await;
     assert!(matches!(result,Err(e) if e == "Cancelled"));
     assert_eq!(SLOTS.available_permits(), 4);
+    db.change(&r.id, |record| {
+        record.job.as_mut().unwrap().status = "cancelled".into();
+        Ok(())
+    })
+    .unwrap();
     drop(db);
     let db = Store::open(dir.path().into()).unwrap();
     let completed = {
@@ -1025,7 +1030,7 @@ async fn cancelled_parallel_review_resumes_out_of_order_checkpoint() {
         &prefs,
         "meeting_summary",
         &track,
-        true,
+        false,
     )
     .await
     .unwrap() else {
@@ -1033,13 +1038,13 @@ async fn cancelled_parallel_review_resumes_out_of_order_checkpoint() {
     };
     assert!(note.body.contains("Marker-08"));
     let history = gateway.requests.lock().unwrap();
-    assert_eq!(history.iter().filter(|p| **p == completed).count(), 1);
+    assert_eq!(history.iter().filter(|p| **p == completed).count(), 2);
     assert_eq!(
         history
             .iter()
             .filter(|p| p.starts_with("Extract findings"))
             .count(),
-        11
+        12
     );
 }
 
