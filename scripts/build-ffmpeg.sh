@@ -1,20 +1,38 @@
 #!/usr/bin/env bash
 # Run from the repository root on macOS or in a native Windows MSYS2 UCRT64 shell.
 set -euo pipefail
-dest="$PWD/src-tauri/bin"
-mkdir -p "$dest"
+fetch_only=false
+if [[ ${1:-} == --fetch-only ]]; then
+  fetch_only=true
+  shift
+  : "${1:?Specify the FFmpeg archive path}"
+fi
 source_dir="$(mktemp -d)"
 trap 'rm -rf "$source_dir"' EXIT
 archive="${1:-$source_dir/ffmpeg.tar.xz}"
-if [[ ! -f "$archive" ]]; then
-  curl -fsSL --retry 3 https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz -o "$archive"
-fi
 checksum=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
-if command -v sha256sum >/dev/null; then
-  echo "$checksum  $archive" | sha256sum --check -
+verify() {
+  if command -v sha256sum >/dev/null; then
+    echo "$checksum  $1" | sha256sum --check -
+  else
+    echo "$checksum  $1" | shasum -a 256 -c -
+  fi
+}
+
+if [[ -f "$archive" ]]; then
+  verify "$archive"
 else
-  echo "$checksum  $archive" | shasum -a 256 -c -
+  # Keep incomplete downloads out of the artifact and retry connection resets.
+  download="$source_dir/download.tar.xz"
+  curl -fsSL --retry 4 --retry-all-errors --connect-timeout 15 --max-time 120 \
+    https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz -o "$download"
+  verify "$download"
+  mv "$download" "$archive"
 fi
+if "$fetch_only"; then exit 0; fi
+
+dest="$PWD/src-tauri/bin"
+mkdir -p "$dest"
 tar -xf "$archive" -C "$source_dir"
 cd "$source_dir/ffmpeg-9.1"
 if [[ $(uname -s) == Darwin ]]; then

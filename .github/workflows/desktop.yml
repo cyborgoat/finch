@@ -30,9 +30,8 @@ jobs:
       version: ${{ steps.check.outputs.version }}
       publish: ${{ steps.check.outputs.publish }}
       installers: >-
-        ${{ steps.check.outputs.publish == 'true' ||
-            (github.event_name == 'workflow_dispatch' && github.repository == 'x21labs/finch' &&
-             github.ref == 'refs/heads/main') }}
+        ${{ github.event_name == 'workflow_dispatch' ||
+            (github.repository == 'x21labs/finch' && steps.check.outputs.publish == 'true') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -45,8 +44,47 @@ jobs:
           RETRY: ${{ inputs.retry_release }}
         run: python3 .github/version.py
 
-  build:
+  checks:
     needs: version
+    if: needs.version.outputs.installers != 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/sidecar.mjs
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+  ffmpeg:
+    needs: version
+    if: needs.version.outputs.installers == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Download and verify FFmpeg source
+        run: bash scripts/build-ffmpeg.sh --fetch-only ffmpeg-9.1.tar.xz
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-source
+          path: ffmpeg-9.1.tar.xz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  build:
+    needs: [version, ffmpeg]
     strategy:
       fail-fast: false
       matrix:
@@ -75,22 +113,26 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       - run: npm run lint
+      - run: npm test
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-source
 
       - uses: msys2/setup-msys2@v2
-        if: runner.os == 'Windows' && needs.version.outputs.installers == 'true'
+        if: runner.os == 'Windows'
         with:
           msystem: UCRT64
           update: true
           install: mingw-w64-ucrt-x86_64-gcc make diffutils tar xz curl
       - name: Build audio-only FFmpeg for Windows
-        if: runner.os == 'Windows' && needs.version.outputs.installers == 'true'
+        if: runner.os == 'Windows'
         shell: msys2 {0}
         run: bash scripts/build-ffmpeg.sh ffmpeg-9.1.tar.xz
       - name: Build audio-only FFmpeg for macOS
-        if: runner.os == 'macOS' && needs.version.outputs.installers == 'true'
+        if: runner.os == 'macOS'
         run: bash scripts/build-ffmpeg.sh ffmpeg-9.1.tar.xz
       - name: Test and require the release binary for both staging steps
-        if: needs.version.outputs.installers == 'true'
         shell: bash
         run: |
           cp ffmpeg-9.1.tar.xz scripts/build-ffmpeg.sh src-tauri/third-party/
@@ -105,7 +147,7 @@ jobs:
       - run: npm run tauri build -- --bundles ${{ matrix.bundle }}
 
       - name: Stage the native Mac app
-        if: runner.os == 'macOS' && needs.version.outputs.installers == 'true'
+        if: runner.os == 'macOS'
         run: |
           mkdir release
           app=src-tauri/target/release/bundle/macos/Finch.app
@@ -113,13 +155,12 @@ jobs:
           test -s "$app/Contents/Resources/third-party/ffmpeg-9.1.tar.xz"
           ditto -c -k --keepParent "$app" "release/${{ matrix.platform }}.zip"
       - name: Prepare Windows installer
-        if: runner.os == 'Windows' && needs.version.outputs.installers == 'true'
+        if: runner.os == 'Windows'
         shell: bash
         run: |
           mkdir release
           cp src-tauri/target/release/bundle/nsis/*-setup.exe "release/Finch-${VERSION}-x64-setup.exe"
       - uses: actions/upload-artifact@v7
-        if: needs.version.outputs.installers == 'true'
         with:
           name: finch-${{ matrix.platform }}
           path: release/

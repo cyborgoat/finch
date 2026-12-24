@@ -2,6 +2,8 @@
 
 The [Desktop workflow](../.github/workflows/desktop.yml) publishes a GitHub Release when a push to `main` on `x21labs/finch` changes the version in [package.json](../package.json). It compares the state before the entire push with the new commit. Pull requests, other branches and same-version pushes run checks without publishing.
 
+Ordinary pushes and pull requests run frontend lint, tests, a production build and locked Rust tests on Windows. The three native installer builds run only for upstream releases and manual checks. Use a manual check before releasing changes specific to macOS.
+
 ## Prepare a version
 
 1. Choose a new `major.minor.patch` version. Check [existing releases and tags](https://github.com/x21labs/finch/releases) first.
@@ -11,7 +13,7 @@ The [Desktop workflow](../.github/workflows/desktop.yml) publishes a GitHub Rele
 
 ## What gets published
 
-Native runners build on Apple Silicon, Intel macOS and x64 Windows. Release builds compile [audio-only FFmpeg](../scripts/build-ffmpeg.sh) from a SHA-256 verified archive, exercise the mixer on a fixture, verify the speaker models, lint the UI, run Rust tests and package Finch. The [DMG script](../scripts/universal-dmg.sh) combines the two native builds of Finch and FFmpeg with `lipo`, checks both architectures, ad hoc signs the app and verifies the disk image. There are no distribution certificates or notarization credentials in this workflow.
+One Linux runner downloads the pinned FFmpeg source with up to four retries, checks its SHA-256 and uploads it as the `ffmpeg-source` artifact for seven days. The Apple Silicon, Intel Mac and Windows runners each verify that same archive before compiling it. Release builds compile [audio-only FFmpeg](../scripts/build-ffmpeg.sh) from a SHA-256 verified archive, exercise the mixer on a fixture, verify the speaker models, lint the UI, run Rust tests and package Finch. The [DMG script](../scripts/universal-dmg.sh) combines the two native builds of Finch and FFmpeg with `lipo`, checks both architectures, ad hoc signs the app and verifies the disk image. There are no distribution certificates or notarization credentials in this workflow.
 
 The FFmpeg source, build script and license ship in each app’s `third-party` resources. Only the final job has repository write access. It waits for all three builds, creates the universal disk image and publishes `Finch.dmg` and `Finch-X.Y.Z-x64-setup.exe` at the tested commit. Keep `Finch.dmg` stable for its direct download link; the Windows installer includes the version and architecture.
 
