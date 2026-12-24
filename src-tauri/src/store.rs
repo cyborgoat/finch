@@ -244,10 +244,26 @@ pub struct Appearance {
     pub reading_size: ReadingSize,
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy)]
+pub struct RecordingVolume {
+    pub microphone: u8,
+    pub system: u8,
+}
+impl Default for RecordingVolume {
+    fn default() -> Self {
+        Self {
+            microphone: 100,
+            system: 100,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Settings {
     #[serde(default)]
     pub appearance: Appearance,
+    #[serde(default)]
+    pub recording_volume: RecordingVolume,
     #[serde(default)]
     pub templates: Vec<crate::templates::Template>,
     #[serde(default)]
@@ -276,6 +292,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             appearance: Appearance::default(),
+            recording_volume: RecordingVolume::default(),
             templates: vec![],
             vocabulary: vec![],
             diarization: true,

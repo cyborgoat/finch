@@ -5,6 +5,21 @@ import { Icon } from "./controls"
 
 type Control = CaptureSource | "pause"
 
+export function SourceMeter({ label, peak }: { label: string; peak: number }) {
+  const value = Math.round(Math.sqrt(Math.min(1, peak)) * 100)
+  return (
+    <div
+      role="meter"
+      aria-label={label}
+      aria-valuenow={value}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <i style={{ width: value + "%" }} />
+    </div>
+  )
+}
+
 export function useRecorder(fail: (message: string) => void) {
   const [reading, update] = useState<CaptureStatus>()
   const [changing, setChanging] = useState(false)

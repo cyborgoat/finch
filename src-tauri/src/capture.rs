@@ -16,6 +16,7 @@ use std::{
 use tauri::State;
 
 type Writer = hound::WavWriter<BufWriter<File>>;
+const CHECK_DURATION: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,6 +52,7 @@ struct Track {
     parts: Vec<PathBuf>,
     written: u64,
     rate: u32,
+    gain: f32,
     peak: f32,
     last_signal: f64,
     muted: bool,
@@ -130,6 +132,7 @@ impl Sink {
                 parts: vec![],
                 written: 0,
                 rate: 0,
+                gain: 1.,
                 peak: 0.,
                 last_signal: 0.,
                 muted: false,
@@ -138,6 +141,13 @@ impl Sink {
             })),
             paused,
         }
+    }
+    fn set_volume(&self, volume: RecordingVolume) {
+        let percent = match self.source {
+            Source::Microphone => volume.microphone,
+            Source::System => volume.system,
+        };
+        self.track.lock().unwrap().gain = f32::from(percent.min(200)) / 100.;
     }
     fn set_muted(&self, muted: bool) {
         let mut track = self.track.lock().unwrap();
@@ -186,8 +196,9 @@ impl Sink {
                 }
                 let sample =
                     frame.iter().map(|v| v.to_sample::<f32>()).sum::<f32>() / channels as f32;
-                t.peak = t.peak.max(sample.abs());
-                t.write((sample * 32767.) as i16)?;
+                let adjusted = (sample * t.gain).clamp(-1., 1.);
+                t.peak = t.peak.max(adjusted.abs());
+                t.write((adjusted * 32767.) as i16)?;
             }
             Ok(())
         };
@@ -295,14 +306,19 @@ struct Session {
     dir: tempfile::TempDir,
     paused_at: Option<Instant>,
     checked: Instant,
+    check_until: Option<Instant>,
 }
 impl Session {
+    fn end(&self) -> Instant {
+        let now = self.paused_at.unwrap_or_else(Instant::now);
+        self.check_until.map_or(now, |limit| limit.min(now))
+    }
     fn status(&mut self) -> Result<CaptureStatus> {
         if self.checked.elapsed() >= Duration::from_secs(30) {
             media::check_space(self.dir.path(), self.sinks.len() as u64 + 2)?;
             self.checked = Instant::now();
         }
-        let end = self.paused_at.unwrap_or_else(Instant::now);
+        let end = self.end();
         let mut status = CaptureStatus {
             paused: self.paused_at.is_some(),
             ..Default::default()
@@ -341,6 +357,17 @@ impl Recorder {
     pub fn active(&self) -> bool {
         self.0.lock().unwrap().is_some()
     }
+    fn stop(&self, sound_check: bool) -> Result<Session> {
+        let mut guard = self.0.lock().unwrap();
+        let session = guard.as_ref().ok_or("No recording")?;
+        if session.check_until.is_some() != sound_check {
+            return Err("Recording session changed.".into());
+        }
+        let session = guard.take().unwrap();
+        drop(guard);
+        let _ = session.stop.send(());
+        Ok(session)
+    }
 }
 #[tauri::command]
 pub async fn start_capture(
@@ -348,11 +375,24 @@ pub async fn start_capture(
     rec: State<'_, Recorder>,
     microphone: bool,
     system: bool,
+    volume: Option<RecordingVolume>,
+    sound_check: Option<bool>,
 ) -> Result<CaptureStatus> {
     if !microphone && !system {
         return Err("Select at least one audio source.".into());
     }
-    media::check_space(&db.staging, u64::from(microphone) + u64::from(system) + 2)?;
+    if rec.active() {
+        return Err("Already recording".into());
+    }
+    let sound_check = sound_check.unwrap_or(false);
+    let volume = volume.unwrap_or_default();
+    // The fixed 64 MiB reserve covers a short check without budgeting six hours.
+    let copies = if sound_check {
+        0
+    } else {
+        u64::from(microphone) + u64::from(system) + 2
+    };
+    media::check_space(&db.staging, copies)?;
     let staging = db.staging.clone();
     let (ready, rx) = tokio::sync::oneshot::channel();
     let (stop, wait) = std::sync::mpsc::channel();
@@ -389,15 +429,22 @@ pub async fn start_capture(
             };
             let start = Instant::now();
             for s in &sinks {
+                s.set_volume(volume);
                 s.track.lock().unwrap().start = start
             }
             paused.store(false, Ordering::Relaxed);
-            Ok((mic, system, sinks, dir))
+            Ok((mic, system, sinks, dir, start))
         };
         match start() {
-            Ok((_mic, _system, sinks, dir)) => {
-                if ready.send(Ok((sinks, dir))).is_ok() {
-                    let _ = wait.recv();
+            Ok((_mic, _system, sinks, dir, start)) => {
+                let check_until = sound_check.then(|| start + CHECK_DURATION);
+                if ready.send(Ok((sinks, dir, check_until))).is_ok() {
+                    // Release devices on time even if the webview timer is throttled.
+                    if let Some(limit) = check_until {
+                        let _ = wait.recv_timeout(limit.saturating_duration_since(Instant::now()));
+                    } else {
+                        let _ = wait.recv();
+                    }
                 }
             }
             Err(e) => {
@@ -405,7 +452,7 @@ pub async fn start_capture(
             }
         }
     });
-    let (sinks, dir) = rx.await.map_err(err)??;
+    let (sinks, dir, check_until) = rx.await.map_err(err)??;
     let mut session = Session {
         stop,
         thread,
@@ -413,6 +460,7 @@ pub async fn start_capture(
         dir,
         paused_at: None,
         checked: Instant::now(),
+        check_until,
     };
     let mut current = rec.0.lock().unwrap();
     if current.is_some() {
@@ -462,10 +510,36 @@ pub fn meter(rec: State<Recorder>) -> Result<CaptureStatus> {
     guard.as_mut().ok_or("No recording")?.status()
 }
 #[tauri::command]
+pub fn check_levels(rec: State<Recorder>, volume: RecordingVolume) -> Result<CaptureStatus> {
+    let mut guard = rec.0.lock().unwrap();
+    let session = guard
+        .as_mut()
+        .filter(|s| s.check_until.is_some())
+        .ok_or("No sound check")?;
+    for sink in &session.sinks {
+        sink.set_volume(volume);
+    }
+    session.status()
+}
+#[tauri::command]
+pub async fn finish_sound_check(
+    rec: State<'_, Recorder>,
+    db: State<'_, Store>,
+    preview: bool,
+) -> Result<Option<Audio>> {
+    let session = rec.stop(true)?;
+    if !preview {
+        let _ = session.thread.join();
+        return Ok(None);
+    }
+    prepare_capture(session, &db).await.map(Some)
+}
+#[tauri::command]
 pub async fn stop_capture(rec: State<'_, Recorder>, db: State<'_, Store>) -> Result<Audio> {
-    let session = rec.0.lock().unwrap().take().ok_or("No recording")?;
-    let end = session.paused_at.unwrap_or_else(Instant::now);
-    let _ = session.stop.send(());
+    prepare_capture(rec.stop(false)?, &db).await
+}
+async fn prepare_capture(session: Session, db: &Store) -> Result<Audio> {
+    let end = session.end();
     let _ = session.thread.join();
     let system_only = session.sinks.len() == 1 && session.sinks[0].source == Source::System;
     let dir = session.dir;
@@ -489,13 +563,16 @@ pub async fn stop_capture(rec: State<'_, Recorder>, db: State<'_, Store>) -> Res
         }
         let files = paths.iter().map(|p| p.as_path()).collect::<Vec<_>>();
         media::prepare(
-            &db,
+            db,
             &files,
             Some(&format!("atrim=end={}", media::MAX_SECONDS)),
         )
         .await
     }
     .await;
+    if session.check_until.is_some() {
+        return result;
+    }
     result.map_err(|error| {
         format!(
             "{error} Recording files retained in {}",
@@ -514,6 +591,62 @@ mod tests {
             .into_samples::<i16>()
             .map(|sample| sample.unwrap())
             .collect()
+    }
+
+    #[test]
+    fn recording_volume_scales_each_meter_and_track_before_mixing() {
+        let dir = tempfile::tempdir().unwrap();
+        let paused = Arc::new(AtomicBool::new(false));
+        let mic = Sink::new(dir.path(), Source::Microphone, paused.clone());
+        let system = Sink::new(dir.path(), Source::System, paused);
+        let volume = RecordingVolume {
+            microphone: 50,
+            system: 200,
+        };
+        for sink in [&mic, &system] {
+            sink.set_volume(volume);
+            sink.push(&[0.5f32, 0., -0.75, -0.75], 2, 16000);
+        }
+        assert_eq!(mic.track.lock().unwrap().peak, 0.375);
+        assert_eq!(system.track.lock().unwrap().peak, 1.);
+        mic.set_volume(RecordingVolume::default());
+        mic.push(&[0.5f32], 1, 16000);
+        let finish = |sink: Sink| {
+            let files = sink
+                .track
+                .lock()
+                .unwrap()
+                .finish(false, Instant::now())
+                .unwrap();
+            samples(files.into_iter().next().unwrap())
+        };
+        assert_eq!(finish(mic), [4095, -12287, 16383]);
+        assert_eq!(finish(system), [16383, -32767]);
+    }
+
+    #[test]
+    fn sound_check_cannot_stop_a_recording_and_caps_silent_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = Sink::new(dir.path(), Source::System, Arc::new(AtomicBool::new(false)));
+        let now = Instant::now();
+        sink.track.lock().unwrap().start = now - CHECK_DURATION;
+        let (stop, wait) = std::sync::mpsc::channel();
+        let mut session = Session {
+            stop,
+            thread: std::thread::spawn(move || wait.recv().unwrap()),
+            sinks: vec![sink],
+            dir,
+            paused_at: None,
+            checked: now,
+            check_until: Some(now),
+        };
+        assert_eq!(session.status().unwrap().elapsed, 10.);
+        let recorder = Recorder(Mutex::new(Some(session)));
+        assert!(recorder.stop(false).is_err());
+        assert!(recorder.active());
+        recorder.0.lock().unwrap().as_mut().unwrap().check_until = None;
+        assert!(recorder.stop(true).is_err());
+        recorder.stop(false).unwrap().thread.join().unwrap();
     }
 
     #[test]

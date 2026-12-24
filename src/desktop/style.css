@@ -1947,6 +1947,50 @@ dialog:has(> .preferences) {
   width: 100%;
   accent-color: var(--accent);
 }
+.soundCheck .sourceLevel {
+  padding: 3px 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+.soundCheck .sourceLevel header:last-child {
+  margin: 6px 0 0;
+}
+.soundCheck .sourceLevel label[for],
+.volumeSlider,
+.checkActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.soundCheck .check {
+  color: var(--sub);
+  font-size: 12px;
+}
+.volumeSlider {
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.volumeSlider input[type="range"] {
+  accent-color: var(--accent);
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+.volumeSlider output {
+  min-width: 4ch;
+  text-align: right;
+}
+.soundCheck [role="meter"] {
+  margin-block: 5px 10px;
+}
+.checkActions b {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.checkActions .plain {
+  margin-left: auto;
+}
 .transcript header {
   padding-inline: 26px;
 }

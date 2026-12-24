@@ -3,6 +3,7 @@ import { Connection, type ProfileEditor } from "./Profiles"
 import { Templates } from "./Templates"
 import { Vocabulary } from "./Vocabulary"
 import { Voices } from "./Voices"
+import { SoundCheck } from "./SoundCheck"
 import { FolderSettings } from "./FolderSettings"
 import { resolveUnsaved, type ExitGuard } from "./unsaved"
 import {
@@ -17,6 +18,7 @@ import {
   UsersRound,
   FolderOpen,
   AudioLines,
+  Mic,
   MessagesSquare,
   Info,
   Palette,
@@ -44,12 +46,14 @@ export function Preferences({
   ref,
   prefs,
   initial,
+  recording,
   libraryBusy,
   close,
 }: {
   ref: Ref<ExitGuard>
   prefs: Settings
   initial: Tab
+  recording: boolean
   libraryBusy: boolean
   close: () => void
 }) {
@@ -57,6 +61,7 @@ export function Preferences({
   const profile = useRef<ProfileEditor>(null)
   const vocabulary = useRef<ExitGuard>(null)
   const template = useRef<ExitGuard>(null)
+  const sound = useRef<ExitGuard>(null)
   const [locked, lock] = useState(false)
   const [tab, setTab] = useState<Tab>(initial)
   const [search, filter] = useState("")
@@ -97,6 +102,7 @@ export function Preferences({
     if (locked || next === tab) return false
     const before = failures.current
     name.current?.blur()
+    if (sound.current && !(await sound.current.canLeave())) return false
     await pending.current
     if (failures.current !== before) return false
     if (vocabulary.current && !(await vocabulary.current.canLeave()))
@@ -127,6 +133,12 @@ export function Preferences({
       t("Appearance", "外观"),
       Palette,
       "theme dark light reading text size density 主题 深色 浅色 阅读字号 界面密度",
+    ],
+    [
+      "sound",
+      t("Sound check", "声音测试"),
+      Mic,
+      "recording microphone mic system audio volume level test input gain 录音 麦克风 系统声音 音频 音量 电平 增益 试音",
     ],
     [
       "speech",
@@ -184,7 +196,7 @@ export function Preferences({
       ),
   )
   const groups = {
-    speech: t("AI & recording", "AI 与录音"),
+    sound: t("AI & recording", "AI 与录音"),
     storage: t("System", "系统"),
   }
   const searchLabel = t("Search settings", "搜索设置")
@@ -233,7 +245,7 @@ export function Preferences({
           </label>
           {matches.map(([id, title, Symbol]) => (
             <div key={id}>
-              {!query && (id === "speech" || id === "storage") && (
+              {!query && (id === "sound" || id === "storage") && (
                 <h3>{groups[id]}</h3>
               )}
               <button
@@ -281,6 +293,14 @@ export function Preferences({
             <Vocabulary ref={vocabulary} entries={prefs.vocabulary ?? []} />
           ) : tab === "speakers" ? (
             <Voices prefs={prefs} lock={lock} save={save} />
+          ) : tab === "sound" ? (
+            <SoundCheck
+              ref={sound}
+              blocked={recording}
+              saved={prefs.recording_volume}
+              save={save}
+              lock={lock}
+            />
           ) : tab === "speech" || tab === "llm" ? (
             <Connection
               profiles={prefs[tab]}

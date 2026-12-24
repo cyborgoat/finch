@@ -113,6 +113,8 @@ fn main() {
             media::edit_audio,
             media::export_file,
             capture::start_capture,
+            capture::check_levels,
+            capture::finish_sound_check,
             capture::set_capture_muted,
             capture::pause_capture,
             capture::stop_capture,

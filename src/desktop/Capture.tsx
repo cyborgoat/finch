@@ -15,7 +15,12 @@ import {
   type Settings,
 } from "./api"
 import { Modal, Icon } from "./controls"
-import { AllMuted, RecorderControls, useRecorder } from "./RecorderControls"
+import {
+  AllMuted,
+  RecorderControls,
+  SourceMeter,
+  useRecorder,
+} from "./RecorderControls"
 import { pausePlayback, Player } from "./Player"
 export type Action = "record" | "import" | null
 export function Capture({
@@ -52,6 +57,9 @@ export function Capture({
   const stopping = useRef(false)
   const active = !!reading
   const disabled = busy || floating || changing
+  const zeroVolume =
+    (microphone && prefs.recording_volume?.microphone === 0) ||
+    (system && prefs.recording_volume?.system === 0)
   function defaultTitle() {
     return (
       t("Recording", "录音") +
@@ -338,9 +346,6 @@ export function Capture({
                     source === "microphone"
                       ? t("Microphone", "麦克风")
                       : t("System audio", "系统声音")
-                  const value = Math.round(
-                    Math.sqrt(Math.min(1, level.peak)) * 100,
-                  )
                   return (
                     <div className="sourceLevel" key={source}>
                       <header>
@@ -358,15 +363,7 @@ export function Capture({
                           )
                         )}
                       </header>
-                      <div
-                        role="meter"
-                        aria-label={label}
-                        aria-valuenow={value}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                      >
-                        <i style={{ width: value + "%" }} />
-                      </div>
+                      <SourceMeter label={label} peak={level.peak} />
                     </div>
                   )
                 })}
@@ -393,16 +390,22 @@ export function Capture({
               </>
             ) : (
               <>
-                <p>
-                  {t(
-                    "Choose at least one source. You can mute either while recording.",
-                    "请至少选择一个音源。录音时可单独静音。",
-                  )}
+                <p className={zeroVolume ? "danger" : undefined}>
+                  {zeroVolume
+                    ? t(
+                        "Deselect the source at 0% or raise its volume in Settings → Sound check.",
+                        "请取消选择音量为 0% 的音源，或前往“设置 → 声音测试”调高音量。",
+                      )
+                    : t(
+                        "Choose at least one source. You can mute either while recording.",
+                        "请至少选择一个音源。录音时可单独静音。",
+                      )}
                 </p>
                 <div className="captureSources">
                   <label className="check">
                     <Mic />
                     {t("Microphone", "麦克风")}
+                    {prefs.recording_volume?.microphone === 0 && " 0%"}
                     <input
                       type="checkbox"
                       checked={microphone}
@@ -412,6 +415,7 @@ export function Capture({
                   <label className="check">
                     <Volume2 />
                     {t("System audio", "系统声音")}
+                    {prefs.recording_volume?.system === 0 && " 0%"}
                     <input
                       type="checkbox"
                       checked={system}
@@ -422,12 +426,16 @@ export function Capture({
                 <footer>
                   <button
                     className="stop"
-                    disabled={!microphone && !system}
+                    disabled={zeroVolume || (!microphone && !system)}
                     onClick={() =>
                       void work(async () => {
                         pausePlayback()
                         update(
-                          await call("start_capture", { microphone, system }),
+                          await call("start_capture", {
+                            microphone,
+                            system,
+                            volume: prefs.recording_volume,
+                          }),
                         )
                       })
                     }

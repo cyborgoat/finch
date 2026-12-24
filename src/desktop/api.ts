@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 export type AudioData = { file: string; duration: number; peaks: number[] }
 export type CaptureSource = "microphone" | "system"
+export type RecordingVolume = Record<CaptureSource, number>
 export type CaptureStatus = {
   elapsed: number
   paused: boolean
@@ -146,6 +147,7 @@ export type VocabularyChange =
 export type Settings = {
   vocabulary: Spelling[]
   appearance: Appearance
+  recording_volume: RecordingVolume
   templates: Template[]
   language: string
   transcript_language: "auto" | "en" | "zh"
@@ -177,6 +179,7 @@ export function activeProfile(profiles: Config[]) {
 export type Tab =
   | Category
   | "general"
+  | "sound"
   | "vocabulary"
   | "notes"
   | "speakers"
@@ -360,7 +363,15 @@ type Commands = {
   ]
   enroll_voice: [{ file: string }, void]
   remove_voice: [void, void]
-  start_capture: [Record<CaptureSource, boolean>, CaptureStatus]
+  start_capture: [
+    Record<CaptureSource, boolean> & {
+      volume?: RecordingVolume
+      soundCheck?: boolean
+    },
+    CaptureStatus,
+  ]
+  check_levels: [{ volume: RecordingVolume }, CaptureStatus]
+  finish_sound_check: [{ preview: boolean }, AudioData | null]
   pause_capture: [{ paused: boolean }, CaptureStatus]
   set_capture_muted: [{ source: CaptureSource; muted: boolean }, CaptureStatus]
   stop_capture: [void, AudioData]

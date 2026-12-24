@@ -2,6 +2,10 @@
 
 ## Record or import
 
+Before recording, open **Settings → Sound check**. Include the microphone, system audio, or both and choose **Start check**. Speak normally or play audio in another app. Watch the meters and adjust each source from 0% to 200%. At 100%, Finch keeps the original level. If a source is too loud, lower its volume and try again.
+
+Choose **Stop check** or wait 10 seconds to listen back. **Cancel** skips the preview. Finch deletes the temporary sample when you leave Sound check or run another check. The levels carry over to new recordings in Finch. They leave playback, existing recordings and device volume unchanged.
+
 Choose **Record**, select **Microphone**, **System audio**, or both, then choose **Start recording**. Finch starts with the microphone selected by default. System audio records sound from other apps. Select system audio alone to record without opening your microphone.
 
 The recorder shows a separate level meter for each selected source. If an unmuted source stays quiet for 15 seconds, Finch flags it so you can check your input or the app playing audio. Recording continues.

@@ -1266,6 +1266,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       {settings && (
         <Preferences
           ref={settingsGuard}
+          recording={recording}
           libraryBusy={recording || hasJobs || hasDraft}
           prefs={prefs}
           initial={settings}
