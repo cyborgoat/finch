@@ -311,6 +311,13 @@ export function ToolActivity({
     read_side_notes: t("Read side notes", "读取旁注"),
     search_recording: t("Searched recording", "搜索录音"),
     proofread: t("Checking transcript", "检查转写"),
+    similar: t("Included similar matches", "包含相似匹配"),
+    matches: t("Local matches", "本地匹配"),
+    classify: t("Reviewing ambiguous matches with AI", "AI 正在核对存疑片段"),
+    local_review: t(
+      "AI review incomplete. Check local suggestions.",
+      "AI 检查未完成，请核对本地建议。",
+    ),
     review_recording: t("Reviewing batches", "分批阅读"),
     answer: t("Preparing answer", "整理回答"),
     fallback: t("Local retrieval", "本地检索"),
@@ -338,6 +345,8 @@ export function ToolActivity({
   return (
     <details className="toolActivity">
       <summary>
+        {steps.some((s) => s.action === "local_review") &&
+          labels.local_review + " "}
         {fallback && t("Local retrieval · ", "本地检索 · ")}
         {partial && t("Partial coverage · ", "仅查看部分来源 · ")}
         {live

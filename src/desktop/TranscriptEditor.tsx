@@ -43,11 +43,43 @@ async function write(id: string, edits: TranscriptEdit[]) {
   return client.getQueryData<RecordingData>(["detail", id])
 }
 
+// Offer a follow-up only for a short, isolated substitution.
+function changedTerm(original: string, body: string) {
+  const split = (s: string) =>
+    s.match(/[\p{Script=Han}]|[\p{Script=Latin}\p{M}\d]+|./gsu) ?? []
+  const old = split(original),
+    current = split(body)
+  let start = 0,
+    end = 0
+  const n = Math.min(old.length, current.length)
+  while (start < n && old[start] === current[start]) start++
+  while (end < n - start && old.at(-end - 1) === current.at(-end - 1)) end++
+  const before = old
+    .slice(start, old.length - end)
+    .join("")
+    .trim()
+  const preferred = current
+    .slice(start, current.length - end)
+    .join("")
+    .trim()
+  if (
+    before !== preferred &&
+    [before, preferred].every((s) => /^[\p{L}\p{M}\d.'’-]{1,50}$/u.test(s))
+  )
+    return { before, preferred }
+}
+
 export function useTranscriptEditor(
   record: RecordingData | undefined,
   side: SideEditor,
 ) {
   const t = useText()
+  const [variants, setVariants] = useState<{
+    id: string
+    before: string
+    preferred: string
+    undo?: () => void
+  }>()
   const [draft, setDraft] = useState<Draft>()
   // Keep typing local to the row even on a recording with thousands of turns.
   const text = useRef("")
@@ -86,25 +118,56 @@ export function useTranscriptEditor(
         undo: { correction: target.correction },
       })
     }
-    toast.success(t("Transcript updated", "转写已更新"), {
+    const term = draft && changedTerm(draft.original, edits[0].body)
+    function undo() {
+      const state = latest.current
+      if (
+        state.record?.id !== id ||
+        state.draft ||
+        state.side.draft ||
+        pending.current
+      )
+        return report(conflict)
+      void write(id, reverse).catch((e) =>
+        report(providerMessage(String(e), t)),
+      )
+    }
+    const notification = toast.success(t("Transcript updated", "转写已更新"), {
       duration: 10000,
-      action: {
-        label: t("Undo", "撤销"),
+      cancel: term && {
+        label: t("Find other occurrences", "查找其他位置"),
         onClick: () => {
           const state = latest.current
           if (
             state.record?.id !== id ||
+            state.record.transcript.correction !==
+              saved.transcript.correction ||
             state.draft ||
-            state.side.draft ||
             pending.current
           )
             return report(conflict)
-          void write(id, reverse).catch((e) =>
-            report(providerMessage(String(e), t)),
-          )
+          setVariants({ id, ...term })
         },
       },
+      action: {
+        label: t("Undo", "撤销"),
+        onClick: undo,
+      },
     })
+    // A native dialog blocks the toast. Keep Undo available inside the review too.
+    if (variants?.id === id)
+      setVariants((current) =>
+        current === variants
+          ? {
+              ...current,
+              undo: () => {
+                setVariants(undefined)
+                toast.dismiss(notification)
+                undo()
+              },
+            }
+          : current,
+      )
     return true
   }
   function commit(id: string, edits: TranscriptEdit[]): Promise<boolean> {
@@ -181,6 +244,8 @@ export function useTranscriptEditor(
   }
   return {
     draft,
+    variants,
+    setVariants,
     saving,
     cancel,
     close,

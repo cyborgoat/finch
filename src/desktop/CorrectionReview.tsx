@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useRef, useState, useMemo, type ReactNode } from "react"
+import { useVirtualizer } from "@tanstack/react-virtual"
 import { RememberSpelling } from "./Vocabulary"
 import type { Review } from "./chatSession"
 import type { Assistant } from "./Assistant"
@@ -24,6 +25,47 @@ function excerpt(text: string, e: Correction) {
   )
 }
 
+type Row = { key: string; group: Correction[]; edit?: Correction }
+function ReviewList({
+  rows,
+  render,
+}: {
+  rows: Row[]
+  render: (row: Row) => ReactNode
+}) {
+  // The virtualizer exposes mutable scroll and measurement state.
+  "use no memo"
+  const list = useRef<HTMLDivElement>(null)
+  // eslint-disable-next-line react-hooks/incompatible-library -- isolated above with "use no memo", no virtualizer state escapes.
+  const virtual = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => list.current,
+    getItemKey: (i) => rows[i].key,
+    estimateSize: (i) => (rows[i].edit ? 66 : 40),
+    overscan: 6,
+  })
+  return (
+    <div className="correctionGroups" ref={list}>
+      <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
+        {virtual.getVirtualItems().map((item) => (
+          <div
+            key={item.key}
+            data-index={item.index}
+            ref={virtual.measureElement}
+            style={{
+              position: "absolute",
+              width: "100%",
+              top: 0,
+              transform: "translateY(" + item.start + "px)",
+            }}
+          >
+            {render(rows[item.index])}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
 export function CorrectionReview({
   edits,
   review,
@@ -35,22 +77,43 @@ export function CorrectionReview({
   edits: Correction[]
   review?: Review
   stale: boolean
-  assistant: Assistant
+  assistant: Pick<Assistant, "correcting" | "applyCorrections" | "reveal">
   seek: (seconds: number) => void
   decide: (keys: string | string[], status: "accepted" | "rejected") => void
 }) {
   const t = useText()
+  const sources = {
+    exact: t("Selected text", "指定原文"),
+    format: t("Formatting", "格式"),
+    vocabulary: t("Vocabulary", "词汇表"),
+    spelling: t("Similar spelling", "相似拼写"),
+    sound: t("Similar sound", "相似读音"),
+    dictionary: t("Common typo", "常见拼写错误"),
+    consistency: t("Recurring spelling", "常用拼写"),
+    repeat: t("Possible repetition", "疑似重复"),
+    ai: t("AI reviewed", "AI 已核对"),
+  }
   const [pending, setPending] = useState(false)
   const record = review?.origin.record
   const status = review?.decisions.batch
   const locked = pending || stale || !!status || !record
-  const groups = new Map<string, Correction[]>()
-  for (const e of edits) {
-    const key = JSON.stringify([e.before, e.after])
-    const group = groups.get(key) ?? []
-    group.push(e)
-    groups.set(key, group)
-  }
+  const rows = useMemo(() => {
+    const groups = new Map<string, Correction[]>()
+    for (const e of edits) {
+      const key = JSON.stringify([e.before, e.after, e.source === "repeat"])
+      const group = groups.get(key) ?? []
+      group.push(e)
+      groups.set(key, group)
+    }
+    const rows: Row[] = []
+    for (const [key, group] of groups) {
+      rows.push({ key, group })
+      if (record)
+        for (const edit of group)
+          rows.push({ key: occurrence(edit), group, edit })
+    }
+    return rows
+  }, [edits, record])
   function checked(e: Correction) {
     const decision = review?.decisions[occurrence(e)]
     return decision ? decision === "accepted" : e.certain
@@ -73,91 +136,99 @@ export function CorrectionReview({
       setPending(false)
     }
   }
+  function render({ key, group, edit: e }: Row) {
+    if (e && record) {
+      const segment = record.transcript.segments[e.id - 1]
+      return (
+        <div key={occurrence(e)} className="correctionLine">
+          <input
+            type="checkbox"
+            disabled={locked}
+            checked={checked(e)}
+            aria-label={[
+              segment && clock(segment.start),
+              e.before + " → " + e.after,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            onChange={(event) =>
+              decide(
+                occurrence(e),
+                event.target.checked ? "accepted" : "rejected",
+              )
+            }
+          />
+          <div>
+            {segment && (
+              <button
+                className="plain"
+                disabled={stale}
+                title={segment.speaker ?? undefined}
+                onClick={() => {
+                  seek(segment.start)
+                  assistant.reveal(e.id - 1)
+                }}
+              >
+                {clock(segment.start)}
+              </button>
+            )}
+            {excerpt(originalText(record, e.id) ?? "", e)}
+            {(e.source || !e.certain) && (
+              <small>
+                {[
+                  e.source && sources[e.source],
+                  !e.certain && t("Check in context", "请核对上下文"),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </small>
+            )}
+          </div>
+        </div>
+      )
+    }
+    const count = group.filter(checked).length
+    const first = group[0]
+    return (
+      <div key={key} className="correctionGroup">
+        <label>
+          {group.length > 1 && record && (
+            <input
+              type="checkbox"
+              disabled={locked}
+              ref={(node) => {
+                if (node) node.indeterminate = count > 0 && count < group.length
+              }}
+              checked={count === group.length}
+              onChange={(e) =>
+                decide(
+                  group.map(occurrence),
+                  e.target.checked ? "accepted" : "rejected",
+                )
+              }
+            />
+          )}
+          <b>
+            {first.before} → {first.after}
+          </b>
+          {group.length > 1 && <small>×{group.length}</small>}
+        </label>
+        {status === "accepted" && count > 0 && first.source !== "repeat" && (
+          <RememberSpelling before={first.before} after={first.after} />
+        )}
+      </div>
+    )
+  }
   return (
     <section className="proposal correctionReview">
       <strong>
         {t("Transcript corrections", "转写更正")} · {edits.length}
       </strong>
-      <div className="correctionGroups">
-        {Array.from(groups, ([key, group]) => {
-          const count = group.filter(checked).length
-          const first = group[0]
-          return (
-            <div key={key} className="correctionGroup">
-              <label>
-                {group.length > 1 && record && (
-                  <input
-                    type="checkbox"
-                    disabled={locked}
-                    ref={(node) => {
-                      if (node)
-                        node.indeterminate = count > 0 && count < group.length
-                    }}
-                    checked={count === group.length}
-                    onChange={(e) =>
-                      decide(
-                        group.map(occurrence),
-                        e.target.checked ? "accepted" : "rejected",
-                      )
-                    }
-                  />
-                )}
-                <b>
-                  {first.before} → {first.after}
-                </b>
-                {group.length > 1 && <small>×{group.length}</small>}
-              </label>
-              {status === "accepted" && count > 0 && (
-                <RememberSpelling before={first.before} after={first.after} />
-              )}
-              {record &&
-                group.map((e) => {
-                  const segment = record.transcript.segments[e.id - 1]
-                  return (
-                    <div key={occurrence(e)} className="correctionLine">
-                      <input
-                        type="checkbox"
-                        disabled={locked}
-                        checked={checked(e)}
-                        aria-label={[
-                          segment && clock(segment.start),
-                          e.before + " → " + e.after,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                        onChange={(event) =>
-                          decide(
-                            occurrence(e),
-                            event.target.checked ? "accepted" : "rejected",
-                          )
-                        }
-                      />
-                      <div>
-                        {segment && (
-                          <button
-                            className="plain"
-                            disabled={stale}
-                            title={segment.speaker ?? undefined}
-                            onClick={() => {
-                              seek(segment.start)
-                              assistant.reveal(e.id - 1)
-                            }}
-                          >
-                            {clock(segment.start)}
-                          </button>
-                        )}
-                        {excerpt(originalText(record, e.id) ?? "", e)}
-                        {!e.certain && (
-                          <small>{t("Check in context", "请核对上下文")}</small>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-            </div>
-          )
-        })}
-      </div>
+      {edits.length > 100 ? (
+        <ReviewList rows={rows} render={render} />
+      ) : (
+        <div className="correctionGroups">{rows.map(render)}</div>
+      )}
       <footer>
         {status ? (
           <small>

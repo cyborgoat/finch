@@ -1940,7 +1940,35 @@ dialog:has(> .preferences) {
   gap: 6px;
   flex: none;
 }
+.transcriptFind .findVariantsToggle {
+  flex: none;
+  font-size: 12px;
+  padding: 3px 6px;
+  min-height: 25px;
+  white-space: nowrap;
+}
+.transcriptFind .findVariantsToggle[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.turns mark.similarMatch {
+  background: var(--tint);
+  border-bottom: 1px dashed var(--accent);
+}
+@container (max-width: 490px) {
+  .transcriptFind.search {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 4px;
+  }
+  .transcriptFind .findVariantsToggle {
+    order: 1;
+  }
+}
 .transcriptFind input {
+  flex: 1 1 70px;
+  width: auto;
   min-width: 0;
 }
 .transcriptFind [role="status"] {

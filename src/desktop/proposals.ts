@@ -9,6 +9,7 @@ export type Intent = {
   recap?: boolean
   selection?: string
   proofread?: boolean
+  fullReview?: boolean
   newNote?: boolean
 }
 
@@ -133,7 +134,19 @@ export function validTargets(changes: Proposal[], origin: Origin) {
   })
 }
 
+const sources = [
+  "exact",
+  "format",
+  "vocabulary",
+  "spelling",
+  "sound",
+  "dictionary",
+  "consistency",
+  "repeat",
+  "ai",
+] as const
 export type Correction = {
+  source?: (typeof sources)[number]
   id: number
   start: number
   before: string
@@ -153,7 +166,8 @@ export function correctionBatch(text: string): Correction[] | undefined {
     for (const e of edits) {
       if (
         !e ||
-        Object.keys(e).length !== 5 ||
+        Object.keys(e).length !== (e.source === undefined ? 5 : 6) ||
+        (e.source !== undefined && !sources.includes(e.source)) ||
         !Number.isSafeInteger(e.id) ||
         e.id < 0 ||
         e.id < last ||

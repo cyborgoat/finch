@@ -60,6 +60,12 @@ export type Segment = {
   approximate?: boolean
   text: string
 }
+export type TranscriptHit = {
+  id: number
+  start: number
+  length: number
+  category: "exact" | "format" | "vocabulary" | "spelling" | "sound"
+}
 export type CorrectionTarget = {
   audio: string
   correction?: string
@@ -240,6 +246,19 @@ type Commands = {
   chat_messages: [Chat, ChatTurn[]]
   rename_chat: [Chat & { title: string }, void]
   delete_chat: [Chat, void]
+  search_transcript: [Id & { query: string }, TranscriptHit[]]
+  find_transcript_variants: [
+    Id & {
+      query: {
+        preferred: string
+        before: string
+        spelling: boolean
+        sound: boolean
+        expanded: boolean
+      }
+    },
+    import("./proposals").Correction[],
+  ]
   ask_chat: [
     {
       ask: Chat & {
@@ -249,6 +268,7 @@ type Commands = {
         mentions: string[]
         recap: boolean
         proofread: boolean
+        full_review: boolean
         new_note: boolean
         explicit_focus: boolean
         timestamp?: CorrectionTarget
@@ -258,7 +278,7 @@ type Commands = {
           note?: string
           draft?: string
         }
-        profile: Config
+        profile?: Config
       }
       delta: Channel<ChatDelta>
     },

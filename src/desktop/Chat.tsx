@@ -8,6 +8,7 @@ import type { ChatRequest } from "./TranscriptSelection"
 import {
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -154,12 +155,15 @@ function Answer({
   const live = turn.status === "running"
   const thinking = !!turn.thinking?.trim() && live && !turn.answer.trim()
   const incomplete = turn.status !== "complete" && !live
-  const batch = turn.status === "complete" && correctionBatch(turn.answer)
+  const batch = useMemo(
+    () => turn.status === "complete" && correctionBatch(turn.answer),
+    [turn.status, turn.answer],
+  )
   const editing =
     turn.answer.startsWith('{"corrections":') ||
     /^\s*(?:```(?:json)?\s*)?\{\s*"changes"/.test(turn.answer)
   const changes =
-    editing && turn.status === "complete" && proposals(turn.answer)
+    !batch && editing && turn.status === "complete" && proposals(turn.answer)
   const review = chat.review(turn.id)
   function answerText(body = turn.answer, source = r) {
     return mapProse(body, (text) =>
@@ -675,10 +679,15 @@ export default function Chat({
       previous?.question ??
       (intent?.proofread
         ? chat.text.trim() ||
-          t(
-            "Check the transcript for misspellings.",
-            "检查转写中的错别字和拼写错误。",
-          )
+          (intent.fullReview
+            ? t(
+                "Check the entire transcript for misspellings.",
+                "逐段检查全部转写的拼写。",
+              )
+            : t(
+                "Check the transcript for misspellings.",
+                "检查转写中的错别字和拼写错误。",
+              ))
         : [intent?.prompt, chat.text.trim()].filter(Boolean).join("\n"))
     if (!question.trim() || !ready || chat.busy || chat.loading || chat.error)
       return
@@ -702,11 +711,12 @@ export default function Chat({
             ),
       )
     }
-    if (!profile) {
+    const prior = previous && chat.context(previous.id)
+    const mode = prior ?? intent
+    if (!profile && (!mode?.proofread || mode.fullReview)) {
       setup()
       return
     }
-    const prior = previous && chat.context(previous.id)
     if (previous && (!prior || previous.stale)) {
       if (!chat.hasDraft(chat.thread)) {
         chat.draft(previous.question, previous.mentions)
@@ -780,12 +790,17 @@ export default function Chat({
             <h2>
               {!ready
                 ? t("Start with a transcript or note", "先转写或添加笔记")
-                : profile
-                  ? t("Ask about this recording", "关于这段录音，你想问什么？")
-                  : t(
-                      "Connect a language model to start chatting",
-                      "配置语言模型后即可开始对话",
-                    )}
+                : intent?.proofread && !profile
+                  ? t("Check spelling on this device", "在本机检查拼写")
+                  : profile
+                    ? t(
+                        "Ask about this recording",
+                        "关于这段录音，你想问什么？",
+                      )
+                    : t(
+                        "Connect a language model to start chatting",
+                        "配置语言模型后即可开始对话",
+                      )}
             </h2>
             {ready ? !intent && !chat.text && suggestions : sourceActions}
           </div>
@@ -883,15 +898,45 @@ export default function Chat({
                 ) : (
                   <div>
                     <strong>{contextLabel}</strong>{" "}
-                    {intent.proofread
-                      ? t(
-                          "Checks the full transcript in batches.",
-                          "分批检查全部转写。",
-                        )
-                      : intent.selection ||
-                        intent.prompt ||
-                        target?.title ||
-                        r.transcript.segments[row ?? -1]?.text}
+                    {intent.proofread ? (
+                      <>
+                        <select
+                          aria-label={t("Review mode", "检查方式")}
+                          value={intent.fullReview ? "full" : "quick"}
+                          onChange={(e) =>
+                            chat.edit({
+                              intent: {
+                                ...intent,
+                                fullReview: e.target.value === "full",
+                              },
+                            })
+                          }
+                        >
+                          <option value="quick">
+                            {t("Quick check", "快速检查")}
+                          </option>
+                          <option value="full" disabled={!profile}>
+                            {t("Full AI review", "完整 AI 检查")}
+                          </option>
+                        </select>{" "}
+                        {intent.fullReview
+                          ? t(
+                              "Sends all transcript passages to the model.",
+                              "将全部转写分批发送给模型。",
+                            )
+                          : profile
+                            ? t(
+                                "Finds matches locally and sends uncertain excerpts for AI review.",
+                                "本地查找，仅将存疑片段发送给 AI 核对。",
+                              )
+                            : t("Local suggestions only.", "仅显示本地建议。")}
+                      </>
+                    ) : (
+                      intent.selection ||
+                      intent.prompt ||
+                      target?.title ||
+                      r.transcript.segments[row ?? -1]?.text
+                    )}
                   </div>
                 )}
                 <Icon
@@ -1089,7 +1134,7 @@ export default function Chat({
                   (!chat.text.trim() &&
                     !intent?.prompt &&
                     !intent?.proofread) ||
-                  !profile ||
+                  (!profile && (!intent?.proofread || intent.fullReview)) ||
                   chat.busy ||
                   chat.loading ||
                   !!chat.error

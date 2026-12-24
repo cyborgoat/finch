@@ -48,6 +48,13 @@ pub struct Transcript {
     pub segments: Vec<Segment>,
     pub language: Option<String>,
 }
+#[derive(Serialize, Deserialize, Clone)]
+pub struct CachedChunk {
+    pub fragment: Transcript,
+    pub words: bool,
+    pub padded: bool,
+}
+
 impl Transcript {
     pub fn plain(&self) -> String {
         if self.segments.is_empty() {
@@ -288,6 +295,7 @@ pub struct ModelLimits {
 }
 
 pub struct Store {
+    pub index: std::sync::Arc<crate::variants::Cache>,
     pub model_limits: tokio::sync::Mutex<HashMap<String, (Config, ModelLimits)>>,
     pub root: PathBuf,
     pub staging: PathBuf,
@@ -344,6 +352,7 @@ impl Store {
             staging,
             credentials: Default::default(),
             model_limits: Default::default(),
+            index: Default::default(),
             chats: Mutex::default(),
             root,
             db: Mutex::new(conn),
@@ -427,6 +436,35 @@ impl Store {
     pub fn get(&self, id: &str) -> Result<Recording> {
         Self::read(&self.db.lock().unwrap(), id)
     }
+    pub fn search_snapshot(&self, id: &str, idle: bool) -> Result<crate::variants::Snapshot> {
+        let db = self.db.lock().unwrap();
+        if let Some(snapshot) = self.index.lookup(id, idle)? {
+            return Ok(snapshot);
+        }
+        let r = Self::read(&db, id)?;
+        if idle {
+            r.idle()?
+        }
+        Ok(self.index.insert(&r))
+    }
+    pub fn chat_snapshot(
+        &self,
+        id: &str,
+        allow_transcript: bool,
+    ) -> Result<(Recording, Option<crate::variants::Snapshot>)> {
+        let db = self.db.lock().unwrap();
+        let r = Self::read(&db, id)?;
+        let snapshot = if allow_transcript && !r.transcript.text.trim().is_empty() {
+            Some(
+                self.index
+                    .lookup(id, false)?
+                    .unwrap_or_else(|| self.index.insert(&r)),
+            )
+        } else {
+            None
+        };
+        Ok((r, snapshot))
+    }
     pub fn insert(&self, r: &Recording) -> Result<()> {
         self.db
             .lock()
@@ -497,7 +535,7 @@ impl Store {
         }
         Ok(())
     }
-    pub fn chunk(&self, id: &str, index: usize, stamp: &str) -> Result<Option<Transcript>> {
+    pub fn chunk(&self, id: &str, index: usize, stamp: &str) -> Result<Option<CachedChunk>> {
         let raw: Option<String> = self
             .db
             .lock()
@@ -517,7 +555,7 @@ impl Store {
         id: &str,
         index: usize,
         stamp: &str,
-        fragment: &Transcript,
+        fragment: &CachedChunk,
     ) -> Result<()> {
         self.db
             .lock()
@@ -636,7 +674,15 @@ impl Store {
             params![serde_json::to_string(&r).map_err(err)?, id],
         )
         .map_err(err)?;
-        tx.commit().map_err(err)
+        tx.commit().map_err(err)?;
+        let invalidate = correction != r.transcript.correction
+            || old_audio != r.audio.file
+            || (running
+                && r.job.as_ref().is_some_and(|j| {
+                    matches!(j.kind.as_str(), "speech" | "speakers") && j.status == "completed"
+                }));
+        self.index.changed(id, r.busy(), invalidate);
+        Ok(())
     }
     pub fn delete(&self, id: &str) -> Result<()> {
         let chats = self.chats.lock().unwrap();
@@ -661,7 +707,9 @@ impl Store {
         if path.exists() {
             std::fs::remove_file(path).map_err(err)?;
         }
-        tx.commit().map_err(err)
+        tx.commit().map_err(err)?;
+        self.index.changed(id, false, true);
+        Ok(())
     }
 }
 impl Recording {

@@ -621,8 +621,9 @@
   border-block: 1px solid var(--line);
 }
 .correctionGroup {
-  padding: 9px 10px;
+  padding: 9px 10px 4px;
 }
+.correctionLine + .correctionGroup,
 .correctionGroup + .correctionGroup {
   border-top: 1px solid var(--line);
 }
@@ -634,10 +635,10 @@
 }
 .correctionLine {
   align-items: flex-start;
-  margin-top: 7px;
+  padding: 4px 10px 6px;
   line-height: 1.55;
 }
-.correctionGroup input[type="checkbox"] {
+.correctionGroups input[type="checkbox"] {
   flex: none;
   width: 14px;
   height: 14px;
@@ -840,4 +841,39 @@
 .chat .sentTimestamp {
   margin: 0;
   vertical-align: baseline;
+}
+
+.contextBar select {
+  font: inherit;
+  width: auto;
+  padding: 2px 4px;
+  min-height: 24px;
+}
+.variantSearch {
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px;
+  overflow-wrap: anywhere;
+  gap: 12px;
+}
+.variantSearch > label {
+  font-size: 13px;
+  display: grid;
+  gap: 6px;
+}
+.variantOptions,
+.variantOptions label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+.variantOptions {
+  gap: 8px 18px;
+}
+.variantOptions input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
 }

@@ -2,7 +2,7 @@
 //! handed to the next pass. Dropping this future cancels all its requests.
 use super::*;
 use futures_util::{stream::FuturesUnordered, StreamExt};
-use std::{sync::Mutex, time::SystemTime};
+use std::sync::Mutex;
 use tokio::{sync::SemaphorePermit, time::Instant};
 
 pub(super) struct Dispatch {
@@ -14,18 +14,6 @@ pub(super) struct Dispatch {
 struct Throttle {
     limit: usize,
     until: Option<Instant>,
-}
-
-fn retry_delay(value: Option<&str>) -> Duration {
-    let Some(value) = value else {
-        return Duration::from_secs(2);
-    };
-    if let Ok(seconds) = value.trim().parse::<u64>() {
-        return Duration::from_secs(seconds);
-    }
-    httpdate::parse_http_date(value)
-        .map(|when| when.duration_since(SystemTime::now()).unwrap_or_default())
-        .unwrap_or(Duration::from_secs(2))
 }
 
 impl Dispatch {

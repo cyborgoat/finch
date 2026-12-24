@@ -42,7 +42,7 @@ export type Review = {
 type Live = ChatTurn & { thread: string; retry?: string }
 type Send = {
   question: string
-  profile: Config
+  profile?: Config
   previous?: Pick<ChatTurn, "id" | "status">
   origin: Origin
   mentions: Mention[]
@@ -218,7 +218,7 @@ export function useChats(id: string, updated: number) {
         id: request,
         question,
         mentions,
-        model: profile.model,
+        model: profile?.model ?? "Finch",
         status: "running",
         created: Date.now(),
         answer: "",
@@ -249,6 +249,7 @@ export function useChats(id: string, updated: number) {
           const context = {
             scope,
             proofread: origin.proofread,
+            fullReview: origin.fullReview,
             newNote: origin.newNote,
             note,
             row,
@@ -305,7 +306,9 @@ export function useChats(id: string, updated: number) {
             const turn = s.turns[request]
             const steps = [...(turn.activity ?? [])]
             if (
-              ["review_recording", "proofread"].includes(chunk.text.action) &&
+              ["review_recording", "proofread", "classify"].includes(
+                chunk.text.action,
+              ) &&
               steps.at(-1)?.action === chunk.text.action
             )
               steps.pop()
@@ -334,6 +337,7 @@ export function useChats(id: string, updated: number) {
             mentions: mentions.map((m) => m.id),
             recap: !!origin.recap,
             proofread: !!origin.proofread,
+            full_review: !!origin.fullReview,
             new_note: !!origin.newNote,
             explicit_focus: !!origin.explicitFocus,
             timestamp: origin.timestamp,

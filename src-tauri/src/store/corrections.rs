@@ -199,6 +199,121 @@ mod tests {
     }
 
     #[test]
+    fn search_cache_shares_builds_and_rejects_stale_generations() {
+        use std::sync::Arc;
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        let r = recording();
+        db.insert(&r).unwrap();
+        let snapshot = || db.search_snapshot("demo", true).unwrap();
+        let old = snapshot();
+        db.correct("demo", change(&target(&db, &r), "use MAAP"))
+            .unwrap();
+        let current = snapshot();
+        let other = db.chat_snapshot("demo", true).unwrap().1.unwrap();
+        let worker = std::thread::spawn(move || other.resolve());
+        let first = current.resolve();
+        assert!(Arc::ptr_eq(&first, &worker.join().unwrap()));
+        assert!(!Arc::ptr_eq(&first, &old.resolve()));
+        db.change("demo", |r| {
+            r.notes[0].body = "changed".into();
+            Ok(())
+        })
+        .unwrap();
+        assert!(Arc::ptr_eq(&first, &snapshot().resolve()));
+        assert!(db.chat_snapshot("demo", false).unwrap().1.is_none());
+        let mut undo = change(&target(&db, &db.get("demo").unwrap()), "use map");
+        undo.undo = Some(Undo { correction: None });
+        db.correct("demo", undo).unwrap();
+        let restored = snapshot().resolve();
+        assert!(!Arc::ptr_eq(&first, &restored));
+        assert!(restored
+            .search("MAAP", &[])
+            .iter()
+            .all(|m| m.category != "exact"));
+        db.change("demo", |r| {
+            r.audio.file = "replacement.wav".into();
+            Ok(())
+        })
+        .unwrap();
+        assert!(!Arc::ptr_eq(&restored, &snapshot().resolve()));
+        db.delete("demo").unwrap();
+        assert!(db.search_snapshot("demo", true).is_err());
+    }
+
+    #[test]
+    fn search_cache_meeting_benchmark() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        use tauri::{
+            ipc::{CallbackFn, InvokeBody},
+            test, Manager,
+        };
+        let app = test::mock_builder()
+            .manage(db)
+            .invoke_handler(tauri::generate_handler![crate::variants::search_transcript])
+            .build(test::mock_context(test::noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let db = app.state::<Store>();
+        for hours in [1, 6] {
+            let mut r = recording();
+            r.id = format!("meeting-{hours}");
+            r.audio.duration = hours as f64 * 3600.;
+            r.transcript.segments = (0..hours * 1200)
+                .map(|i| Segment {
+                    start: (i * 3) as f64,
+                    end: (i * 3 + 3) as f64,
+                    text: if i % 200 == 10 {
+                        "Demo map with 飞叔 tomorrow.".into()
+                    } else {
+                        format!("The team discussed item {i}. 大家讨论了交付计划。")
+                    },
+                    ..Default::default()
+                })
+                .collect();
+            r.transcript.text = r.transcript.plain();
+            db.insert(&r).unwrap();
+            let now = std::time::Instant::now();
+            let ix = db.search_snapshot(&r.id, true).unwrap().resolve();
+            let build = now.elapsed();
+            let now = std::time::Instant::now();
+            let hits = ix.search("MAAP", &[]);
+            let matcher = now.elapsed();
+            assert_eq!(hits.len(), hours * 6);
+            let now = std::time::Instant::now();
+            let result = test::get_ipc_response(
+                &window,
+                tauri::webview::InvokeRequest {
+                    cmd: "search_transcript".into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: if cfg!(windows) {
+                        "http://tauri.localhost"
+                    } else {
+                        "tauri://localhost"
+                    }
+                    .parse()
+                    .unwrap(),
+                    body: InvokeBody::Json(serde_json::json!({"id":r.id,"query":"MAAP"})),
+                    headers: Default::default(),
+                    invoke_key: test::INVOKE_KEY.into(),
+                },
+            )
+            .unwrap()
+            .deserialize::<serde_json::Value>()
+            .unwrap();
+            let ipc = now.elapsed();
+            assert_eq!(result, serde_json::json!(hits));
+            eprintln!(
+                "{hours}h cold build {build:?}, matcher {matcher:?}, cached Tauri mock IPC {ipc:?}"
+            );
+        }
+    }
+
+    #[test]
     fn batch_is_atomic_and_undo_restores_both_rows_and_quotes() {
         let temp = tempfile::tempdir().unwrap();
         let db = Store::open(temp.path().into()).unwrap();

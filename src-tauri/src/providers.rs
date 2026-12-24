@@ -290,7 +290,6 @@ impl Api {
         limit: Option<usize>,
         effort_override: Option<ThinkingEffort>,
     ) -> Result<String> {
-        let anthropic = self.config.protocol == "anthropic";
         let payload = self.completion_payload(text, limit)?;
         let _permit = self.slots.acquire().await.map_err(err)?;
         let res = match self.send_llm(payload, effort_override).await? {
@@ -301,6 +300,10 @@ impl Api {
                 ));
             }
         };
+        self.decode_completion(res).await
+    }
+    async fn decode_completion(&self, res: reqwest::Response) -> Result<String> {
+        let anthropic = self.config.protocol == "anthropic";
         let v = self.decode(res).await?;
         if let Err(error) = chat::completion(&v, anthropic) {
             // A reasoning model may spend the entire allowance before writing
@@ -419,6 +422,21 @@ impl Api {
         let (prepared, _, _) = self.prepare_llm_payload(payload, None);
         self.post_llm(&prepared)
     }
+}
+
+fn retry_delay(value: Option<&str>) -> Duration {
+    let Some(value) = value else {
+        return Duration::from_secs(2);
+    };
+    if let Ok(seconds) = value.trim().parse::<u64>() {
+        return Duration::from_secs(seconds);
+    }
+    httpdate::parse_http_date(value)
+        .map(|when| {
+            when.duration_since(std::time::SystemTime::now())
+                .unwrap_or_default()
+        })
+        .unwrap_or(Duration::from_secs(2))
 }
 
 const EMPTY_REPLY: &str = "No text returned by the model.";
@@ -777,6 +795,7 @@ pub async fn process(
         token.cancel();
         let db = app.state::<Store>();
         db.tasks.lock().unwrap().remove(&id);
+        let warm = matches!(&result, Ok(Output::Text(t)) if !t.text.is_empty());
         let saved = db.change(&id, |record| {
             let job = record.job.as_mut().ok_or("Missing job")?;
             *job = track.snapshot();
@@ -806,6 +825,15 @@ pub async fn process(
         });
         if let Err(e) = saved {
             let _ = app.emit("job-error", e);
+        } else if warm {
+            let app = app.clone();
+            let key = id.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let store = app.state::<Store>();
+                if let Ok(snapshot) = store.search_snapshot(&key, false) {
+                    snapshot.resolve();
+                }
+            });
         }
         let _ = app.emit("job-update", id);
     });

@@ -68,7 +68,13 @@ test("correction batches preserve context and apply only selected original spans
       ],
     },
   }
-  const first = { id: 1, start: 0, before: "map", after: "MAAP", certain: true }
+  const first = {
+    id: 1,
+    start: 0,
+    before: "map",
+    after: "MAAP",
+    certain: true,
+  }
   const edits = [
     first,
     { ...first, start: 14 },
@@ -76,6 +82,17 @@ test("correction batches preserve context and apply only selected original spans
   ]
   const answer = JSON.stringify({ corrections: edits })
   assert.deepEqual(correctionBatch(answer), edits)
+  const local = [{ ...first, source: "sound" }]
+  assert.deepEqual(
+    correctionBatch(JSON.stringify({ corrections: local })),
+    local,
+  )
+  assert.equal(
+    correctionBatch(
+      JSON.stringify({ corrections: [{ ...first, source: "unknown" }] }),
+    ),
+    undefined,
+  )
   assert.equal(proposals(answer), undefined)
   assert.deepEqual(correctionBodies(record, edits), [
     { row: 0, body: "MAAP team uses MAAP. Open the map." },
@@ -104,7 +121,13 @@ test("correction batches preserve context and apply only selected original spans
 
 test("untimed corrections use T0 and keep the rest of the transcript", () => {
   const recording = { transcript: { segments: [], text: "遇到 Finch 团对" } }
-  const edit = { id: 0, start: 9, before: "团对", after: "团队", certain: true }
+  const edit = {
+    id: 0,
+    start: 9,
+    before: "团对",
+    after: "团队",
+    certain: true,
+  }
   assert.deepEqual(correctionBodies(recording, [edit]), [
     { row: undefined, body: "遇到 Finch 团队" },
   ])

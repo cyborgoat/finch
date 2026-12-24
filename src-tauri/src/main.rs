@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod alignment;
+mod asr_audio;
 mod capture;
 mod desktop;
 mod floating;
@@ -8,6 +9,7 @@ mod media;
 mod speakers;
 mod store;
 mod templates;
+mod variants;
 use store::*;
 use tauri::{Manager, State};
 mod profiles;
@@ -108,6 +110,8 @@ fn main() {
             library,
             store::library::pin_recording,
             store::library::search_library,
+            variants::find_transcript_variants,
+            variants::search_transcript,
             providers::suggest_title,
             detail,
             rename,

@@ -1,6 +1,7 @@
 mod agent;
 mod library;
 mod proofread;
+mod targeted;
 use super::*;
 use crate::store::chat::{revision, Active, Turn};
 use tauri::ipc::Channel;
@@ -567,9 +568,11 @@ pub struct Ask {
     #[serde(default)]
     proofread: bool,
     #[serde(default)]
+    full_review: bool,
+    #[serde(default)]
     new_note: bool,
     timestamp: Option<corrections::Target>,
-    profile: Config,
+    profile: Option<Config>,
 }
 
 #[tauri::command]
@@ -586,6 +589,7 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
         recap,
         explicit_focus,
         proofread,
+        full_review,
         new_note,
         timestamp,
         profile,
@@ -595,18 +599,13 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
         return Err("Enter a question.".into());
     }
     let prefs = db.settings()?;
-    let active = prefs.llm.first().ok_or("Set up a language model first.")?;
-    if active != &profile {
+    let offline = proofread && !full_review && profile.is_none();
+    if !offline && profile.as_ref() != prefs.llm.first() {
         return Err("Active profile changed. Review the destination and try again.".into());
     }
-    let record = db.get(&id)?;
+    let (record, snapshot) =
+        db.chat_snapshot(&id, matches!(scope, Scope::All | Scope::Transcript))?;
     let stamp = revision(&record)?;
-    // Earlier answers can quote sources excluded by the current scope.
-    let history = if thread.is_empty() || scope != Scope::All {
-        Vec::new()
-    } else {
-        db.turns(&id, &thread, &stamp)?
-    };
     let mentions = library::mentions(&record, scope, &mentions)?;
     let can_correct = matches!(scope, Scope::All | Scope::Transcript)
         && !recap
@@ -619,6 +618,68 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
     if proofread && (!can_correct || scope != Scope::Transcript || focus.is_some()) {
         return Err(corrections::STALE.into());
     }
+    if full_review && !proofread {
+        return Err(corrections::STALE.into());
+    }
+    if can_correct && !full_review && focus.is_none() {
+        if let Some(task) = targeted::parse(question, proofread) {
+            // Do not construct the paginated chat library or fetch provider limits on this path.
+            let token = CancellationToken::new();
+            let api = profile
+                .as_ref()
+                .and_then(|p| Api::new(&db.credentials, "llm", p.clone(), None).ok());
+            db.start_turn(
+                &id,
+                Active {
+                    mentions,
+                    thread,
+                    request: request.clone(),
+                    retry,
+                    token: token.clone(),
+                },
+                question,
+                profile.as_ref().map_or("Finch", |p| &p.model),
+                &stamp,
+            )?;
+            let _ = delta.send(ChatDelta::Start);
+            let snapshot = snapshot.ok_or(corrections::STALE)?;
+            let mut answer = String::new();
+            let review = async {
+                let index = tauri::async_runtime::spawn_blocking(move || snapshot.resolve())
+                    .await
+                    .map_err(err)?;
+                if !offline && db.settings()?.llm.first() != profile.as_ref() {
+                    return Err(
+                        "Active profile changed. Review the destination and try again.".into(),
+                    );
+                }
+                targeted::review_matches(
+                    api.as_ref(),
+                    index,
+                    prefs.vocabulary,
+                    task,
+                    question,
+                    |chunk| {
+                        if let ChatDelta::Answer(s) = &chunk {
+                            answer.push_str(s);
+                        }
+                        let _ = delta.send(chunk);
+                    },
+                )
+                .await
+            };
+            let result =
+                tokio::select! {biased; _=token.cancelled()=>Ok(()), result=review=>result};
+            return db.finish_turn(&id, &request, &answer, "", result);
+        }
+    }
+    let active = prefs.llm.first().ok_or("Set up a language model first.")?;
+    // Earlier answers can quote sources excluded by the current scope.
+    let history = if thread.is_empty() || scope != Scope::All {
+        Vec::new()
+    } else {
+        db.turns(&id, &thread, &stamp)?
+    };
     let evidence = if let Some(target) = &timestamp {
         target.check(&db, &record)?;
         let row = target.row.ok_or(corrections::STALE)?;
@@ -640,7 +701,14 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
     }
     let mut library =
         library::Library::new(&record, evidence, &mentions, review::page_size(&api.config));
-    if can_correct || timestamp.is_some() {
+    if let Some(snapshot) = snapshot {
+        library.index = Some(
+            tauri::async_runtime::spawn_blocking(move || snapshot.resolve())
+                .await
+                .map_err(err)?,
+        );
+    }
+    if library.index.is_some() || timestamp.is_some() {
         library.vocabulary = prefs.vocabulary;
     }
     if can_correct {

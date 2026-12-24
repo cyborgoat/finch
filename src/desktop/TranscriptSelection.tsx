@@ -6,7 +6,7 @@ import {
   type RefObject,
 } from "react"
 import { createPortal } from "react-dom"
-import { Copy, MessageCircle, Pencil, StickyNote } from "lucide-react"
+import { Copy, MessageCircle, Pencil, Search, StickyNote } from "lucide-react"
 import { clock, report, useText, type RecordingData } from "./api"
 import { toast } from "sonner"
 
@@ -24,12 +24,14 @@ export function TranscriptSelection({
   record,
   ask,
   edit,
+  variants,
   annotate,
 }: {
   panel: RefObject<HTMLDivElement | null>
   record: RecordingData
   ask: (request: ChatRequest) => void
   edit: (row?: number, range?: [number, number]) => void
+  variants: (text: string) => void
   annotate: (row: number) => void
 }) {
   const t = useText()
@@ -133,6 +135,14 @@ export function TranscriptSelection({
         <Pencil />
         {t("Correct", "更正")}
       </button>
+      {Array.from(text.trim()).length <= 100 &&
+        /[\p{L}\p{N}]/u.test(text) &&
+        !/[\r\n]/.test(text.trim()) && (
+          <button onClick={() => variants(text.trim())}>
+            <Search />
+            {t("Find variants", "查找变体")}
+          </button>
+        )}
       {row !== undefined && (
         <button onClick={() => annotate(row)}>
           <StickyNote />

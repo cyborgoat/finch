@@ -10,10 +10,12 @@ struct Piece {
     searchable: String,
     span: Option<(f64, f64)>,
     cost: usize,
+    bytes: std::ops::Range<usize>,
 }
 
 pub(super) struct Library {
     pieces: Vec<Piece>,
+    pub index: Option<std::sync::Arc<crate::variants::Index>>,
     focus: Option<String>,
     pub metadata: Value,
     pub priority: Vec<String>,
@@ -155,6 +157,7 @@ impl Library {
                 .or_else(|| item["title"].as_str())
                 .unwrap_or("");
             let chunks = review::split(&text, (limit * 3 / 4).max(32));
+            let mut byte = 0;
             for (i, chunk) in chunks
                 .iter()
                 .copied()
@@ -179,13 +182,16 @@ impl Library {
                     searchable: format!("{label} {chunk}").to_lowercase(),
                     span: segment.map(|seg| (seg.start, seg.end)),
                     cost,
+                    bytes: byte..byte + chunk.len(),
                 });
+                byte += chunk.len();
             }
         }
         let metadata = json!({"segments":counts[0],"notes":counts[1],"side_notes":counts[2],
             "seconds":record.audio.duration,"mentioned":named,"focus":focus});
         Self {
             pieces,
+            index: None,
             focus,
             metadata,
             priority,
@@ -230,6 +236,86 @@ impl Library {
                 || self.priority.contains(&p.id)
         });
         review::batches(rows.map(|p| p.value.to_string()), self.limit)
+    }
+
+    // Limit expansion to distinctive terms and keep every hit scoped to the
+    // exact transcript piece the caller is allowed to read.
+    fn variant_hits(
+        &self,
+        query: &str,
+        keywords: &HashSet<String>,
+    ) -> std::collections::HashMap<String, Vec<crate::variants::Hit>> {
+        let mut rows = std::collections::HashMap::<String, Vec<crate::variants::Hit>>::new();
+        let Some(ix) = &self.index else { return rows };
+        let mut targets = Vec::new();
+        let mut add = |term: &str| {
+            if targets.len() < 12
+                && crate::variants::valid(term)
+                && !targets.iter().any(|s| s == term)
+            {
+                targets.push(term.to_owned());
+            }
+        };
+        for quoted in query.split(['"', '“', '”', '「', '」']).skip(1).step_by(2) {
+            add(quoted.trim())
+        }
+        for e in &self.vocabulary {
+            let term = e.term.to_lowercase();
+            if keywords.contains(&term)
+                || query == term
+                || (term.chars().count() >= 2
+                    && term.contains(|c| ('一'..='鿿').contains(&c))
+                    && query.contains(&term))
+            {
+                add(&term);
+            }
+        }
+        if query.split_whitespace().count() <= 3 && query.chars().count() >= 2 && keywords.len() > 1
+        {
+            add(query)
+        }
+        for word in query.unicode_words() {
+            if keywords.contains(word)
+                && word.len() >= 4
+                && word.is_ascii()
+                && word.chars().any(char::is_alphabetic)
+                && !matches!(
+                    word,
+                    "would"
+                        | "could"
+                        | "please"
+                        | "discuss"
+                        | "said"
+                        | "tell"
+                        | "from"
+                        | "they"
+                        | "have"
+                        | "with"
+                        | "will"
+                        | "were"
+                        | "when"
+                        | "their"
+                        | "there"
+                        | "which"
+                )
+            {
+                add(word)
+            }
+        }
+        for (a, b) in query.chars().zip(query.chars().skip(1)) {
+            if ('一'..='鿿').contains(&a)
+                && ('一'..='鿿').contains(&b)
+                && !matches!(a, '的' | '是' | '在' | '了' | '吗')
+            {
+                add(&format!("{a}{b}"))
+            }
+        }
+        for target in targets {
+            for hit in ix.search(&target, &self.vocabulary) {
+                rows.entry(format!("T{}", hit.id)).or_default().push(hit)
+            }
+        }
+        rows
     }
 
     pub fn read(&self, name: &str, args: &Value) -> Result<Value> {
@@ -285,14 +371,20 @@ impl Library {
         {
             return Err(invalid.into());
         }
+        let variants = if name == "search_recording" && (id.is_empty() || id.starts_with('T')) {
+            self.variant_hits(&query, &keywords)
+        } else {
+            Default::default()
+        };
         for p in &self.pieces {
+            let mut similar = false;
             let source = p.value.get("source").unwrap_or(&p.value);
             let mut score = 0;
             match name {
                 "list_notes" if p.id.starts_with('N') && listed.insert(&p.id) => {
                     let entry = json!({"id":p.id,"title":source["title"]});
                     let cost = context::tokens(&entry.to_string()) + 2;
-                    ranked.push((score, cost, std::borrow::Cow::Owned(entry)));
+                    ranked.push((score, cost, std::borrow::Cow::Owned(entry), false));
                     continue;
                 }
                 "read_note" if p.id == id => {}
@@ -314,11 +406,30 @@ impl Library {
                     if !id.is_empty() && p.id != id {
                         continue;
                     }
-                    score = keywords
+                    let lexical = keywords
                         .iter()
                         .filter(|k| p.searchable.contains(k.as_str()))
                         .count()
                         + if p.searchable.contains(&query) { 10 } else { 0 };
+                    let best = variants
+                        .get(&p.id)
+                        .into_iter()
+                        .flatten()
+                        .filter(|hit| p.bytes.contains(&hit.byte))
+                        .map(|hit| match hit.category {
+                            "exact" => 50,
+                            "format" | "vocabulary" => 40,
+                            "spelling" => 30,
+                            _ => 20,
+                        })
+                        .max()
+                        .unwrap_or(0);
+                    score = if p.searchable.contains(&query) {
+                        60 + lexical.min(9)
+                    } else {
+                        best + lexical.min(9)
+                    };
+                    similar = best > 0 && best < 50 && score < 60;
                     if keywords.contains(&p.id.to_ascii_lowercase())
                         || p.span.is_some_and(|(start, end)| {
                             times.iter().any(|&at| start.floor() <= at && at <= end)
@@ -332,7 +443,7 @@ impl Library {
                 }
                 _ => continue,
             }
-            ranked.push((score, p.cost, std::borrow::Cow::Borrowed(&p.value)));
+            ranked.push((score, p.cost, std::borrow::Cow::Borrowed(&p.value), similar));
         }
         if name == "search_recording" {
             ranked.sort_by_key(|v| std::cmp::Reverse(v.0));
@@ -342,7 +453,8 @@ impl Library {
         let mut index = 0;
         let mut rows = 0;
         let mut next = None;
-        for (_, cost, value) in ranked {
+        let mut approximate = 0;
+        for (_, cost, value, similar) in ranked {
             if used > 0 && (used + cost > self.limit || (name == "search_recording" && rows == 8)) {
                 if index == page {
                     next = Some(index + 1);
@@ -358,9 +470,16 @@ impl Library {
                 if cost > self.limit {
                     return Err("Source metadata exceeds the read limit.".into());
                 }
+                if similar {
+                    approximate += 1;
+                }
                 items.push(value.into_owned());
             }
         }
-        Ok(json!({"items":items,"next_page":next}))
+        let mut result = json!({"items":items,"next_page":next});
+        if approximate > 0 {
+            result["similar"] = json!(approximate)
+        }
+        Ok(result)
     }
 }

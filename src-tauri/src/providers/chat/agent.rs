@@ -16,7 +16,7 @@ fn tools(anthropic: bool, corrections: bool) -> Value {
         ),
         (
             "search_recording",
-            "Search for a short phrase or keywords, optionally inside one exact source ID.",
+            "Search for a short phrase, name or keywords, optionally inside one exact source ID. Transcript hits may include similar spellings or sounds. Check the original wording in context.",
             json!({"query":string,"id":string}),
             vec!["query"],
         ),
@@ -46,7 +46,7 @@ fn tools(anthropic: bool, corrections: bool) -> Value {
         ),
     ];
     if corrections {
-        specs.push(("correct_transcript", "Use alone as the first tool when the latest user requests transcript spelling checks, names, terminology or misheard word corrections, including implicit corrections like 'The product is called MAAP' or 'Sarah is actually Sara'. Scans every transcript segment for review. Never use for questions about content or note edits.", json!({}), vec![]));
+        specs.push(("correct_transcript", "Use alone as the first tool when the latest user requests transcript spelling checks, names, terminology or misheard word corrections, including implicit corrections like 'The product is called MAAP' or 'Sarah is actually Sara'. Find variants locally. Supply the preferred spelling and optional before verbatim from the question. Omit both for a general quick check. Never use for questions about content or note edits.", json!({"preferred":string,"before":string}), vec![]));
     }
     let definitions = specs.into_iter().map(|(name, description, mut properties, required)| {
         if !matches!(name, "review_recording" | "correct_transcript") {
@@ -317,9 +317,10 @@ pub(super) async fn run(
                 && round == 0
                 && selected.len() == 1
                 && selected[0].name == "correct_transcript"
-                && selected[0].args == json!({})
             {
-                return proofread::scan(api, &library, question, emit).await;
+                let task = targeted::arguments(question, &selected[0].args)
+                    .unwrap_or(targeted::Task::Interpret);
+                return targeted::planned(api, &library, question, task, emit).await;
             }
             if comprehensive || selected.is_empty() {
                 fallback = evidence.is_empty();
@@ -372,6 +373,9 @@ pub(super) async fn run(
                         .filter(|s| s.len() < 20)
                         .unwrap_or("");
                     emit(activity(&call.name, detail, count, 0));
+                    if let Some(n) = result["similar"].as_u64() {
+                        emit(activity("similar", "", n as usize, 0))
+                    }
                     if call.name != "list_notes" {
                         collect(&mut evidence, &result);
                     }
@@ -403,7 +407,7 @@ pub(super) async fn run(
     }
     // Providers without tool support still handle common correction requests.
     if fallback && can_correct && evidence.is_empty() && correction_request(&normalized) {
-        return proofread::scan(api, &library, question, emit).await;
+        return targeted::planned(api, &library, question, targeted::Task::Interpret, emit).await;
     }
     full |= comprehensive;
     let mut pinned = vec![];
@@ -461,6 +465,9 @@ pub(super) async fn run(
                     result["items"].as_array().unwrap().len(),
                     0,
                 ));
+                if let Some(n) = result["similar"].as_u64() {
+                    emit(activity("similar", "", n as usize, 0))
+                }
                 collect(&mut evidence, &result);
             }
         }
@@ -569,6 +576,39 @@ mod tests {
             ]}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn fuzzy_retrieval_is_scoped_and_preserves_quotes() {
+        let mut r = record();
+        r.transcript.segments[0].text = "Launch map this Friday".into();
+        r.transcript.segments[1].text = "MAAP launch".into();
+        let mut l = Library::new(&r, sources(&r, None, Scope::Transcript).unwrap(), &[], 2048);
+        l.index = Some(std::sync::Arc::new(crate::variants::Index::build(vec![
+            String::new(),
+            r.transcript.segments[0].text.clone(),
+            r.transcript.segments[1].text.clone(),
+        ])));
+        let hits = l
+            .read(
+                "search_recording",
+                &json!({"query":"What did we discuss about MAAP?"}),
+            )
+            .unwrap();
+        assert_eq!(hits["items"][0][0], "T2");
+        assert_eq!(hits["items"][1][3], "Launch map this Friday");
+        assert_eq!(hits["similar"], 1);
+        let restricted = l
+            .read("search_recording", &json!({"query":"MAAP","id":"T2"}))
+            .unwrap();
+        assert_eq!(restricted["items"].as_array().unwrap().len(), 1);
+        let notes = Library::new(&r, sources(&r, None, Scope::Notes).unwrap(), &[], 2048);
+        assert_eq!(
+            notes
+                .read("search_recording", &json!({"query":"MAAP"}))
+                .unwrap()["items"],
+            json!([])
+        );
     }
 
     #[test]
@@ -752,15 +792,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn corrections_conditional_review_retries_and_checks_original_request() {
+        let question = "Replace map with MAAP only for the product";
+        let reply = reply(
+            r#"{"decisions":[{"id":2,"decision":"keep"},{"id":1,"decision":"correct"}]}"#,
+            false,
+        );
+        let (api, handle) = mock("openai", vec![(429, json!({})), reply]);
+        let ix = crate::variants::Index::build(vec![
+            String::new(),
+            "Demo map.".into(),
+            "Open the map.".into(),
+        ]);
+        let mut answer = String::new();
+        targeted::review_matches(
+            Some(&api),
+            std::sync::Arc::new(ix),
+            vec![],
+            targeted::parse(question, false).unwrap(),
+            question,
+            |d| {
+                if let ChatDelta::Answer(a) = d {
+                    answer = a
+                }
+            },
+        )
+        .await
+        .unwrap();
+        let bodies = handle.join().unwrap();
+        assert_eq!(bodies[0], bodies[1]);
+        let text = bodies[0]["messages"][0]["content"].as_str().unwrap();
+        assert!(text.contains("only for the product"));
+        assert_eq!(text.matches("Open the").count(), 1);
+        let doc: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(doc["corrections"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["corrections"][0]["after"], "MAAP");
+    }
+    #[tokio::test]
+    async fn corrections_never_preselect_repetition_and_preserve_local_on_invalid_reply() {
+        let ix = std::sync::Arc::new(crate::variants::Index::build(vec![
+            String::new(),
+            "Welcome back".into(),
+            "Welcome back everyone".into(),
+        ]));
+        for text in [
+            r#"{"decisions":[{"id":1,"decision":"correct"}]}"#,
+            "invalid",
+        ] {
+            let (api, handle) = mock("openai", vec![reply(text, false)]);
+            let mut answer = String::new();
+            targeted::review_matches(
+                Some(&api),
+                ix.clone(),
+                vec![],
+                targeted::Task::Check,
+                "Check spelling",
+                |d| {
+                    if let ChatDelta::Answer(a) = d {
+                        answer = a
+                    }
+                },
+            )
+            .await
+            .unwrap();
+            let doc: Value = serde_json::from_str(&answer).unwrap();
+            assert_eq!(doc["corrections"][0]["source"], "repeat");
+            assert_eq!(doc["corrections"][0]["certain"], false);
+            handle.join().unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn corrections_scan_transcript_only_and_publish_once() {
         let call = json!({"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[
             {"id":"check","type":"function","function":{"name":"correct_transcript","arguments":"{}"}}
         ]}}]});
-        let edit = json!({"edits":[{"part":1,"quote":"Pricing approved","before":"Pricing","after":"Prizing","certain":false}]});
+        let edit = json!({"decisions":[{"id":1,"decision":"uncertain"}]});
         let (api, handle) = mock("openai", vec![(200, call), reply(&edit.to_string(), false)]);
         let r = record();
         let mut l = Library::new(&r, sources(&r, None, Scope::All).unwrap(), &[], 2048);
         l.proofread = proofread::Mode::Auto;
+        l.index = Some(std::sync::Arc::new(crate::variants::Index::build(
+            std::iter::once(String::new())
+                .chain(r.transcript.segments.iter().map(|s| s.text.clone()))
+                .collect(),
+        )));
         l.vocabulary.push(vocabulary::Spelling {
             term: "Prizing".into(),
             variants: vec!["Pricing".into(), "hidden variant".into()],
@@ -792,7 +908,7 @@ mod tests {
         assert_eq!(answers.len(), 1);
         assert_eq!(
             serde_json::from_str::<Value>(&answers[0]).unwrap(),
-            json!({"corrections":[{"id":1,"start":0,"before":"Pricing","after":"Prizing","certain":false}]})
+            json!({"corrections":[{"id":1,"start":0,"before":"Pricing","after":"Prizing","certain":false,"source":"vocabulary"}]})
         );
     }
 

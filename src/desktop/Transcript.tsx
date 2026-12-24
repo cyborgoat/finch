@@ -1,3 +1,4 @@
+import { Variants } from "./Variants"
 import { TranscriptSelection, type ChatRequest } from "./TranscriptSelection"
 import { TranscriptField, type TranscriptEditor } from "./TranscriptEditor"
 import { nearestTurn, speakerGroups } from "./transcriptTimeline"
@@ -30,6 +31,9 @@ import {
 } from "lucide-react"
 import {
   type RecordingData,
+  type TranscriptHit,
+  call,
+  report,
   type Segment,
   type SideNote,
   mod,
@@ -47,7 +51,7 @@ function findText(
   text: string,
   speaker: string | undefined,
   query: string,
-  cursor: number,
+  hits: TranscriptHit[] | undefined,
   notes: Map<number, SideNote>,
   annotated: boolean,
   detached: SideNote[],
@@ -55,22 +59,52 @@ function findText(
   const lines = new Map<number, ReactNode[]>()
   let count = 0
   const markers: number[] = []
-  if (!query) return { lines, count, markers }
+  let similar = 0
+  if (!query) return { lines, count, markers, similar }
+  const byLine = new Map<number, TranscriptHit[]>()
+  for (const hit of hits ?? []) {
+    if (hit.category === "exact") continue
+    const row = hit.id === 0 ? 0 : hit.id - 1
+    const list = byLine.get(row) ?? []
+    list.push(hit)
+    byLine.set(row, list)
+  }
   const literal = query.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&")
   const pattern = new RegExp(literal, "giu")
   function highlight(value: string, index: number) {
     const parts: ReactNode[] = []
     let start = 0
-    for (const match of value.matchAll(pattern)) {
-      parts.push(value.slice(start, match.index))
+    const candidates = byLine.get(index) ?? []
+    let offset = 0
+    function append(at: number, end: number, approximate: boolean) {
+      if (at < start || end > value.length) return
+      parts.push(value.slice(start, at))
       parts.push(
-        <mark key={count} aria-current={cursor === count}>
-          {match[0]}
+        <mark
+          key={count}
+          data-hit={count}
+          className={approximate ? "similarMatch" : undefined}
+        >
+          {value.slice(at, end)}
         </mark>,
       )
       count++
-      start = match.index + match[0].length
+      if (approximate) similar++
+      start = end
     }
+    // Literal matches take precedence even inside a longer proposed variant.
+    function before(until: number) {
+      while (offset < candidates.length && candidates[offset].start < until) {
+        const hit = candidates[offset++]
+        if (hit.start + hit.length <= until)
+          append(hit.start, hit.start + hit.length, true)
+      }
+    }
+    for (const match of value.matchAll(pattern)) {
+      before(match.index)
+      append(match.index, match.index + match[0].length, false)
+    }
+    before(value.length)
     if (parts.length) {
       lines.set(index, [...parts, value.slice(start)])
       const segment = segments[index < 0 ? -index - 1 : index]
@@ -85,7 +119,7 @@ function findText(
     if (!annotated || n) highlight(s.text, i)
     if (n) highlight(n.body, -1 - i)
   })
-  return { lines, count, markers }
+  return { lines, count, markers, similar }
 }
 
 export type TranscriptTarget =
@@ -155,30 +189,65 @@ export function Transcript({
   const [cursor, setCursor] = useState(0)
   const toggle = useRef<HTMLButtonElement>(null)
   const query = search?.trim() ?? ""
+  const [includeVariants, setIncludeVariants] = useState(false)
+  const [found, setFound] = useState<{
+    id: string
+    query: string
+    transcript: RecordingData["transcript"]
+    hits: TranscriptHit[]
+  }>()
+  const expand =
+    includeVariants && !partial && query.length > 0 && query.length <= 100
+  const hits =
+    expand &&
+    found?.id === r.id &&
+    found.query === query &&
+    found.transcript === r.transcript
+      ? found.hits
+      : undefined
+  useEffect(() => {
+    if (!expand) return
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void call("search_transcript", { id: r.id, query })
+        .then((hits) => {
+          if (!cancelled)
+            setFound({ id: r.id, query, transcript: r.transcript, hits })
+        })
+        .catch((error) => {
+          if (!cancelled) report(error)
+        })
+    }, 180)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [expand, r.id, r.transcript, query])
   function only(speaker?: string) {
     setFilter(speaker)
     setCursor(0)
   }
   function closeSearch() {
     setSearch(null)
+    setIncludeVariants(false)
     setCursor(0)
     toggle.current?.focus()
   }
   const groups = useMemo(() => speakerGroups(segments), [segments])
   const current = filter && groups.has(filter) ? filter : undefined
-  const { lines, count, markers } = useMemo(
+  const { lines, count, markers, similar } = useMemo(
     () =>
       findText(
         segments,
         text,
         current,
         query,
-        cursor,
+        hits,
         notes,
         annotated,
         detached,
       ),
-    [segments, text, current, query, cursor, notes, annotated, detached],
+    [segments, text, current, query, hits, notes, annotated, detached],
   )
   useEffect(() => {
     mark(markers)
@@ -188,12 +257,15 @@ export function Transcript({
   function move(step: number) {
     if (count) setCursor((cursor + step + count) % count)
   }
-  useEffect(() => {
-    if (query)
-      panel.current
-        ?.querySelector('mark[aria-current="true"]')
-        ?.scrollIntoView({ block: "nearest" })
-  }, [query, cursor, current, count])
+  useLayoutEffect(() => {
+    const active = panel.current?.querySelector<HTMLElement>(
+      '[data-hit="' + cursor + '"]',
+    )
+    if (!active) return
+    active.setAttribute("aria-current", "true")
+    active.scrollIntoView({ block: "nearest" })
+    return () => active.removeAttribute("aria-current")
+  }, [lines, cursor, editing])
   const active = segments.findIndex((s) => s.start <= time && s.end > time)
   useEffect(() => {
     if (
@@ -224,6 +296,7 @@ export function Transcript({
     setFollow("at" in reveal)
     setFilter(undefined)
     showNotes("query" in reveal && !!reveal.side)
+    setIncludeVariants(false)
     setSearch("query" in reveal ? reveal.query : null)
     setCursor(0)
   }
@@ -235,7 +308,9 @@ export function Transcript({
     if (!reveal || reveal === lastTarget.current) return
     lastTarget.current = reveal
     if ("query" in reveal) {
-      const hits = Array.from(panel.current?.querySelectorAll("mark") ?? [])
+      const hits = Array.from(
+        panel.current?.querySelectorAll("mark[data-hit]") ?? [],
+      )
       const index = hits.findIndex((hit) => {
         if (reveal.side)
           return (
@@ -404,6 +479,19 @@ export function Transcript({
           </Icon>
         </div>
       </header>
+      {corrections.variants?.id === r.id && (
+        <Variants
+          key={r.id}
+          record={r}
+          editor={corrections}
+          seek={seek}
+          reveal={(row) =>
+            panel.current
+              ?.querySelector<HTMLElement>('[data-row="' + row + '"]')
+              ?.scrollIntoView({ block: "center" })
+          }
+        />
+      )}
       {editable && !editing && !side.draft && (
         <>
           <TranscriptSelection
@@ -411,6 +499,9 @@ export function Transcript({
             record={r}
             ask={ask}
             edit={startEdit}
+            variants={(before) =>
+              corrections.setVariants({ id: r.id, before, preferred: before })
+            }
             annotate={editRow}
           />
           <div className="reviewActions">
@@ -457,10 +548,31 @@ export function Transcript({
               setCursor(0)
             }}
           />
+          {!partial && !!text && (
+            <button
+              className="findVariantsToggle"
+              aria-pressed={includeVariants}
+              onClick={() => {
+                setIncludeVariants(!includeVariants)
+                setCursor(0)
+              }}
+            >
+              {t("Include variants", "包含变体")}
+            </button>
+          )}
           <span role="status">
             {query &&
               (count
-                ? cursor + 1 + " / " + count
+                ? cursor +
+                  1 +
+                  " / " +
+                  count +
+                  (similar
+                    ? t(
+                        " · " + similar + " similar",
+                        " · " + similar + " 个相似",
+                      )
+                    : "")
                 : t("No matches", "无匹配项"))}
           </span>
           <Icon

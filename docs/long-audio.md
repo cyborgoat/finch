@@ -13,7 +13,11 @@ Open **Settings → Speech models**, select **Edit** beside a profile and choose
 | **Fast** | Transcribe in roughly 30-second chunks while identifying speakers locally. Add labels to the preview when ready. | Use the same short chunks and keep any provider labels. |
 | **Precise** | Wait for denser speaker analysis, then send one request per detected turn, splitting turns longer than 12 minutes. | Send consecutive chunks of up to 12 minutes and keep any provider labels. |
 
-Choose **Fast** for an early preview. It includes silence and looks for quiet cuts near the end of each chunk. **Precise** can help when a text-only model combines different speakers in one sentence. A conversation with frequent interruptions can produce hundreds of requests. Check the provider's duration limits, pricing and rate limits before choosing this mode.
+Finch can raise the level of quiet speech by up to 12 dB in temporary uploads when speech stands out from background noise and there is enough headroom. Your saved audio, speaker analysis and timeline stay unchanged.
+
+Choose **Fast** for an early preview. Finch looks for sustained pauses in the last two seconds of each chunk. If a cut falls within speech, later requests may include up to half a second of preceding audio once the provider has returned reliable word times. Finch removes a duplicate only when the same word covers the same speech in both clips. Words heard in just one clip keep their original times. Uncertain repetitions remain available for review. If timing is missing on an overlapping response, Finch retries that chunk without overlap.
+
+**Precise** can help when a text-only model combines different speakers in one sentence. A conversation with frequent interruptions can produce hundreds of requests. Check the provider's duration limits, pricing and rate limits before choosing this mode.
 
 ## Read progress
 

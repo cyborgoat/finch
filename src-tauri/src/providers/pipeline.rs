@@ -1,6 +1,6 @@
 //! Independent ASR and diarization workers. Only the coordinator commits a transcript.
 use super::Api;
-use crate::{alignment, speakers, store::*};
+use crate::{alignment, asr_audio, speakers, store::*};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use serde::Serialize;
 use serde_json::json;
@@ -168,39 +168,35 @@ async fn analyze(
     Ok(turns)
 }
 
-// Seek only near each boundary. Every sample belongs to exactly one upload.
-fn plan(path: &Path, fast: bool) -> Result<Vec<Segment>> {
+// Logical spans always partition the original samples. Record whether each
+// starts in speech, reserving room for optional preroll in that case.
+fn plan(path: &Path, fast: bool) -> Result<(Vec<Segment>, Vec<bool>)> {
     let mut reader = hound::WavReader::open(path).map_err(err)?;
     let rate = reader.spec().sample_rate;
     let n = reader.duration();
     let limit = rate * if fast { 30 } else { 720 };
     let mut start = 0;
     let mut parts = Vec::new();
+    let mut edges = vec![];
+    let mut active = false;
     while start < n {
-        let mut end = (start + limit).min(n);
+        edges.push(active);
+        let mut end = (start + limit - if active { rate / 2 } else { 0 }).min(n);
         if fast && end < n {
             let scan = end - 2 * rate;
             reader.seek(scan).map_err(err)?;
-            let width = rate / 10;
-            let mut energy = 0u64;
-            let mut best = u64::MAX;
-            for (i, v) in reader
+            let samples = reader
                 .samples::<i16>()
                 .take((2 * rate) as usize)
-                .enumerate()
-            {
-                energy += v.map_err(err)?.unsigned_abs() as u64;
-                if (i as u32 + 1).is_multiple_of(width) {
-                    if energy <= best {
-                        best = energy;
-                        end = scan + i as u32 + 1 - width / 2;
-                    }
-                    energy = 0;
-                }
-            }
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(err)?;
+            let (offset, in_speech) = asr_audio::cut(&samples, rate);
+            end = scan + offset;
+            active = in_speech;
             // Avoid a sub-second last request.
             if n - end < rate {
                 end = n - rate;
+                active = true;
             }
         }
         parts.push(Segment {
@@ -210,7 +206,7 @@ fn plan(path: &Path, fast: bool) -> Result<Vec<Segment>> {
         });
         start = end;
     }
-    Ok(parts)
+    Ok((parts, edges))
 }
 
 struct Batch<'a> {
@@ -228,11 +224,13 @@ impl Batch<'_> {
         index: usize,
         span: &Segment,
         total: usize,
-    ) -> Result<(usize, Transcript, bool)> {
+        pad: bool,
+    ) -> Result<(usize, CachedChunk, bool)> {
         let id = &self.recording.id;
         let c = &self.api.config;
         let mut stamp = json!([
-            "v2",
+            "v4-verified-overlap",
+            pad,
             self.recording.audio.file,
             c.id,
             c.model,
@@ -251,47 +249,71 @@ impl Batch<'_> {
         }
         if let Some(mut saved) = self.db.chunk(id, index, &stamp)? {
             if self.precise {
-                for s in &mut saved.segments {
+                for s in &mut saved.fragment.segments {
                     s.speaker = span.speaker.clone();
                 }
             }
             return Ok((index, saved, true));
         }
-        let path = self.db.path(&self.recording.audio);
-        let clip = span.clone();
-        let bytes = tokio::task::spawn_blocking(move || {
-            let reader = hound::WavReader::open(path).map_err(err)?;
-            speakers::clip(reader, &clip)
-        })
-        .await
-        .map_err(err)??;
-        if self.track.cancel.is_cancelled() {
-            return Err("Cancelled".into());
+        let mut clip = span.clone();
+        if pad {
+            clip.start = (clip.start - 0.5).max(0.)
         }
-        let mut response = self
-            .api
-            .transcribe(bytes, self.language)
+        let part = if total > 1 { index + 1 } else { 0 };
+        let mut chunk = loop {
+            let path = self.db.path(&self.recording.audio);
+            let upload = clip.clone();
+            let bytes = tokio::task::spawn_blocking(move || {
+                let reader = hound::WavReader::open(path).map_err(err)?;
+                speakers::clip(reader, &upload)
+            })
             .await
-            .map_err(|e| format!("Part {}/{} · {e}", index + 1, total))?;
-        if c.model.to_ascii_lowercase().contains("qwen3-asr") {
-            alignment::clean_qwen(&mut response);
-        }
-        let mut fragment = alignment::parse(
-            &response,
-            span,
-            if total > 1 { index + 1 } else { 0 },
-            self.local_labels,
-        )?;
+            .map_err(err)??;
+            if self.track.cancel.is_cancelled() {
+                return Err("Cancelled".into());
+            }
+            let mut response = self
+                .api
+                .transcribe(bytes, self.language)
+                .await
+                .map_err(|e| format!("Part {}/{} · {e}", index + 1, total))?;
+            if c.model.to_ascii_lowercase().contains("qwen3-asr") {
+                alignment::clean_qwen(&mut response);
+            }
+            let mut fragment = alignment::parse(&response, &clip, part, self.local_labels)?;
+            let padded = clip.start < span.start;
+            // Do not switch a provider's labeled segment track to unlabeled words.
+            let track = if self.local_labels || !response["segments"].is_array() {
+                alignment::verified_words(&response, &fragment.text, &clip, part)
+            } else {
+                None
+            };
+            let words = track.is_some();
+            if padded {
+                let Some(segments) = track else {
+                    // A provider switched timing format. Retry once without overlap.
+                    clip = span.clone();
+                    continue;
+                };
+                fragment.segments = segments;
+            }
+            break CachedChunk {
+                fragment,
+                words,
+                padded,
+            };
+        };
+        let fragment = &mut chunk.fragment;
         if self.precise && !fragment.text.is_empty() {
             fragment.segments = vec![Segment {
                 text: fragment.text.clone(),
                 ..span.clone()
             }];
         }
-        self.db.save_chunk(id, index, &stamp, &fragment)?;
-        Ok((index, fragment, false))
+        self.db.save_chunk(id, index, &stamp, &chunk)?;
+        Ok((index, chunk, false))
     }
-    async fn run(&self, parts: &[Segment]) -> Result<Option<String>> {
+    async fn run(&self, parts: &[Segment], edges: &[bool]) -> Result<Option<String>> {
         let total = parts.len();
         self.track.update(|s| {
             s.job.stage = if self.precise { "turns" } else { "chunks" }.into();
@@ -304,22 +326,55 @@ impl Batch<'_> {
         let mut language = None;
         let mut next = 0;
         let mut cached = 0;
+        // Keep the initial wave parallel and contiguous. Enable overlap only
+        // after the provider has demonstrated usable word timestamps.
+        let mut timed = vec![false; total];
+        let mut confirmed = false;
+        let mut disabled = false;
         for done in 1..=total {
             while active.len() < self.api.parallelism() && !self.track.cancel.is_cancelled() {
                 let Some((index, span)) = queued.next() else {
                     break;
                 };
-                active.push(self.fetch(index, span, total));
+                let pad = confirmed && !disabled && edges.get(index) == Some(&true);
+                active.push(self.fetch(index, span, total, pad));
             }
             let (index, fragment, hit) = active.next().await.ok_or("Cancelled")??;
+            timed[index] = fragment.words;
+            if fragment.words {
+                confirmed = true
+            } else if !fragment.fragment.text.is_empty() {
+                disabled = true
+            }
             cached += usize::from(hit);
             complete[index] = Some(fragment);
+            // A parallel upload can finish before its left neighbor. If that
+            // neighbor has no reliable word track, use a contiguous clip.
+            for i in next..total {
+                let Some(chunk) = &complete[i] else { break };
+                if chunk.padded && !timed[i - 1] {
+                    let (_, retry, _) = self.fetch(i, &parts[i], total, false).await?;
+                    timed[i] = retry.words;
+                    complete[i] = Some(retry);
+                }
+            }
             self.track.update(|s| {
                 s.job.parts = Some((done, total));
                 let mut delta = Vec::new();
+                let mut replace = false;
                 // Publish the contiguous prefix, irrespective of request completion order.
                 while let Some(Some(_)) = complete.get(next) {
-                    let fragment = complete[next].take().unwrap();
+                    let chunk = complete[next].take().unwrap();
+                    let mut fragment = chunk.fragment;
+                    if chunk.padded {
+                        if let Some(left) = s.fragments.last_mut() {
+                            replace |= asr_audio::restore_preroll(
+                                left,
+                                &mut fragment.segments,
+                                parts[next].start,
+                            );
+                        }
+                    }
                     if language.is_none() {
                         language = fragment.language;
                     }
@@ -337,7 +392,14 @@ impl Batch<'_> {
                     s.timings["asr_ms"] = json!(self.track.start.elapsed().as_millis());
                     s.timings["cached_chunks"] = cached.into();
                 }
-                (delta, false)
+                if replace {
+                    delta = s
+                        .fragments
+                        .iter()
+                        .flat_map(|f| alignment::align(f, s.turns.as_deref()))
+                        .collect();
+                }
+                (delta, replace)
             });
         }
         Ok(language)
@@ -379,14 +441,14 @@ pub(super) async fn run(
     let language = if batch.precise {
         let turns = speakers.await?;
         track.speakers("ready", 100);
-        batch.run(&turns).await?
+        batch.run(&turns, &[]).await?
     } else {
         let asr = async {
             let path = db.path(&r.audio);
-            let parts = tokio::task::spawn_blocking(move || plan(&path, fast))
+            let (parts, edges) = tokio::task::spawn_blocking(move || plan(&path, fast))
                 .await
                 .map_err(err)??;
-            batch.run(&parts).await
+            batch.run(&parts, &edges).await
         };
         if p.diarization {
             let label = async {
@@ -474,7 +536,8 @@ mod tests {
                 .unwrap();
         }
         writer.finalize().unwrap();
-        let parts = plan(&file, true).unwrap();
+        let (parts, edges) = plan(&file, true).unwrap();
+        assert_eq!(edges, [false, false, true]);
         assert_eq!(parts.len(), 3);
         assert!((28.0..28.3).contains(&parts[0].end));
         let mut samples = 0;
@@ -585,14 +648,14 @@ mod tests {
                 };
                 assert_eq!(
                     changed
-                        .fetch(0, &parts[0], parts.len())
+                        .fetch(0, &parts[0], parts.len(), false)
                         .await
                         .err()
                         .as_deref(),
                     Some("Cancelled")
                 );
             }
-            let result = tokio::time::timeout(Duration::from_secs(8), batch.run(&parts))
+            let result = tokio::time::timeout(Duration::from_secs(8), batch.run(&parts, &[]))
                 .await
                 .unwrap();
             if pass == 2 {

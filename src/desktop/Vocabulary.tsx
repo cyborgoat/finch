@@ -183,8 +183,8 @@ export function Vocabulary({
     <div className="vocabulary stack">
       <p>
         {t(
-          "Save names and terms for this library. During transcript reviews, Finch sends matching spellings to your language model. You choose which corrections to apply.",
-          "为此录音库保存人名和术语。检查转写时，Finch 会将匹配的拼写发送给语言模型。由你决定应用哪些更正。",
+          "Save names and terms for this library. Finch uses these spellings locally and may send matching terms to your model during AI review. You choose which corrections to apply.",
+          "为此录音库保存人名和术语。Finch 在本地匹配拼写，AI 检查时可能将匹配的词条发送给语言模型。由你决定应用哪些更正。",
         )}
       </p>
       {error && (

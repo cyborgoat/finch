@@ -96,6 +96,23 @@ fn timed(
     Some(out)
 }
 
+// Overlap needs full, monotonic word coverage, never inferred segment times.
+pub fn verified_words(v: &Value, text: &str, span: &Segment, part: usize) -> Option<Vec<Segment>> {
+    let items = v["words"].as_array()?;
+    if items.iter().any(|w| {
+        w["end"]
+            .as_f64()
+            .is_none_or(|end| end > span.end - span.start + 0.02)
+    }) {
+        return None;
+    }
+    let words = timed(text, items, span, part, "word")?;
+    words
+        .windows(2)
+        .all(|w| w[0].end <= w[1].start)
+        .then_some(words)
+}
+
 pub fn parse(v: &Value, span: &Segment, part: usize, local: bool) -> Result<Transcript> {
     let segments = v["segments"].as_array();
     let words = v["words"].as_array();

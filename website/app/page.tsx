@@ -32,7 +32,7 @@ const highlights = [
   [
     Gauge,
     "Pick up where you left off",
-    "Finch remembers your place in each recording and your preferred speed. Search a transcript to see matching passages marked on the waveform.",
+    "Finch remembers your place in each recording and your preferred speed. Search a transcript to see matches on the waveform. Turn on Include variants to find similar spellings and sounds.",
   ],
   [
     TextCursorInput,
@@ -100,8 +100,8 @@ const questions = [
   [
     "Will Finch change my transcript automatically?",
     <>
-      No. Choose Check spelling or use Correct transcript in Chat and tell Finch
-      which name to look for. Finch suggests matches and leaves uncertain ones
+      No. Select a word and choose Find variants for an offline search, or use
+      Check spelling to review likely errors. Finch leaves uncertain matches
       unchecked. Review them before applying any edits. You can use the pencil
       to make a manual correction offline.{" "}
       <a href={docs + "features.md#correct-a-transcript"}>
@@ -197,9 +197,11 @@ export default function Home() {
           <div className="prose">
             <h2 id="corrections-title">Get the names right.</h2>
             <p>
-              Tell Chat how to spell a name once. Finch looks for likely
-              variations across the recording. Try the example to correct the
-              product name while leaving the office map alone.
+              Tell Chat how to spell a name or select a word and choose
+              <strong> Find variants</strong>. Finch searches locally for
+              similar spellings and sounds in English and Mandarin. Chat
+              also looks for those variants when you ask about a name.
+              Try correcting the product name while leaving the office map alone.
             </p>
             <p>
               Review each match, apply your choices together or undo the batch.
@@ -258,10 +260,11 @@ export default function Home() {
               beside Send.
             </p>
             <p>
-              <strong>Spelling reviews</strong> can send the full transcript in
-              batches and matching vocabulary entries to your language model.
-              Audio and notes stay out of these checks. Manage saved terms in
-              Settings → Vocabulary.
+              <strong>Quick check</strong> finds likely errors on your device
+              and sends uncertain excerpts and suggested spellings to your
+              model for review. <strong>Full AI review</strong> can send the
+              entire transcript and matching vocabulary in batches. Both
+              exclude audio and notes.
             </p>
           </div>
         </section>

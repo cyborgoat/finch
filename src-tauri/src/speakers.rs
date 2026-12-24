@@ -597,6 +597,7 @@ pub fn clip(
         .into_inner()
         .read_exact(&mut wav[header..])
         .map_err(err)?;
+    crate::asr_audio::lift(&mut wav[header..], spec.sample_rate);
     Ok(wav)
 }
 #[cfg(test)]
