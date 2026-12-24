@@ -1,23 +1,22 @@
-Finch 0.0.7 helps you find misheard names, review spelling locally and catch words that fall between audio chunks.
+Finch 0.0.8 groups transcript turns, improves playback navigation, streams Quick check results and adds zoomable note text.
 
-## Find a name across a recording
+## Review transcripts and playback
 
-- Select a word and choose **Find variants** to look for similar spellings and sounds in English and Mandarin, including mixed-language product names. Review each match offline before applying changes.
-- Ask Chat “What did we decide about MAAP?” and Finch can find passages transcribed as “map”. **⌘ F** on Mac and **Ctrl F** on Windows still search literally unless you turn on **Include variants**.
-- Choose **Check spelling** for a **Quick check**. Finch searches locally and can send uncertain excerpts to your configured model. Without a model, suggestions stay on your device. **Full AI review** sends the whole transcript in batches.
+- Consecutive segments from one speaker share a heading, with a new paragraph after a five-second pause. Play beside a timestamp stops at the end of the turn, or choose **⋯ → Play continuously from here**. Expand a turn's segment count to listen to individual segments.
+- Renaming a speaker updates every segment from that detected speaker across the recording. Choose **This turn** or **This segment** for a one-off correction, or **Speakers** to rename every instance of a displayed name.
+- Hover or drag over the waveform to preview a time, release to seek without changing playback state, zoom with **+** and **−**, pan or choose **Fit**, and click the clock to jump to `MM:SS` or `HH:MM:SS`. Trimming now supports **Set start here**, **Set end here** and **Preview selection**.
 
-## Clearer audio and simpler controls
+## Smarter Quick check and cleaner workspace
 
-- Finch can boost quiet speech in temporary uploads. **Fast** mode looks for pauses and uses overlapping audio when word timing is reliable. Finch removes verified duplicates and leaves uncertain repetitions for review. The original audio and timeline stay intact.
-- Use **New note** for a blank note, summary or template. In Chat, open **+** to draft a note or check spelling. Select the model name to see the destination or switch profiles.
-- The Chinese interface keeps feature names such as **Ask Finch** and **Find variants** in English alongside Chinese instructions.
-- **Cancel** discards progress for the current transcription or note job. Saved transcripts and notes stay intact. Failed and interrupted jobs still support recovery.
+- **Quick check** streams confirmed corrections as batches finish (up to three concurrent batches on remote profiles, one locally), selects clear typos immediately, and hides unconfirmed spelling guesses even if AI review stops or fails. Longer repeated phrases at segment boundaries appear unchecked for listening first.
+- **Notes** shows a temporary card while a note is generating. Hold **⌘** (macOS) or **Ctrl** (Windows) and scroll, or use **⌘ / Ctrl + / − / 0**, to resize note text across Edit, View and Markdown source modes.
+- Remote HTTP warnings now appear only when adding a model profile or changing its Base URL. Routine setup notices stay out of the main workspace and the closed Chat selector shows only the model name.
 
-[Transcript corrections](https://github.com/x21labs/finch/blob/v0.0.7/docs/features.md#correct-a-transcript) · [Audio processing and retries](https://github.com/x21labs/finch/blob/v0.0.7/docs/long-audio.md)
+[Review a meeting](https://github.com/x21labs/finch/blob/v0.0.8/docs/features.md#review-a-meeting) · [Transcript corrections](https://github.com/x21labs/finch/blob/v0.0.8/docs/features.md#correct-a-transcript)
 
 ## Downloads
 
-- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.7/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.7/Finch-0.0.7-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.8/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
+- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.8/Finch-0.0.8-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
