@@ -598,6 +598,12 @@ impl Index {
 
     pub fn check_transcript_spelling(&self, vocab: &[vocabulary::Spelling]) -> Vec<Match> {
         let mut out = self.quick.clone();
+        // A saved spelling wins over the general confusion dictionary.
+        if !vocab.is_empty() {
+            let known: HashSet<_> = vocab.iter().map(|v| norm(&v.term)).collect();
+            out.0
+                .retain(|(_, m)| m.source != "dictionary" || !known.contains(&norm(&m.before)));
+        }
         for entry in vocab {
             for alias in &entry.variants {
                 self.phrase(&mut out, alias, &entry.term, "vocabulary", false)
@@ -605,6 +611,28 @@ impl Index {
             self.phrase(&mut out, &entry.term, &entry.term, "format", false);
             self.similar(&mut out, &Query::target(&entry.term));
         }
+        // Keep general checks away from identifiers, including query strings
+        // and email aliases. Bound both scans on unbroken transcripts.
+        out.0.retain_mut(|(_, m)| {
+            // A saved brand's casing alone doesn't establish the speaker's
+            // intent (e.g. "apple" vs "Apple"). Ask for context first.
+            if m.source == "format" {
+                m.certain = false;
+            }
+            let text = &self.rows[m.id];
+            let end = m.byte + m.before.len();
+            let left = &text[text.ceil_char_boundary(m.byte.saturating_sub(256))..m.byte];
+            let right = &text[end..text.floor_char_boundary((end + 256).min(text.len()))];
+            let prefix = left.rsplit(char::is_whitespace).next().unwrap_or("");
+            let suffix = right.split(char::is_whitespace).next().unwrap_or("");
+            !prefix.contains(['@', '/', '#'])
+                && !suffix.contains(['@', '/'])
+                && !prefix.ends_with('_')
+                && !suffix.starts_with('_')
+                && !suffix
+                    .strip_prefix('.')
+                    .is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        });
         out.finish()
     }
     fn precompute(&self) -> Candidates {
@@ -615,12 +643,17 @@ impl Index {
                 continue;
             };
             for &i in self.words.get(wrong).into_iter().flatten() {
-                let replacement = if self.span(i, i).starts_with(char::is_uppercase) {
-                    right[..1].to_uppercase() + &right[1..]
-                } else {
-                    right.into()
-                };
-                self.add(&mut out, i, i, &replacement, "dictionary", 70, false)
+                let token = self.span(i, i);
+                // Skip initials, mixed-case identifiers and normalized lookalikes.
+                if token == wrong {
+                    let certain = wrong.len() >= 5 && !matches!(wrong, "calender" | "publically");
+                    self.add(&mut out, i, i, right, "dictionary", 70, certain);
+                    continue;
+                }
+                if token == wrong[..1].to_uppercase() + &wrong[1..] {
+                    let replacement = right[..1].to_uppercase() + &right[1..];
+                    self.add(&mut out, i, i, &replacement, "dictionary", 70, false)
+                }
             }
         }
         // A rare near-spelling of a recurring name, or an inconsistent brand casing.
@@ -639,13 +672,19 @@ impl Index {
             if n < 3 || n * 2 <= positions.len() {
                 continue;
             }
-            let named = preferred.chars().any(char::is_uppercase);
-            if named {
+            // Frequency alone confuses common inflections like project/projects.
+            // Internal capitals give more evidence of a consistent brand style
+            // than an ordinary sentence-initial capital.
+            if !preferred.bytes().all(|b| b.is_ascii_alphabetic()) {
+                continue;
+            }
+            let brand = preferred.bytes().skip(1).any(|b| b.is_ascii_uppercase());
+            if brand {
                 for &i in positions {
                     self.add(&mut out, i, i, preferred, "consistency", 65, false)
                 }
             }
-            if !named && key.len() < 7 {
+            if key.len() < 5 || !(brand || preferred.starts_with(char::is_uppercase)) {
                 continue;
             }
             for i in 0..=key.len() {
@@ -657,7 +696,13 @@ impl Index {
             }
         }
         for (word, pos) in &self.words {
-            if pos.len() != 1 || !word.is_ascii() || !(4..=33).contains(&word.len()) {
+            if pos.len() != 1 || !(4..=33).contains(&word.len()) {
+                continue;
+            }
+            let observed = self.span(pos[0], pos[0]);
+            if !observed.starts_with(char::is_uppercase)
+                || !observed.bytes().all(|b| b.is_ascii_alphabetic())
+            {
                 continue;
             }
             let mut seen = HashSet::new();
@@ -667,7 +712,15 @@ impl Index {
                     form.remove(i);
                 }
                 for &preferred in deletes.get(&form).into_iter().flatten() {
-                    if seen.insert(preferred) && strsim::osa_distance(word, &norm(preferred)) == 1 {
+                    if !seen.insert(preferred) {
+                        continue;
+                    }
+                    let target = preferred.to_ascii_lowercase();
+                    if word.as_bytes()[0] == target.as_bytes()[0]
+                        && word.strip_suffix('s') != Some(&target)
+                        && target.strip_suffix('s') != Some(word)
+                        && strsim::osa_distance(word, &target) == 1
+                    {
                         self.add(
                             &mut out,
                             pos[0],
@@ -699,7 +752,12 @@ impl Index {
                 && positions.len() * 2 > group.values().map(Vec::len).sum::<usize>()
             {
                 for &i in group.values().filter(|v| v.len() == 1).flatten() {
-                    self.add(&mut out, i, i + 1, preferred, "sound", 45, false)
+                    // Unsegmented bigrams often cross a word boundary. Require
+                    // a shared character as well as the matching pronunciation.
+                    let variant = self.span(i, i + 1);
+                    if variant.chars().zip(preferred.chars()).any(|(a, b)| a == b) {
+                        self.add(&mut out, i, i + 1, preferred, "sound", 45, false)
+                    }
                 }
             }
         }
@@ -708,12 +766,12 @@ impl Index {
             if t.row == self.tokens[i - 1].row {
                 continue;
             }
-            for n in (2..=6.min(i).min(self.tokens.len() - i)).rev() {
+            for n in (4..=6.min(i).min(self.tokens.len() - i)).rev() {
                 if self.tokens[i - n].row != t.row - 1 || self.tokens[i + n - 1].row != t.row {
                     continue;
                 }
                 let phrase = self.span(i, i + n - 1);
-                if phrase.chars().count() < 5 || phrase != self.span(i - n, i - 1) {
+                if phrase.chars().count() < 6 || phrase != self.span(i - n, i - 1) {
                     continue;
                 }
                 if let Some(next) = self.tokens.get(i + n).filter(|v| v.row == t.row) {
@@ -920,6 +978,31 @@ mod tests {
             .iter()
             .any(|m| m.before == "Recieve" && m.after == "Receive"));
         assert!(found.iter().all(|m| !m.certain));
+    }
+
+    #[test]
+    fn quick_check_is_conservative_around_names_vocabulary_and_identifiers() {
+        let ix = index(concat!(
+            "recieve Recieve RECIEVE calender teh@host.test @teh ",
+            "name+teh@host.test https://example.test/?q=teh"
+        ));
+        let hits = ix.check_transcript_spelling(&[]);
+        assert_eq!(
+            hits.iter()
+                .filter(|m| m.certain)
+                .map(|m| m.before.as_str())
+                .collect::<Vec<_>>(),
+            ["recieve"]
+        );
+        assert!(hits.iter().all(|m| m.before != "teh"));
+        let saved = vocabulary::Spelling {
+            term: "recieve".into(),
+            variants: vec![],
+        };
+        assert!(ix
+            .check_transcript_spelling(&[saved])
+            .iter()
+            .all(|m| m.after != "receive"));
     }
 
     #[test]

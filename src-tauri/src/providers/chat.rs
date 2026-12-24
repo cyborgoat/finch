@@ -254,6 +254,8 @@ pub(super) fn completion(v: &Value, anthropic: bool) -> Result<bool> {
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", content = "text", rename_all = "lowercase")]
 pub enum ChatDelta {
+    Suggestions(Vec<crate::variants::Match>),
+    Decisions(Vec<targeted::Decision>),
     Activity(Value),
     Start,
     Thinking(String),
@@ -758,7 +760,7 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
                     thinking.clear();
                     answer.clear();
                 },
-                ChatDelta::Activity(_) => {},
+                ChatDelta::Activity(_) | ChatDelta::Suggestions(_) | ChatDelta::Decisions(_) => {},
                 ChatDelta::Start => return,
             }
             let _ = delta.send(chunk);
@@ -1084,7 +1086,10 @@ mod tests {
             content.push(chunk.into(), &mut |delta| match delta {
                 ChatDelta::Thinking(s) => thinking.push_str(&s),
                 ChatDelta::Answer(s) => answer.push_str(&s),
-                ChatDelta::Start | ChatDelta::Activity(_) => unreachable!(),
+                ChatDelta::Start
+                | ChatDelta::Activity(_)
+                | ChatDelta::Suggestions(_)
+                | ChatDelta::Decisions(_) => unreachable!(),
             });
         }
         assert_eq!(thinking, "考虑 1 < 2");
@@ -1168,7 +1173,10 @@ mod tests {
                 .stream_chat(body, true, |chunk| match chunk {
                     ChatDelta::Answer(s) => answer.push_str(&s),
                     ChatDelta::Thinking(s) => thinking.push_str(&s),
-                    ChatDelta::Start | ChatDelta::Activity(_) => unreachable!(),
+                    ChatDelta::Start
+                    | ChatDelta::Activity(_)
+                    | ChatDelta::Suggestions(_)
+                    | ChatDelta::Decisions(_) => unreachable!(),
                 })
                 .await;
             provider.join().unwrap();

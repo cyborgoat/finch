@@ -829,41 +829,69 @@ mod tests {
         assert_eq!(doc["corrections"][0]["after"], "MAAP");
     }
     #[tokio::test]
-    async fn corrections_never_preselect_repetition_and_preserve_local_on_invalid_reply() {
+    async fn corrections_keep_repetitions_local_and_publish_before_model_results() {
         let ix = std::sync::Arc::new(crate::variants::Index::build(vec![
             String::new(),
-            "Welcome back".into(),
-            "Welcome back everyone".into(),
+            "Please recieve the memo. We need to review".into(),
+            "We need to review the budget".into(),
+            "Finch Finch Finch Finhc".into(),
         ]));
-        for text in [
-            r#"{"decisions":[{"id":1,"decision":"correct"}]}"#,
-            "invalid",
+        for (text, valid) in [
+            (r#"{"decisions":[{"id":3,"decision":"correct"}]}"#, true),
+            ("invalid", false),
+            (r#"{"decisions":[{"id":1,"decision":"correct"}]}"#, false),
         ] {
             let (api, handle) = mock("openai", vec![reply(text, false)]);
             let mut answer = String::new();
+            let mut initial = false;
+            let mut reviewed = false;
+            let mut partial = false;
             targeted::review_matches(
                 Some(&api),
                 ix.clone(),
                 vec![],
                 targeted::Task::Check,
                 "Check spelling",
-                |d| {
-                    if let ChatDelta::Answer(a) = d {
-                        answer = a
+                |d| match d {
+                    ChatDelta::Suggestions(edits) if !initial => {
+                        assert_eq!(edits.len(), 2);
+                        assert!(edits[0].certain);
+                        assert_eq!(edits[1].source, "repeat");
+                        assert!(!edits[1].certain);
+                        initial = true;
                     }
+                    ChatDelta::Suggestions(batch) => {
+                        assert!(initial && answer.is_empty());
+                        assert_eq!(batch.len(), 1);
+                        assert_eq!(batch[0].before, "Finhc");
+                        assert!(batch[0].certain && batch[0].source == "ai");
+                        reviewed = true;
+                    }
+                    ChatDelta::Activity(a) if a["action"] == "classify" => assert!(initial),
+                    ChatDelta::Activity(a) if a["action"] == "local_review" => partial = true,
+                    ChatDelta::Answer(a) => answer = a,
+                    _ => {}
                 },
             )
             .await
             .unwrap();
             let doc: Value = serde_json::from_str(&answer).unwrap();
-            assert_eq!(doc["corrections"][0]["source"], "repeat");
-            assert_eq!(doc["corrections"][0]["certain"], false);
-            handle.join().unwrap();
+            assert_eq!(doc["corrections"][1]["certain"], false);
+            assert_eq!(
+                doc["corrections"].as_array().unwrap().len(),
+                if valid { 3 } else { 2 }
+            );
+            assert_eq!((initial, reviewed, partial), (true, valid, !valid));
+            let calls = handle.join().unwrap();
+            let prompt = calls[0]["messages"][0]["content"].as_str().unwrap();
+            assert!(
+                prompt.contains("[[3]]") && !prompt.contains("[[1]]") && !prompt.contains("[[2]]")
+            );
         }
     }
 
     #[tokio::test]
-    async fn corrections_scan_transcript_only_and_publish_once() {
+    async fn corrections_scan_transcript_only_and_hide_uncertain_matches() {
         let call = json!({"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[
             {"id":"check","type":"function","function":{"name":"correct_transcript","arguments":"{}"}}
         ]}}]});
@@ -906,10 +934,7 @@ mod tests {
         assert!(!bodies[1].to_string().contains("hidden variant"));
         assert!(!bodies[1].to_string().contains("private material"));
         assert_eq!(answers.len(), 1);
-        assert_eq!(
-            serde_json::from_str::<Value>(&answers[0]).unwrap(),
-            json!({"corrections":[{"id":1,"start":0,"before":"Pricing","after":"Prizing","certain":false,"source":"vocabulary"}]})
-        );
+        assert!(answers[0].contains("No clear spelling fixes"));
     }
 
     #[tokio::test]

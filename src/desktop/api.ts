@@ -205,6 +205,8 @@ export type ChatDelta =
   | { kind: "start" }
   | { kind: "thinking" | "answer"; text: string }
   | { kind: "activity"; text: Activity }
+  | { kind: "suggestions"; text: import("./proposals").Correction[] }
+  | { kind: "decisions"; text: import("./proposals").ModelDecision[] }
 export type ChatScope = "all" | "transcript" | "notes" | "focus"
 export type ChatTurn = {
   mentions: Mention[]

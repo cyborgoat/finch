@@ -17,7 +17,12 @@ import {
   withoutTab,
 } from "../src/desktop/chatTabs.ts"
 import {
+  appendConfirmed,
   correctionBatch,
+  correctionChecked,
+  freezeChoices,
+  updateVerdicts,
+  validatedCorrections,
   correctionBodies,
   focusFor,
   proposals,
@@ -160,6 +165,123 @@ const record = {
   notes: [note],
   side_notes: [{ row: 0, body: "Verify" }],
 }
+
+test("progressive review keeps the initial order and freezes automatic choices at the first click", () => {
+  const edits = validatedCorrections(
+    ["recieve", "map", "飞叔", "map"].map((before, i) => ({
+      id: i + 1,
+      start: 0,
+      before,
+      after: ["receive", "MAAP", "飞书", "MAAP"][i],
+      certain: i === 0,
+    })),
+  )
+  const initial = { edits, verdicts: {} }
+  const selection = (review, decisions = {}) =>
+    edits
+      .filter((e) => correctionChecked(e, decisions, review))
+      .map((e) => e.id)
+  assert.deepEqual(selection(initial), [1])
+  const first = updateVerdicts(initial, [{ id: 3, decision: "correct" }])
+  assert.deepEqual(selection(first), [1, 3])
+  const manual = { "1:0": "rejected", "4:0": "accepted" }
+  const later = updateVerdicts(freezeChoices(first), [
+    { id: 2, decision: "correct" },
+    { id: 4, decision: "keep" },
+  ])
+  assert.equal(later.edits, edits)
+  assert.deepEqual(selection(later, manual), [3, 4])
+  assert.equal(later.verdicts["2:0"], "correct")
+  assert.equal(later.verdicts["4:0"], "keep")
+  assert.deepEqual(
+    selection(updateVerdicts(first, [{ id: 2, decision: "uncertain" }])),
+    [1, 3],
+  )
+})
+
+test("Quick check appends only confirmed fixes and preserves manual choices across batches", () => {
+  const local = {
+    id: 2,
+    start: 0,
+    before: "recieve",
+    after: "receive",
+    certain: true,
+    source: "dictionary",
+  }
+  const ai = {
+    id: 1,
+    start: 0,
+    before: "Finhc",
+    after: "Finch",
+    certain: true,
+    source: "ai",
+  }
+  const initial = { edits: [local], verdicts: {} }
+  const next = appendConfirmed(initial, [ai])
+  const record = {
+    transcript: { segments: [{ text: "Finhc" }, { text: "recieve" }] },
+  }
+  assert.equal(validatedCorrections([local], record)?.length, 1)
+  assert.equal(
+    validatedCorrections([{ ...local, start: 1 }], record),
+    undefined,
+  )
+  assert.deepEqual(correctionBodies(record, next.edits), [
+    { row: 0, body: "Finch" },
+    { row: 1, body: "receive" },
+  ])
+  assert.deepEqual(next.edits, [local, ai])
+  assert.equal(correctionChecked(ai, {}, next), true)
+  assert.equal(appendConfirmed(next, [ai]), next)
+  assert.equal(appendConfirmed(initial, [{ ...ai, certain: false }]), initial)
+  const frozen = appendConfirmed(freezeChoices(initial), [ai])
+  assert.equal(correctionChecked(ai, {}, frozen), false)
+  assert.equal(correctionChecked(local, { "2:0": "rejected" }, frozen), false)
+  const stopped = { ...initial, stopped: true }
+  assert.equal(appendConfirmed(stopped, [ai]), stopped)
+})
+
+test("stopping seals the selected edits and rejects invalid or late AI decisions", () => {
+  const edits = [
+    { id: 1, start: 0, before: "teh", after: "the", certain: true },
+    { id: 1, start: 4, before: "map", after: "MAAP", certain: false },
+    {
+      id: 2,
+      start: 0,
+      before: "test test",
+      after: "test",
+      source: "repeat",
+      certain: false,
+    },
+  ]
+  const quick = { edits, verdicts: {} }
+  const late = { id: 2, decision: "correct" }
+  for (const batch of [
+    [late, late],
+    [late, { id: 4, decision: "correct" }],
+    [{ id: 2, decision: "invalid" }],
+    [{ id: 3, decision: "correct" }],
+    [{ id: 1, decision: "keep" }],
+  ]) {
+    assert.equal(updateVerdicts(quick, batch), quick)
+  }
+  const stopped = { ...quick, stopped: true }
+  assert.equal(updateVerdicts(stopped, [late]), stopped)
+  const selected = edits.filter((e) => correctionChecked(e, {}, stopped))
+  const record = {
+    transcript: { segments: [{ text: "teh map" }, { text: "test test" }] },
+  }
+  assert.deepEqual(correctionBodies(record, selected), [
+    { row: 0, body: "the map" },
+  ])
+  assert.equal(
+    correctionBodies(
+      { transcript: { segments: [{ text: "new words" }] } },
+      selected,
+    ),
+    undefined,
+  )
+})
 
 test("correction batches preserve context and apply only selected original spans", () => {
   const record = {

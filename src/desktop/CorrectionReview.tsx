@@ -5,11 +5,13 @@ import { RememberSpelling } from "./Vocabulary"
 import type { Review } from "./chatSession"
 import type { Assistant } from "./Assistant"
 import { clock, report, useText } from "./api"
-import { correctionBodies, originalText, type Correction } from "./proposals"
-
-function occurrence(e: Correction) {
-  return e.id + ":" + e.start
-}
+import {
+  correctionBodies,
+  correctionChecked,
+  occurrence,
+  originalText,
+  type Correction,
+} from "./proposals"
 
 function excerpt(text: string, e: Correction) {
   const end = e.start + e.before.length
@@ -74,8 +76,10 @@ export function CorrectionReview({
   assistant,
   seek,
   decide,
+  stopReview,
 }: {
   edits: Correction[]
+  stopReview?: () => void
   review?: Review
   stale: boolean
   assistant: Pick<Assistant, "correcting" | "applyCorrections" | "reveal">
@@ -116,8 +120,20 @@ export function CorrectionReview({
     return rows
   }, [edits, record])
   function checked(e: Correction) {
-    const decision = review?.decisions[occurrence(e)]
-    return decision ? decision === "accepted" : e.certain
+    return correctionChecked(e, review?.decisions, review?.quick)
+  }
+  function confidence(e: Correction) {
+    const verdict = review?.quick?.verdicts[occurrence(e)]
+    if (verdict === "keep")
+      return t("AI suggests keeping the original", "AI 建议保留原文")
+    if (verdict === "correct") return t("AI confirmed", "AI 已确认")
+    const local = e.source && sources[e.source]
+    if (e.certain || e.source === "repeat") return local
+    const status =
+      stopReview && !verdict
+        ? t("Reviewing…", "AI 核对中…")
+        : t("Check in context", "请核对上下文")
+    return [local, status].filter(Boolean).join(" · ")
   }
   const selected = edits.filter(checked)
   async function apply() {
@@ -128,6 +144,7 @@ export function CorrectionReview({
         t("The transcript changed. Ask again.", "转写已更改，请重新提问。"),
       )
     setPending(true)
+    stopReview?.()
     try {
       if (await assistant.applyCorrections(record, bodies))
         decide("batch", "accepted")
@@ -177,16 +194,7 @@ export function CorrectionReview({
               </button>
             )}
             {excerpt(originalText(record, e.id) ?? "", e)}
-            {(e.source || !e.certain) && (
-              <small>
-                {[
-                  e.source && sources[e.source],
-                  !e.certain && t("Check in context", "请核对上下文"),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </small>
-            )}
+            {(e.source || !e.certain) && <small>{confidence(e)}</small>}
           </div>
         </div>
       )
@@ -251,7 +259,10 @@ export function CorrectionReview({
           <>
             <button
               disabled={pending}
-              onClick={() => decide("batch", "rejected")}
+              onClick={() => {
+                stopReview?.()
+                decide("batch", "rejected")
+              }}
             >
               {t("Discard", "放弃")}
             </button>

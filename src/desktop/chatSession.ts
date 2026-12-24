@@ -27,7 +27,11 @@ import {
 } from "./chatTabs"
 import {
   correctionBatch,
-  correctionBodies,
+  validatedCorrections,
+  appendConfirmed,
+  updateVerdicts,
+  freezeChoices,
+  type QuickReview,
   focusFor,
   proposals,
   validTargets,
@@ -36,10 +40,11 @@ import {
 
 export type Review = {
   origin: Origin
+  quick?: QuickReview
   decisions: Record<string, "accepted" | "rejected">
 }
 
-type Live = ChatTurn & { thread: string; retry?: string }
+type Live = ChatTurn & { thread: string; retry?: string; stopping?: boolean }
 type Send = {
   question: string
   profile?: Config
@@ -293,8 +298,48 @@ export function useChats(id: string, updated: number) {
       }
       let canReplace = false
       let scanning = false
+      const canReview =
+        !origin.timestamp &&
+        !origin.recap &&
+        !origin.explicitFocus &&
+        !origin.newNote &&
+        !mentions.length &&
+        (origin.scope === "transcript" || origin.scope === "all")
       const delta = new Channel<ChatDelta>((chunk) => {
         if (chunk.kind === "start") return start()
+        if (chunk.kind === "suggestions" || chunk.kind === "decisions") {
+          if (!scanning || !canReview || origin.fullReview) return
+          patch((s) => {
+            const turn = s.turns[request]
+            if (
+              s.live?.id !== request ||
+              s.live.stopping ||
+              !turn ||
+              turn.review?.decisions.batch
+            )
+              return s
+            let review = turn.review
+            if (chunk.kind === "suggestions") {
+              const edits = validatedCorrections(chunk.text, origin.record)
+              if (!edits) return s
+              if (review && !review.quick) return s
+              review = review?.quick
+                ? { ...review, quick: appendConfirmed(review.quick, edits) }
+                : { origin, decisions: {}, quick: { edits, verdicts: {} } }
+            } else {
+              if (!review?.quick) return s
+              review = {
+                ...review,
+                quick: updateVerdicts(review.quick, chunk.text),
+              }
+            }
+            return {
+              ...s,
+              turns: { ...s.turns, [request]: { ...turn, review } },
+            }
+          })
+          return
+        }
         if (chunk.kind === "activity") {
           if (chunk.text.action === "proofread") scanning = true
           if (chunk.text.action === "answer")
@@ -302,7 +347,7 @@ export function useChats(id: string, updated: number) {
           const retrying = chunk.text.action === "retry_answer"
           if (retrying) pending = { thinking: "", answer: "" }
           patch((s) => {
-            if (s.live?.id !== request) return s
+            if (s.live?.id !== request || s.live.stopping) return s
             const turn = s.turns[request]
             const steps = [...(turn.activity ?? [])]
             if (
@@ -348,19 +393,20 @@ export function useChats(id: string, updated: number) {
         })
         start()
         flush()
-        const current = client.getQueryData<Session>(sessionKey)?.live
-        const answer = current?.id === request ? current.answer : ""
-        const batch = scanning && correctionBatch(answer)
+        // Do not recreate the review when the persisted answer arrives.
+        const state = client.getQueryData<Session>(sessionKey)
+        if (
+          state?.live?.id !== request ||
+          state.live.stopping ||
+          state.turns[request]?.review?.quick
+        )
+          return
+        const answer = state.live.answer
+        const batch =
+          scanning && canReview && correctionBatch(answer, origin.record)
         const changes = !scanning && proposals(answer)
         if (
-          (batch &&
-            !origin.timestamp &&
-            !origin.recap &&
-            !origin.explicitFocus &&
-            !origin.newNote &&
-            !mentions.length &&
-            (origin.scope === "transcript" || origin.scope === "all") &&
-            correctionBodies(origin.record, batch)) ||
+          batch ||
           (changes &&
             (canReplace ||
               changes.every(
@@ -396,6 +442,36 @@ export function useChats(id: string, updated: number) {
     onError: (error) => report(providerMessage(String(error), t)),
   })
   const live = session.live
+  function stopRequest(request: string) {
+    // Seal the visible selection synchronously, before any IPC round trip.
+    // Never let an old card cancel a newer request in the same recording.
+    const state = client.getQueryData<Session>(sessionKey)
+    if (state?.live?.id !== request || state.live.stopping) return
+    patch((s) => {
+      if (s.live?.id !== request) return s
+      const live = { ...s.live, stopping: true }
+      const turn = s.turns[request]
+      const review = turn?.review
+      if (!review?.quick) return { ...s, live }
+      const quick = { ...review.quick, stopped: true }
+      return {
+        ...s,
+        live,
+        turns: {
+          ...s.turns,
+          [request]: { ...turn, review: { ...review, quick } },
+        },
+      }
+    })
+    void call("stop_chat", { id, request }).catch((error) => {
+      patch((s) =>
+        s.live?.id === request
+          ? { ...s, live: { ...s.live, stopping: false } }
+          : s,
+      )
+      report(error)
+    })
+  }
   const turns = (history.data ?? []).filter(
     (turn) => turn.id !== live?.id && turn.id !== live?.retry,
   )
@@ -446,7 +522,14 @@ export function useChats(id: string, updated: number) {
           ...s,
           turns: {
             ...s.turns,
-            [id]: { ...turn, review: { ...review, decisions } },
+            [id]: {
+              ...turn,
+              review: {
+                ...review,
+                decisions,
+                quick: review.quick && freezeChoices(review.quick),
+              },
+            },
           },
         }
       }),
@@ -467,7 +550,7 @@ export function useChats(id: string, updated: number) {
       patch((s) => ({ ...s, tabs: s.tabs ?? tabs, starting: thread }))
       ask.mutate({ ...args, source: thread, submitted: composer })
     },
-    stop: () =>
-      live && void call("stop_chat", { id, request: live.id }).catch(report),
+    stopRequest,
+    stop: () => live && stopRequest(live.id),
   }
 }

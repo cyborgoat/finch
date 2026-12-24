@@ -160,18 +160,34 @@ function Answer({
   const t = useText()
   const [copied, setCopied] = useState(false)
   const live = turn.status === "running"
-  const thinking = !!turn.thinking?.trim() && live && !turn.answer.trim()
+  const review = chat.review(turn.id)
+  const quick = review?.quick
+  const reviewing = !!quick && live && !quick.stopped
+  const dismissed = !!quick && review?.decisions.batch === "rejected"
+  const thinking =
+    !quick && !!turn.thinking?.trim() && live && !turn.answer.trim()
   const incomplete = turn.status !== "complete" && !live
   const batch = useMemo(
-    () => turn.status === "complete" && correctionBatch(turn.answer),
-    [turn.status, turn.answer],
+    () =>
+      quick?.edits ??
+      (turn.status === "complete" && correctionBatch(turn.answer)),
+    [quick?.edits, turn.status, turn.answer],
   )
   const editing =
+    !!quick ||
     turn.answer.startsWith('{"corrections":') ||
     /^\s*(?:```(?:json)?\s*)?\{\s*"changes"/.test(turn.answer)
   const changes =
     !batch && editing && turn.status === "complete" && proposals(turn.answer)
-  const review = chat.review(turn.id)
+  const source = review?.origin.record
+  const staleReview =
+    turn.stale ||
+    !!(
+      quick &&
+      source &&
+      (source.audio.file !== r.audio.file ||
+        source.transcript.correction !== r.transcript.correction)
+    )
   function answerText(body = turn.answer, source = r) {
     return mapProse(body, (text) =>
       text.replace(/\[\[([TNS])(\d+)\]\]/g, (match, kind, num) => {
@@ -240,7 +256,7 @@ function Answer({
   return (
     <Message>
       <MessageContent>
-        {turn.stale && (
+        {staleReview && !review?.decisions.batch && (
           <small>
             {t(
               "Sources changed since this answer. Links are disabled.",
@@ -248,8 +264,8 @@ function Answer({
             )}
           </small>
         )}
-        {!!turn.activity?.length && (
-          <ToolActivity steps={turn.activity} live={live} />
+        {!!turn.activity?.length && !dismissed && (
+          <ToolActivity steps={turn.activity} live={live && !quick?.stopped} />
         )}
         {turn.thinking?.trim() && (
           <Reasoning
@@ -263,11 +279,16 @@ function Answer({
         )}
         {!thinking && (
           <div className="chatMarkdown">
-            {batch ? (
+            {dismissed ? (
+              <small>{t("Discarded", "已放弃")}</small>
+            ) : batch ? (
               <CorrectionReview
                 edits={batch}
                 review={review}
-                stale={turn.stale}
+                stale={staleReview}
+                stopReview={
+                  reviewing ? () => chat.stopRequest(turn.id) : undefined
+                }
                 assistant={assistant}
                 seek={seek}
                 decide={(keys, status) => chat.decide(turn.id, keys, status)}
@@ -299,7 +320,7 @@ function Answer({
                 {turn.answer}
               </MarkdownContent>
             )}
-            {live && (
+            {live && !quick && turn.activity?.at(-1)?.action !== "classify" && (
               <small role="status">
                 <LoaderCircle className="spin" />
                 {editing
@@ -309,7 +330,7 @@ function Answer({
             )}
           </div>
         )}
-        {incomplete && (
+        {incomplete && !review?.decisions.batch && (
           <small role="status" className={turn.error ? "danger" : ""}>
             {turn.status === "stopped"
               ? t("Stopped", "已停止")
@@ -326,7 +347,7 @@ function Answer({
         )}
         <MessageFooter className="chatMeta">
           <span>{turn.model}</span>
-          {turn.answer && !live && (
+          {turn.answer && !live && !dismissed && (
             <Icon
               label={
                 copied ? t("Copied", "已复制") : t("Copy answer", "复制回答")
@@ -364,7 +385,7 @@ function Answer({
                 {t("Create note", "创建笔记")}
               </button>
             )}
-          {retry && !live && (
+          {retry && !live && !review?.decisions.batch && (
             <button className="plain" onClick={retry}>
               <RotateCcw />
               {t("Retry", "重试")}

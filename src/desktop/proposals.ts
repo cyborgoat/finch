@@ -154,41 +154,130 @@ export type Correction = {
   certain: boolean
 }
 
-export function correctionBatch(text: string): Correction[] | undefined {
+export function correctionBatch(
+  text: string,
+  record?: RecordingData,
+): Correction[] | undefined {
   if (!text.startsWith('{"corrections":')) return
   try {
     const doc = JSON.parse(text)
-    const edits = doc.corrections
-    if (Object.keys(doc).length !== 1 || !Array.isArray(edits) || !edits.length)
-      return
-    let last = -1,
-      end = 0
-    for (const e of edits) {
-      if (
-        !e ||
-        Object.keys(e).length !== (e.source === undefined ? 5 : 6) ||
-        (e.source !== undefined && !sources.includes(e.source)) ||
-        !Number.isSafeInteger(e.id) ||
-        e.id < 0 ||
-        e.id < last ||
-        !Number.isSafeInteger(e.start) ||
-        e.start < 0 ||
-        (e.id === last && e.start < end) ||
-        typeof e.before !== "string" ||
-        !e.before.trim() ||
-        typeof e.after !== "string" ||
-        !e.after.trim() ||
-        e.after === e.before ||
-        typeof e.certain !== "boolean"
-      )
-        return
-      last = e.id
-      end = e.start + e.before.length
-    }
-    return edits
+    if (Object.keys(doc).length === 1)
+      return validatedCorrections(doc.corrections, record)
   } catch {
     return
   }
+}
+
+// Check live and saved batches against the original text without constructing
+// replacement paragraphs until the user applies their selection.
+export function validatedCorrections(
+  edits: unknown,
+  record?: RecordingData,
+): Correction[] | undefined {
+  if (!Array.isArray(edits) || !edits.length) return
+  let last = -1,
+    end = 0
+  for (const e of edits) {
+    if (
+      !e ||
+      Object.keys(e).length !== (e.source === undefined ? 5 : 6) ||
+      (e.source !== undefined && !sources.includes(e.source)) ||
+      !Number.isSafeInteger(e.id) ||
+      e.id < 0 ||
+      e.id < last ||
+      !Number.isSafeInteger(e.start) ||
+      e.start < 0 ||
+      (e.id === last && e.start < end) ||
+      typeof e.before !== "string" ||
+      !e.before.trim() ||
+      (record && !originalText(record, e.id)?.startsWith(e.before, e.start)) ||
+      typeof e.after !== "string" ||
+      !e.after.trim() ||
+      e.after === e.before ||
+      typeof e.certain !== "boolean"
+    )
+      return
+    last = e.id
+    end = e.start + e.before.length
+  }
+  return edits
+}
+
+export type ModelDecision = {
+  id: number
+  decision: "keep" | "correct" | "uncertain"
+}
+type Verdicts = Record<string, ModelDecision["decision"]>
+export type QuickReview = {
+  edits: Correction[]
+  verdicts: Verdicts
+  // Immutable snapshot of automatic choices when the first checkbox changes.
+  frozen?: Record<string, true>
+  stopped?: boolean
+}
+
+export function occurrence(e: Correction) {
+  return e.id + ":" + e.start
+}
+
+// Quick check publishes only confirmed batches. Keep existing rows in place
+// even if an earlier passage finishes later, then sort once when applying.
+export function appendConfirmed(review: QuickReview, batch: Correction[]) {
+  if (review.stopped || !batch.length) return review
+  const seen = new Set(review.edits.map(occurrence))
+  if (
+    batch.some(
+      (e) => e.source !== "ai" || !e.certain || seen.has(occurrence(e)),
+    )
+  )
+    return review
+  return { ...review, edits: [...review.edits, ...batch] }
+}
+
+export function updateVerdicts(
+  review: QuickReview,
+  batch: ModelDecision[],
+): QuickReview {
+  if (review.stopped || !Array.isArray(batch) || !batch.length) return review
+  const verdicts = { ...review.verdicts }
+  for (const item of batch) {
+    if (
+      !Number.isSafeInteger(item?.id) ||
+      !["correct", "keep", "uncertain"].includes(item.decision)
+    )
+      return review
+    // Model IDs are one-based positions in the immutable candidate list.
+    const edit = review.edits[item.id - 1]
+    if (
+      !edit ||
+      edit.certain ||
+      edit.source === "repeat" ||
+      verdicts[occurrence(edit)]
+    )
+      return review
+    verdicts[occurrence(edit)] = item.decision
+  }
+  return { ...review, verdicts }
+}
+
+export function freezeChoices(review: QuickReview) {
+  if (review.frozen) return review
+  const frozen: Record<string, true> = {}
+  for (const edit of review.edits)
+    if (correctionChecked(edit, undefined, review))
+      frozen[occurrence(edit)] = true
+  return { ...review, frozen }
+}
+
+export function correctionChecked(
+  e: Correction,
+  decisions?: Record<string, "accepted" | "rejected">,
+  quick?: QuickReview,
+) {
+  const key = occurrence(e)
+  if (decisions?.[key]) return decisions[key] === "accepted"
+  if (quick?.frozen) return !!quick.frozen[key]
+  return e.certain || quick?.verdicts[key] === "correct"
 }
 
 export function originalText(record: RecordingData, id: number) {
@@ -196,18 +285,18 @@ export function originalText(record: RecordingData, id: number) {
   return id === 0 && !segments.length ? text : segments[id - 1]?.text
 }
 
-// The scanner sorts by original position. Build one replacement per segment
-// without shifting the anchors of later selected occurrences.
+// Batches can arrive out of order. Sort a copy to keep the review list stable.
 export function correctionBodies(record: RecordingData, edits: Correction[]) {
   const changes: { row?: number; body: string }[] = []
   let cursor = 0,
     id = -1,
     original = ""
-  for (const e of edits) {
+  for (const e of edits
+    .slice()
+    .sort((a, b) => a.id - b.id || a.start - b.start)) {
     if (id !== e.id) {
       if (changes.length)
         changes[changes.length - 1].body += original.slice(cursor)
-      if (e.id < id) return
       id = e.id
       cursor = 0
       original = originalText(record, id) ?? ""
