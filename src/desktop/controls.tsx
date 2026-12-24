@@ -58,7 +58,7 @@ export function Picker<T extends string>({
   className,
 }: {
   value: T
-  options: readonly (readonly [T, string])[]
+  options: readonly (readonly [T, string, string?])[]
   onChange: (value: T) => void
   label: string
   showLabel?: boolean
@@ -66,7 +66,11 @@ export function Picker<T extends string>({
   className?: string
 }) {
   const container = useContext(DialogContainer)
-  const items = options.map(([value, label]) => ({ value, label }))
+  const items = options.map(([value, label, detail]) => ({
+    value,
+    label,
+    detail,
+  }))
   const trigger = (
     <Select.Trigger
       className={`picker ${className ?? ""}`}
@@ -112,7 +116,10 @@ export function Picker<T extends string>({
                 key={item.value}
                 value={item.value}
               >
-                <Select.ItemText>{item.label}</Select.ItemText>
+                <span>
+                  <Select.ItemText>{item.label}</Select.ItemText>
+                  {item.detail && <small>{item.detail}</small>}
+                </span>
                 <Select.ItemIndicator>
                   <Check />
                 </Select.ItemIndicator>
@@ -369,12 +376,6 @@ export function Rename({
                   ? t("Suggest title with AI", "AI 推荐标题")
                   : t("Set up AI titles", "配置 AI 标题")}
             </button>
-            {suggest.profile && (
-              <small>
-                {t("Sends transcript excerpts to ", "发送转写片段至 ") +
-                  new URL(suggest.profile.url).host}
-              </small>
-            )}
             {error && (
               <small role="alert" className="danger">
                 {error}

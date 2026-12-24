@@ -32,7 +32,6 @@ import {
   type Settings,
   type Note,
   activeProfile,
-  connectionWarning,
   call,
   client,
   mod,
@@ -506,7 +505,6 @@ export function Notes({
     closeDialog()
     return generate(kind)
   }
-  const warning = llm && connectionWarning(llm, t)
   const noteLabel = t("New note", "新建笔记")
   return (
     <section className="notes">
@@ -589,7 +587,6 @@ export function Notes({
               {t("Wait for the current job to finish.", "请等待当前任务完成。")}
             </small>
           )}
-          {warning && <small className="danger">{warning}</small>}
         </Menu>
       </header>
       {r.notes.length ? (

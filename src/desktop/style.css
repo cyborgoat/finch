@@ -1978,9 +1978,6 @@ dialog:has(> .preferences) {
   background: var(--accent);
   color: var(--on-solid);
 }
-.transportWarning {
-  padding: 0 24px 8px;
-}
 [data-color="0"] {
   --person: var(--speaker-0);
 }
@@ -2128,9 +2125,6 @@ dialog:has(> .preferences) {
 }
 .testResult[data-status="failure"] > span:first-child {
   color: var(--red);
-}
-.testResult[data-status="certificate"] > span:first-child {
-  color: light-dark(#946009, #f1be6a);
 }
 .testResult svg.lucide {
   width: 14px;

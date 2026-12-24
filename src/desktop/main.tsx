@@ -1017,8 +1017,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
                 "Record a conversation or drop an audio file here.",
                 "录制对话，或将音频文件拖放到这里。",
               )}
-              <br />
-              {t("Your library stays on this computer.", "录音库存储在本机。")}
             </p>
             <div className="row">
               {primary}

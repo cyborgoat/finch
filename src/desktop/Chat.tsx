@@ -818,7 +818,7 @@ export default function Chat({
                         onClick={() => attach({ proofread: true })}
                       >
                         <SpellCheck />
-                        {t("Check spelling on this device", "在本机检查拼写")}
+                        {t("Check spelling", "检查拼写")}
                       </button>
                     ))
               : sourceActions}
@@ -911,41 +911,28 @@ export default function Chat({
                 </span>
               </button>
             ) : (
-              <div className={intent.proofread ? "reviewContext" : undefined}>
+              <div>
                 {(!intent.proofread || chat.turns.length > 0) && (
                   <strong>{contextLabel} </strong>
                 )}
                 {intent.proofread ? (
-                  <>
-                    <select
-                      aria-label={t("Review mode", "检查方式")}
-                      value={intent.fullReview ? "full" : "quick"}
-                      onChange={(e) =>
-                        chat.edit({
-                          intent: {
-                            ...intent,
-                            fullReview: e.target.value === "full",
-                          },
-                        })
-                      }
-                    >
-                      <option value="quick">{labels.quickCheck}</option>
-                      <option value="full" disabled={!profile}>
-                        {labels.fullReview}
-                      </option>
-                    </select>{" "}
-                    {intent.fullReview
-                      ? t(
-                          "Sends all transcript passages to the model.",
-                          "将全部转写分批发送给模型。",
-                        )
-                      : profile
-                        ? t(
-                            "Checks locally and sends uncertain excerpts to AI.",
-                            "本地查找，仅将存疑片段发送给 AI 核对。",
-                          )
-                        : t("Local suggestions only.", "仅显示本地建议。")}
-                  </>
+                  <select
+                    aria-label={t("Review mode", "检查方式")}
+                    value={intent.fullReview ? "full" : "quick"}
+                    onChange={(e) =>
+                      chat.edit({
+                        intent: {
+                          ...intent,
+                          fullReview: e.target.value === "full",
+                        },
+                      })
+                    }
+                  >
+                    <option value="quick">{labels.quickCheck}</option>
+                    <option value="full" disabled={!profile}>
+                      {labels.fullReview}
+                    </option>
+                  </select>
                 ) : (
                   intent.selection ||
                   intent.prompt ||
@@ -1089,14 +1076,7 @@ export default function Chat({
                   className="sourceScope"
                   value={scope}
                   aria-label={t("Chat sources", "对话来源")}
-                  title={
-                    scope === "all"
-                      ? t("Choose chat sources", "选择对话来源")
-                      : t(
-                          "Only selected sources will be sent, without chat history.",
-                          "仅发送所选来源，不含对话历史。",
-                        )
-                  }
+                  title={t("Choose chat sources", "选择对话来源")}
                   onChange={(e) =>
                     chat.edit({ scope: e.target.value as ChatScope })
                   }

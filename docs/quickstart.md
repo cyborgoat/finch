@@ -92,11 +92,11 @@ To [ask a question about a recording](features.md#ask-about-a-recording), open *
 
 ## Test and save
 
-Prefer HTTPS. If your internal server only supports HTTP, enter the scheme explicitly, for example `http://inference.internal:8000/v1`. Finch marks unencrypted remote HTTP connections in the profile list and displays a warning beside the base URL. Anyone able to observe that traffic can read the API key and any audio, transcripts, notes or chat messages you send. Use HTTP only on a trusted network. Finch connects directly for HTTP and loopback addresses and never follows redirects. A model server on your own computer can use `http://127.0.0.1:8000/v1` and an empty key.
+Prefer HTTPS. If your internal server only supports HTTP, enter the scheme explicitly, for example `http://inference.internal:8000/v1`. Finch shows an inline warning beside **Base URL** when you add a remote HTTP profile or change its address. Saving acknowledges the warning for that profile and address. Reopening the profile, switching models or restarting Finch leaves the warning hidden. Anyone able to observe that traffic can read the API key and any audio, transcripts, notes or chat messages you send. Use HTTP only on a trusted network. Finch connects directly for HTTP and loopback addresses and never follows redirects. A model server on your own computer can use `http://127.0.0.1:8000/v1` and an empty key.
 
-**Test connection** sends a bundled half-second audio sample or a short text prompt. Your provider may charge for it. A notification in the bottom-right corner shows the result. The status and elapsed time stay beside the button, along with any context and output limits the language model reports. Save separately to apply the configuration.
+**Test connection** sends a bundled half-second audio sample or a short text prompt. Your provider may charge for it. For a successful or failed test, Finch shows the status and elapsed time beside the button, along with any context and output limits the language model reports. If a certificate needs your decision, Finch shows one inline notice in the editor. Save separately to apply the configuration.
 
-**Connected** means the service responded successfully. A remote HTTP endpoint still shows an encryption warning beside its URL even when the test passes.
+**Connected** means the service responded successfully. Testing a new or changed HTTP address leaves any encryption warning visible until you save the profile.
 
 Finch stores keys in Keychain on macOS or Credential Manager on Windows. After you save a key or grant access, Finch reuses it in memory for that profile and endpoint until you quit, change the key or remove the profile. Changing endpoints requires entering the key for the new destination.
 

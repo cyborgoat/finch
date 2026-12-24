@@ -410,32 +410,6 @@ export function useText() {
     [lang],
   )
 }
-export function httpWarning(base: string, t: ReturnType<typeof useText>) {
-  let url: URL
-  try {
-    url = new URL(base)
-  } catch {
-    return ""
-  }
-  if (
-    url.protocol !== "http:" ||
-    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-  )
-    return ""
-  return t(
-    `HTTP sends your data and any API key to ${url.host} without encryption. Use HTTP only on a trusted network.`,
-    `HTTP 会将数据和 API key 以明文发送至 ${url.host}。请仅在可信网络上继续。`,
-  )
-}
-export function connectionWarning(
-  profile: Config,
-  t: ReturnType<typeof useText>,
-) {
-  return httpWarning(profile.url, t)
-    ? t("Unencrypted HTTP", "未加密的 HTTP 连接")
-    : ""
-}
-
 export function providerMessage(
   message: string,
   t: ReturnType<typeof useText>,

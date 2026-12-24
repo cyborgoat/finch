@@ -5,7 +5,6 @@ import { confirm } from "@tauri-apps/plugin-dialog"
 import { Copy, Feather, Pencil, Plus, Trash2 } from "lucide-react"
 import {
   activeProfile,
-  connectionWarning,
   call,
   client,
   type Settings,
@@ -224,8 +223,8 @@ export function Templates({
                   <h3>{name}</h3>
                   <HelpTip label={t("How templates work", "如何使用模板")}>
                     {t(
-                      "A template is a reusable prompt. When you generate a note, Finch sends the prompt and transcript to your language model. Choose New template or duplicate this one, give it a name, write your instructions and save it under My templates.",
-                      "模板是可以重复使用的提示词。生成笔记时，Finch 会把提示词和转写文本一起发送给你的语言模型。选择「新建模板」或复制当前模板，填写名称和提示词，保存后就能在「我的模板」中找到它。",
+                      "Choose New template or duplicate this one. Name it, write your instructions and save it under My templates.",
+                      "选择「新建模板」或复制当前模板，填写名称和提示词，保存后就能在「我的模板」中找到它。",
                     )}
                   </HelpTip>
                 </div>
@@ -269,25 +268,17 @@ export function Templates({
                 <>
                   {unavailable && <p>{unavailable}</p>}
                   {llm ? (
-                    <>
-                      <small title={llm.url}>
-                        {t("Generate with", "生成模型")} {llm.model}
-                        <span className="danger">
-                          {connectionWarning(llm, t)}
-                        </span>
-                      </small>
-                      <footer>
-                        <QuickProfile kind="llm" profiles={prefs.llm} />
-                        <button
-                          className="primary"
-                          disabled={busy || !!unavailable}
-                          onClick={() => void generate(current.id)}
-                        >
-                          <Feather />
-                          {t("Generate note", "生成笔记")}
-                        </button>
-                      </footer>
-                    </>
+                    <footer>
+                      <QuickProfile kind="llm" profiles={prefs.llm} />
+                      <button
+                        className="primary"
+                        disabled={busy || !!unavailable}
+                        onClick={() => void generate(current.id)}
+                      >
+                        <Feather />
+                        {t("Generate note", "生成笔记")}
+                      </button>
+                    </footer>
                   ) : (
                     <button
                       onClick={() => {

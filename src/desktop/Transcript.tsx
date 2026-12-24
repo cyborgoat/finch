@@ -37,7 +37,6 @@ import {
   type SideNote,
   mod,
   activeProfile,
-  connectionWarning,
   clock,
   useText,
   type Settings,
@@ -375,7 +374,6 @@ export function Transcript({
     return () => window.removeEventListener("finch-find", open)
   }, [])
   const speech = activeProfile(prefs.speech)?.profile
-  const warning = speech && connectionWarning(speech, t)
   const busy = r.job?.status === "running"
   const editable = !partial && !busy && !!text.trim() && !corrections.saving
   function startEdit(row?: number, range?: [number, number]) {
@@ -511,9 +509,6 @@ export function Transcript({
           annotate={editRow}
         />
       )}
-      {!busy && warning && (
-        <small className="danger transportWarning">{warning}</small>
-      )}
       {canFind && search !== null && (
         <div
           role="search"
@@ -599,27 +594,8 @@ export function Transcript({
               : t("Audio saved locally", "音频已在本机保存")}
           </h3>
           {!busy && <QuickProfile kind="speech" profiles={prefs.speech} />}
-          <p>
-            {busy
-              ? local
-                ? t("Speaker analysis works offline.", "离线即可区分说话人。")
-                : r.job?.model
-              : speech
-                ? speech.name + " · " + speech.url + " · " + speech.model
-                : t(
-                    "Connect a speech API to turn this recording into text.",
-                    "连接语音 API 将录音转换为文字。",
-                  )}
-          </p>
+          {busy && !local && r.job?.model && <p>{r.job.model}</p>}
           {!busy && command}
-          {!busy && speech && prefs.diarization && (
-            <small>
-              {t(
-                "Speakers are identified automatically on this device.",
-                "转写时会自动在本机区分说话人。",
-              )}
-            </small>
-          )}
         </div>
       ) : (
         <>

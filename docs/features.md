@@ -12,7 +12,7 @@ Choose **Minimize** while recording or paused to keep a small timer above other 
 
 **Import** accepts WAV, MP3, M4A, WebM, OGG and FLAC files up to 8 GiB and six hours. You can also drop a file into the library. Finch works with a normalized 16 kHz mono WAV copy and leaves the source file in place.
 
-Choose **Save locally** to keep the recording on this device. **Save & transcribe** saves it and sends audio to the selected speech API. You can also choose **Transcribe** later. Set up or switch connections in [API profiles](quickstart.md#manage-api-profiles).
+Choose **Save locally** to keep the recording on this device. **Save & transcribe** saves it and sends audio to the selected speech API. You can also choose **Transcribe** later. Open the speech model menu to check the server when switching profiles. **Settings → Speech models → What Finch sends** explains what the service receives. See [API profiles](quickstart.md#manage-api-profiles) for setup.
 
 In **Settings → General → Transcript language**, choose **Auto-detect** (default), **English**, or **中文**. This tells the speech provider which language is spoken in the audio. It applies to future transcriptions and leaves existing transcripts, the interface language, and the note language unchanged.
 
@@ -135,11 +135,11 @@ Go to **Settings → About → Check for updates** to compare your installed ver
 
 ## Ask about a recording
 
-Open **Chat** and type a question or pick a suggestion to edit. Press Enter to send or Shift+Enter to add a line. Start with a saved transcript, note or side note, or explicitly attach a draft. Choose a language model profile under **Settings → Language models**. Select the model name beside the send button to check the destination.
+Open **Chat** and type a question or pick a suggestion to edit. Press Enter to send or Shift+Enter to add a line. Start with a saved transcript, note or side note, or explicitly attach a draft. Choose a language model profile under **Settings → Language models**. Select the model name beside the send button to switch profiles.
 
 Type `@` to find a saved note from this recording. Filter by title, use the arrow keys and press Enter to attach the note. Press Escape to dismiss the picker. You can attach several notes or remove one with ×. A mention prioritizes that note and leaves other sources in scope. To edit a note, focus it and use the edit action.
 
-Check **What Finch sends** in **Settings → Language models**. Chat starts with your question, source metadata and recent completed exchanges from the same source revision. The model can request relevant transcript passages, notes and annotations through local read-only tools. Explicitly targeting a draft includes its text. Chat excludes audio and other conversations. Switching providers can send recent history to the new provider.
+The closed Chat selector shows the model name. Open its menu for the server address or visit **Settings → Language models → What Finch sends** for details about notes, title suggestions, Chat and spelling review. Chat starts with your question, source metadata and recent completed exchanges from the same source revision. The model can request relevant transcript passages, notes and annotations through local read-only tools. Explicitly targeting a draft includes its text. Chat excludes audio and other conversations. Switching providers can send recent history to the new provider.
 
 When more than one source option is available, use **All sources** below the message to choose **Transcript only**, **Notes only** (including side notes and their quotes), or just the current note. To ask about a particular moment, include a timestamp, speaker name or segment ID such as `T12` in your question. Narrowing the scope excludes history. Remove note references before switching to a restricted scope that excludes them.
 

@@ -871,12 +871,8 @@
   vertical-align: baseline;
 }
 
-.contextBar .reviewContext {
-  max-height: none;
-}
 .contextBar select {
   display: inline-block;
-  margin-bottom: 3px;
   font: inherit;
   width: auto;
   padding: 2px 4px;

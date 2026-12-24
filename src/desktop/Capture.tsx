@@ -8,7 +8,6 @@ import {
   activeProfile,
   call,
   clock,
-  connectionWarning,
   report,
   refresh,
   useText,
@@ -38,7 +37,6 @@ export function Capture({
     void call("media_limits").then(setLimits).catch(report)
   }, [])
   const speech = activeProfile(prefs.speech)?.profile
-  const warning = speech && connectionWarning(speech, t)
   const [microphone, setMicrophone] = useState(true),
     [system, setSystem] = useState(false),
     [audio, preview] = useState<AudioData>(),
@@ -269,30 +267,13 @@ export function Capture({
                   <input value={title} onChange={(e) => name(e.target.value)} />
                 </label>
                 <QuickProfile kind="speech" profiles={prefs.speech} />
-                <p>
-                  {speech
-                    ? t("Transcribe sends audio to ", "转写将发送音频至 ") +
-                      speech.url +
-                      " · " +
-                      speech.model
-                    : t(
-                        "Save locally. Set up a speech model later in Settings.",
-                        "先保存到本机，稍后可在设置中配置语音识别模型。",
-                      )}
-                </p>
-                {warning && <small className="danger">{warning}</small>}
-                {speech && prefs.diarization && (
-                  <small>
-                    {speech.mode === "fast"
-                      ? t(
-                          "Fast mode sends audio in chunks. Speaker timing may be approximate.",
-                          "Fast 模式将分段发送音频，说话人时间可能为估算值。",
-                        )
-                      : t(
-                          "Separate requests per speaker turn may increase API usage.",
-                          "每个说话片段单独请求，可能增加 API 用量。",
-                        )}
-                  </small>
+                {!speech && (
+                  <p>
+                    {t(
+                      "Set up a speech model in Settings to transcribe.",
+                      "如需转写，请在设置中配置语音模型。",
+                    )}
+                  </p>
                 )}
                 <footer>
                   <button onClick={close}>{t("Discard", "丢弃")}</button>

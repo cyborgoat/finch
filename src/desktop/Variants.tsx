@@ -71,11 +71,7 @@ export function Variants({
           />
         </label>
         <small>
-          {t(
-            "Searching this recording locally for variants of",
-            "在此录音中本地查找以下原文的变体",
-          )}{" "}
-          “{before}”
+          {t("Selected text", "选中文本")} “{before}”
         </small>
         <div className="variantOptions">
           <label>

@@ -18,7 +18,6 @@ import {
   ChevronLeft,
   ChevronDown,
   Settings2,
-  ShieldAlert,
   CircleCheck,
   CircleX,
   Copy,
@@ -28,16 +27,13 @@ import {
   Pencil,
   Plus,
   ShieldCheck,
-  TriangleAlert,
   Trash2,
 } from "lucide-react"
 import {
   activeProfile,
   call,
   client,
-  connectionWarning,
   contextWindows,
-  httpWarning,
   mac,
   providerMessage,
   report,
@@ -143,7 +139,7 @@ function TestNotice({
 
 const toasterId = "connection-test"
 type TestResult = {
-  status: "success" | "failure" | "certificate"
+  status: "success" | "failure"
   ms: number
   at: number
   context?: number | null
@@ -165,7 +161,6 @@ function LastTest({
         CircleCheck,
         inline ? t("Connected", "连接成功") : t("Test passed", "测试通过"),
       ],
-      certificate: [TriangleAlert, t("Certificate", "证书警告")],
       failure: [CircleX, t("Test failed", "测试失败")],
     } as const
   )[status]
@@ -270,9 +265,12 @@ function ProfileSelect({
           ? t("Active speech model profile", "当前语音识别模型配置")
           : t("Active language model profile", "当前语言模型配置")
       }
-      title={profiles[0].url + " · " + profiles[0].model}
       value={profiles[0].id}
-      options={profiles.map((p) => [p.id, p.name])}
+      options={profiles.map((p) => [
+        p.id,
+        p.name,
+        p.model + " · " + (activeProfile([p])?.host ?? p.url),
+      ])}
       onChange={select}
     />
   )
@@ -302,22 +300,17 @@ export function QuickProfile({
         </button>
       )
     const { profile } = destination
-    const warning = connectionWarning(profile, t)
     return (
       <fieldset className="chatProfile" disabled={pending}>
         <Menu
-          label={warning ? profile.model + " · " + warning : profile.model}
+          label={profile.model}
           icon={
             <>
-              {warning && (
-                <ShieldAlert className="danger" aria-label={warning} />
-              )}
               <span>{profile.model}</span>
               <ChevronDown />
             </>
           }
         >
-          {warning && <small className="danger">{warning}</small>}
           {profiles.map((item) => (
             <button
               type="button"
@@ -390,6 +383,28 @@ function PrivacyNotice({ kind }: { kind: Category }) {
   )
 }
 
+function normalizedBaseUrl(url: string) {
+  return url.trim().replace(/\/+$/, "")
+}
+
+function httpWarning(base: string, t: ReturnType<typeof useText>) {
+  let url: URL
+  try {
+    url = new URL(base)
+  } catch {
+    return ""
+  }
+  if (
+    url.protocol !== "http:" ||
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+  )
+    return ""
+  return t(
+    `HTTP sends your data and any API key to ${url.host} without encryption. Use HTTP only on a trusted network.`,
+    `HTTP 会将数据和 API key 以明文发送至 ${url.host}。请仅在可信网络上继续。`,
+  )
+}
+
 export function Connection({
   kind,
   profiles,
@@ -417,9 +432,12 @@ export function Connection({
   const title = speech
     ? t("Speech models", "语音模型")
     : t("Language models", "语言模型")
-  const baseUrl = draft.url.trim().replace(/\/+$/, "")
+  const baseUrl = normalizedBaseUrl(draft.url)
   const changedUrl = original?.url !== baseUrl
-  const transportWarning = httpWarning(draft.url, t)
+  const transportWarning =
+    original && normalizedBaseUrl(original.url) === baseUrl
+      ? ""
+      : httpWarning(baseUrl, t)
   const notification = useRef<string | number>(undefined)
   const dismissTest = () => {
     if (notification.current !== undefined) {
@@ -551,11 +569,6 @@ export function Connection({
           t("Connected successfully", "连接成功") + ` · ${result.ms} ms`,
           testToast,
         )
-      else if (status === "certificate")
-        toast.warning(
-          t("Certificate verification required", "需要验证证书"),
-          testToast,
-        )
       else toast.error(t("Connection test failed", "连接测试失败"), testToast)
       if (editing && !dirty && action !== "continue")
         client.setQueryData(["last-test", kind, draft.id], result)
@@ -598,7 +611,11 @@ export function Connection({
           })
         }
         if (warning) {
-          finishTest("certificate")
+          // The inline notice owns this decision. Clear any stale test result.
+          dismissTest()
+          recordTest(undefined)
+          if (editing && !dirty)
+            client.removeQueries({ queryKey: ["last-test", kind, draft.id] })
           show({ text: warning, test: "certificate" })
         } else {
           finishTest("success", context_limit, output_limit)
@@ -705,11 +722,6 @@ export function Connection({
                         profile.id,
                       ])}
                     />
-                    {connectionWarning(profile, t) && (
-                      <small className="danger">
-                        {connectionWarning(profile, t)}
-                      </small>
-                    )}
                   </span>
                   <span className="profileStatus">
                     {index === 0 ? (
@@ -861,6 +873,7 @@ export function Connection({
         <input
           value={draft.url}
           type="url"
+          aria-describedby={transportWarning ? "httpWarning" : undefined}
           spellCheck={false}
           placeholder={
             draft.protocol === "anthropic"
@@ -872,7 +885,11 @@ export function Connection({
           }
         />
       </label>
-      {transportWarning && <small className="danger">{transportWarning}</small>}
+      {transportWarning && (
+        <small className="danger" id="httpWarning">
+          {transportWarning}
+        </small>
+      )}
       {draft.unverified_tls_url && (
         <div className="row">
           <button
