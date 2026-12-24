@@ -198,7 +198,11 @@ fn is_cjk(c: char) -> bool {
 
 fn push(out: &mut Vec<Segment>, mut s: Segment) {
     if let Some(last) = out.last_mut() {
-        if last.speaker == s.speaker && s.start - last.end < 1.2 && s.end - last.start <= 30. {
+        if last.speaker == s.speaker
+            && last.speaker_id == s.speaker_id
+            && s.start - last.end < 1.2
+            && s.end - last.start <= 30.
+        {
             last.end = last.end.max(s.end);
             last.approximate |= s.approximate;
             last.text.push_str(&s.text);
@@ -229,15 +233,16 @@ pub fn align(parts: &[Segment], turns: Option<&[Segment]>) -> Vec<Segment> {
             .iter()
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(t, _)| *t);
-        let mixed = active
-            .iter()
-            .any(|(t, _)| Some(&t.speaker) != dominant.map(|d| &d.speaker));
+        let mixed = active.iter().any(|(t, _)| {
+            Some((&t.speaker, &t.speaker_id)) != dominant.map(|d| (&d.speaker, &d.speaker_id))
+        });
         let cuts = if mixed { boundaries(&s.text) } else { vec![] };
         if cuts.is_empty() {
             push(
                 &mut out,
                 Segment {
                     speaker: dominant.and_then(|t| t.speaker.clone()),
+                    speaker_id: dominant.and_then(|t| t.speaker_id.clone()),
                     approximate: s.approximate || mixed,
                     ..s.clone()
                 },
@@ -274,6 +279,7 @@ pub fn align(parts: &[Segment], turns: Option<&[Segment]>) -> Vec<Segment> {
                         start: t.start.max(s.start),
                         end: t.end.min(s.end),
                         speaker: t.speaker.clone(),
+                        speaker_id: t.speaker_id.clone(),
                         text: s.text[cursor..end].into(),
                         approximate: true,
                     },

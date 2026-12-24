@@ -1,6 +1,6 @@
 import type { Segment } from "./api"
 
-// Saved turns carry only the label. Recognize Finch's default labels and
+// Recognize Finch's default labels and
 // common provider IDs, including the part prefix on multi-request recordings.
 const automaticLabel =
   /^(?:\d+\s*·\s*)?(?:(?:speaker|spk|说话人)[ _-]*)?(?:\d+|[a-z])$/i
@@ -29,19 +29,128 @@ export function speakerGroups(segments: Segment[]) {
   )
 }
 
-// During silence, reveal the closest turn without marking it as playing.
-export function nearestTurn(segments: Segment[], at: number) {
-  let best = -1
-  let distance = Infinity
-  for (const [i, s] of segments.entries()) {
-    if (s.start <= at && at < s.end) return i
-    const gap = Math.max(s.start - at, at - s.end)
-    if (gap < distance) {
-      distance = gap
-      best = i
-    }
+// Use the original label for older recordings. A manual exception has an
+// explicitly empty ID. Mixed turns can be expanded to choose a single voice.
+export function detectedSpeaker(
+  segments: Segment[],
+  first: number,
+  last: number,
+) {
+  const label = segments[first]?.speaker
+  const source = segments[first]?.speaker_id ?? label
+  if (!label || !source) return
+  for (let i = first; i <= last; i++) {
+    const s = segments[i]
+    if ((s.speaker_id ?? s.speaker) !== source || s.speaker !== label) return
   }
-  return best
+  let count = 0,
+    start = 0,
+    end = 0,
+    wholeName = true
+  for (const s of segments) {
+    if (s.speaker !== label) continue
+    if ((s.speaker_id ?? s.speaker) !== source) {
+      wholeName = false
+      continue
+    }
+    if (!count) start = s.start
+    count++
+    end = s.end
+  }
+  return { source, count, start, end, wholeName }
+}
+
+export type Turn = { first: number; last: number; end: number }
+
+export function displayTurns(
+  segments: Segment[],
+  visible: (i: number) => boolean = () => true,
+) {
+  const turns: Turn[] = []
+  segments.forEach((s, i) => {
+    if (!visible(i)) return
+    const previous = turns.at(-1)
+    if (
+      previous &&
+      previous.last === i - 1 &&
+      s.speaker?.trim() &&
+      segments[previous.first].speaker === s.speaker
+    ) {
+      previous.last = i
+      previous.end = Math.max(previous.end, s.end)
+    } else turns.push({ first: i, last: i, end: s.end })
+  })
+  return turns
+}
+
+// Keep display punctuation outside text anchors so offsets still address source rows.
+export function segmentSeparator(a: Segment, b: Segment) {
+  if (b.start - a.end >= 5) return "\n\n"
+  if (
+    !a.text ||
+    !b.text ||
+    /[\s([{“‘《（【]$/u.test(a.text) ||
+    /^[\s.,?!:;…。，！？；：)\]}”’》）】、]/u.test(b.text)
+  )
+    return ""
+  if (
+    /[\p{Script=Han}，。！？、；：]$/u.test(a.text) &&
+    /^\p{Script=Han}/u.test(b.text)
+  )
+    return ""
+  return " "
+}
+
+type Timeline = { furthest: number[]; ordered: boolean }
+const timelines = new WeakMap<Segment[], Timeline>()
+function locate(segments: Segment[], at: number, nearest: boolean) {
+  let index = timelines.get(segments)
+  if (!index) {
+    // Prefix maxima preserve first-match semantics even for nested overlaps.
+    let last = 0,
+      ordered = true
+    const furthest = segments.map((s, i) => {
+      if (i && segments[i - 1].start > s.start) ordered = false
+      if (s.end > segments[last].end) last = i
+      return last
+    })
+    index = { furthest, ordered }
+    timelines.set(segments, index)
+  }
+  if (!index.ordered) {
+    let best = -1,
+      gap = Infinity
+    for (const [i, s] of segments.entries()) {
+      if (s.start <= at && at < s.end) return i
+      const d = Math.max(s.start - at, at - s.end)
+      if (nearest && d < gap) {
+        best = i
+        gap = d
+      }
+    }
+    return best
+  }
+  let lo = 0,
+    hi = segments.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (segments[index.furthest[mid]].end <= at) lo = mid + 1
+    else hi = mid
+  }
+  if (segments[lo]?.start <= at) return lo
+  if (!nearest || !segments.length) return -1
+  if (!lo) return 0
+  const prior = index.furthest[lo - 1]
+  return !segments[lo] || at - segments[prior].end <= segments[lo].start - at
+    ? prior
+    : lo
+}
+
+export function activeSegment(segments: Segment[], at: number) {
+  return locate(segments, at, false)
+}
+export function nearestTurn(segments: Segment[], at: number) {
+  return locate(segments, at, true)
 }
 
 // Keep note names and email addresses out of timestamp matching. A trailing

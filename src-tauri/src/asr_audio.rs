@@ -106,6 +106,7 @@ pub fn reconcile(previous: &[Segment], words: &mut Vec<Segment>, boundary: f64) 
             let shorter = (prev.end - prev.start).min(word.end - word.start);
             !prev.approximate
                 && prev.speaker == word.speaker
+                && prev.speaker_id == word.speaker_id
                 && overlap > 0.
                 && overlap >= shorter * 0.6
                 && key(&prev.text) == name

@@ -1,3 +1,4 @@
+import { activeSegment } from "./transcriptTimeline"
 import { notePreview } from "./notePreview"
 import type { ChatRequest } from "./TranscriptSelection"
 import { saveTabs } from "./chatTabs"
@@ -232,7 +233,6 @@ function Workspace({ prefs }: { prefs: Settings }) {
     [renaming, rename] = useState<{
       id: string
       title: string
-      speaker?: boolean
     }>()
   const [page, setPage] = useState<Page>({
     mode: "transcript",
@@ -270,18 +270,25 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const turns = current?.segments.length
     ? current.segments
     : r?.transcript.segments
-  const [time, setTime] = useState(0),
-    [seek, jump] = useState<PlaybackRequest>()
+  const [active, setActive] = useState(-1)
+  const [playing, setPlaying] = useState(false)
+  const [clip, setClip] = useState<PlaybackRequest>()
+  const [seek, jump] = useState<PlaybackRequest>()
+  const playTurn = useCallback(
+    (at: number, end?: number) =>
+      jump({ at, end, toggle: end !== undefined ? "turn" : undefined }),
+    [],
+  )
   const updateTime = useCallback(
     (at: number) => {
       playback.current = at
-      setTime((last) => {
-        const previous = turns?.find((s) => s.start <= last && last < s.end)
-        return previous && previous.start <= at && at < previous.end ? last : at
-      })
+      setActive(turns ? activeSegment(turns, at) : -1)
     },
     [turns],
   )
+  useLayoutEffect(() => {
+    updateTime(playback.current)
+  }, [updateTime])
   const onCreated = useCallback((noteId: string) => {
     setPage((active) =>
       active.mode === "note" && !active.noteId ? { ...active, noteId } : active,
@@ -381,7 +388,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
       resumeAfterSetup(undefined)
       jump(undefined)
       playback.current = 0
-      setTime(0)
+      setActive(-1)
+      setPlaying(false)
+      setClip(undefined)
       setPage({ mode: "transcript" })
     }
   }
@@ -408,7 +417,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
     if (next === id) {
       jump(undefined)
       playback.current = 0
-      setTime(0)
+      setActive(-1)
+      setPlaying(false)
+      setClip(undefined)
     }
     refresh(next)
     void switchTo(next)
@@ -1141,6 +1152,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
                 audio={r.audio}
                 update={updateTime}
                 onSeek={followSeek}
+                onPlaying={setPlaying}
+                onClip={setClip}
                 seek={seek}
                 edit={() =>
                   void guard().then((ok) => {
@@ -1176,11 +1189,10 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     preview={current?.segments}
                     r={r}
                     prefs={prefs}
-                    time={time}
-                    seek={(at, end) => jump({ at, end })}
-                    rename={(title) =>
-                      rename({ id: r.id, title, speaker: true })
-                    }
+                    active={active}
+                    playing={playing}
+                    clip={clip}
+                    seek={playTurn}
                     run={() => void run("speech").catch(report)}
                     setup={() => void run("speech").catch(report)}
                     speakers={() => setup("speakers")}
@@ -1267,14 +1279,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
       )}
       {renaming && !settings && (
         <Rename
-          title={
-            renaming.speaker
-              ? t("Rename speaker", "重命名说话人")
-              : t("Rename recording", "重命名录音")
-          }
+          title={t("Rename recording", "重命名录音")}
           initial={renaming.title}
           suggest={
-            !renaming.speaker &&
             rows.find((row) => row.id === renaming.id)?.ready
               ? {
                   profile: activeProfile(prefs.llm)?.profile,
@@ -1286,13 +1293,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
           close={() => rename(undefined)}
           save={async (title) => {
             try {
-              if (renaming.speaker)
-                await call("speaker", {
-                  id: renaming.id,
-                  old: renaming.title,
-                  name: title,
-                })
-              else await call("rename", { id: renaming.id, title })
+              await call("rename", { id: renaming.id, title })
               refresh(renaming.id)
               rename(undefined)
             } catch (e) {

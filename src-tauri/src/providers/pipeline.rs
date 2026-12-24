@@ -251,6 +251,7 @@ impl Batch<'_> {
             if self.precise {
                 for s in &mut saved.fragment.segments {
                     s.speaker = span.speaker.clone();
+                    s.speaker_id.clone_from(&span.speaker_id);
                 }
             }
             return Ok((index, saved, true));

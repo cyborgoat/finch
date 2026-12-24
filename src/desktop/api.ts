@@ -57,6 +57,7 @@ export type Segment = {
   start: number
   end: number
   speaker: string | null
+  speaker_id?: string
   approximate?: boolean
   text: string
 }
@@ -300,7 +301,24 @@ type Commands = {
   suggest_title: [Id & { profile: Config }, string]
   detail: [Id, RecordingData]
   rename: [Id & { title: string }, void]
-  speaker: [Id & { old: string; name: string }, void]
+  speaker: [
+    Id & {
+      edit: {
+        audio: string
+        correction?: string
+        old: string | null
+        name: string
+        first?: number
+        source?: string
+        count: number
+        start: number
+        end: number
+      }
+    },
+    string,
+  ]
+  undo_speaker: [Id & { revision: string }, void]
+  waveform_peaks: [{ file: string; start: number; end: number }, number[]]
   delete_recording: [Id, void]
   save_note: [Id & { note: Note }, string]
   edit_transcript: [Id & { edit: TranscriptEdit }, void]

@@ -1,3 +1,4 @@
+pub mod assignment;
 pub mod chat;
 pub mod corrections;
 pub mod library;
@@ -32,6 +33,9 @@ pub struct Segment {
     pub start: f64,
     pub end: f64,
     pub speaker: Option<String>,
+    // Missing on legacy/provider rows until renamed. An empty ID is a manual exception.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<String>,
     #[serde(default)]
     pub approximate: bool,
     pub text: String,
@@ -300,6 +304,7 @@ pub struct Store {
     pub root: PathBuf,
     pub staging: PathBuf,
     db: Mutex<Connection>,
+    speaker_undo: Mutex<Option<assignment::Undo>>,
     _library_lock: std::fs::File,
     pub credentials: crate::profiles::Credentials,
     pub chats: Mutex<HashMap<String, chat::Active>>,
@@ -356,6 +361,7 @@ impl Store {
             chats: Mutex::default(),
             root,
             db: Mutex::new(conn),
+            speaker_undo: Mutex::default(),
             _library_lock: library_lock,
             tasks: Mutex::default(),
         })
@@ -510,31 +516,6 @@ impl Store {
             .map_err(err)?;
         Ok(())
     }
-    pub fn rename_cached(&self, id: &str, old: &str, name: &str) -> Result<()> {
-        let db = self.db.lock().unwrap();
-        let raw: Option<String> = db
-            .query_row(
-                "SELECT turns FROM analysis WHERE recording=?",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(err)?;
-        if let Some(raw) = raw {
-            let mut turns: Vec<Segment> = serde_json::from_str(&raw).map_err(err)?;
-            for turn in &mut turns {
-                if turn.speaker.as_deref() == Some(old) {
-                    turn.speaker = Some(name.into());
-                }
-            }
-            db.execute(
-                "UPDATE analysis SET turns=? WHERE recording=?",
-                params![serde_json::to_string(&turns).map_err(err)?, id],
-            )
-            .map_err(err)?;
-        }
-        Ok(())
-    }
     pub fn chunk(&self, id: &str, index: usize, stamp: &str) -> Result<Option<CachedChunk>> {
         let raw: Option<String> = self
             .db
@@ -596,6 +577,13 @@ impl Store {
         Ok(key)
     }
     pub fn change(&self, id: &str, edit: impl FnOnce(&mut Recording) -> Result<()>) -> Result<()> {
+        self.change_with_tx(id, |r, _| edit(r))
+    }
+    fn change_with_tx(
+        &self,
+        id: &str,
+        edit: impl FnOnce(&mut Recording, &rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<()> {
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction().map_err(err)?;
         let mut r = Self::read(&tx, id)?;
@@ -611,7 +599,7 @@ impl Store {
             .filter(|n| n.coverage.is_some())
             .map(|n| n.id.clone())
             .collect::<Vec<_>>();
-        edit(&mut r)?;
+        edit(&mut r, &tx)?;
         if let Some(job) = prior_cancel
             .as_ref()
             .or_else(|| r.job.as_ref().filter(|j| j.status == "cancelled"))

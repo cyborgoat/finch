@@ -1,10 +1,14 @@
+import { TranscriptTurn, type TurnPopup } from "./Turn"
+import { TurnMenu } from "./TurnMenu"
+import type { PlaybackRequest } from "./Player"
 import { Variants } from "./Variants"
 import { TranscriptSelection, type ChatRequest } from "./TranscriptSelection"
 import { TranscriptField, type TranscriptEditor } from "./TranscriptEditor"
-import { nearestTurn, speakerGroups } from "./transcriptTimeline"
+import { nearestTurn, speakerGroups, displayTurns } from "./transcriptTimeline"
 import { SideField, type SideEditor } from "./SideNotes"
 import { QuickProfile } from "./Profiles"
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -35,7 +39,6 @@ import {
   report,
   type Segment,
   type SideNote,
-  mod,
   activeProfile,
   clock,
   useText,
@@ -135,9 +138,10 @@ export function Transcript({
   preview,
   r,
   prefs,
-  time,
+  active,
+  playing,
+  clip,
   seek,
-  rename,
   run,
   setup,
   speakers,
@@ -151,9 +155,10 @@ export function Transcript({
   preview?: Segment[]
   r: RecordingData
   prefs: Settings
-  time: number
+  active: number
+  playing: boolean
+  clip?: PlaybackRequest
   seek: (at: number, end?: number) => void
-  rename: (v: string) => void
   run: () => void
   setup: () => void
   speakers: () => void
@@ -231,7 +236,29 @@ export function Transcript({
     setCursor(0)
     toggle.current?.focus()
   }
-  const groups = useMemo(() => speakerGroups(segments), [segments])
+  const [menu, setMenu] = useState<{ popup: TurnPopup; source: Segment[] }>()
+  const popup = menu?.source === segments ? menu.popup : undefined
+  const openPopup = useCallback(
+    (popup?: TurnPopup) => {
+      setMenu((previous) =>
+        popup && previous?.popup.anchor !== popup.anchor
+          ? { popup, source: segments }
+          : undefined,
+      )
+    },
+    [segments],
+  )
+  const [colors, setColors] = useState(
+    () =>
+      new Map(
+        Array.from(speakerGroups(segments), ([name, g]) => [name, g.color]),
+      ),
+  )
+  const groups = useMemo(() => {
+    const groups = speakerGroups(segments)
+    for (const [name, g] of groups) g.color = colors.get(name) ?? g.color
+    return groups
+  }, [segments, colors])
   const current = filter && groups.has(filter) ? filter : undefined
   const { lines, count, markers, similar } = useMemo(
     () =>
@@ -264,9 +291,20 @@ export function Transcript({
     active.scrollIntoView({ block: "nearest" })
     return () => active.removeAttribute("aria-current")
   }, [lines, cursor, editing])
-  const active = segments.findIndex((s) => s.start <= time && s.end > time)
+  const draftRow = side.draft?.row
+  const turns = useMemo(
+    () =>
+      displayTurns(
+        segments,
+        (i) =>
+          (!current || segments[i].speaker === current) &&
+          (!annotated || notes.has(i) || draftRow === i),
+      ),
+    [segments, current, annotated, notes, draftRow],
+  )
   useEffect(() => {
     if (
+      popup ||
       !follow ||
       active < 0 ||
       current ||
@@ -279,7 +317,7 @@ export function Transcript({
     panel.current
       ?.querySelector<HTMLElement>("[data-active=true]")
       ?.scrollIntoView({ block: "nearest" })
-  }, [active, follow, current, query, annotated, side.draft, editing])
+  }, [active, follow, current, query, annotated, side.draft, editing, popup])
   const canFind = partial || !!text || !!r.side_notes.length
   function editRow(row: number) {
     setFollow(false)
@@ -291,12 +329,16 @@ export function Transcript({
   const [revealed, markRevealed] = useState<typeof reveal>()
   if (reveal && revealed !== reveal) {
     markRevealed(reveal)
-    setFollow("at" in reveal)
-    setFilter(undefined)
-    showNotes("query" in reveal && !!reveal.side)
-    setIncludeVariants(false)
-    setSearch("query" in reveal ? reveal.query : null)
-    setCursor(0)
+    if ("at" in reveal) {
+      setFollow(!(current || annotated || query || editing || side.draft))
+    } else {
+      setFollow(false)
+      setFilter(undefined)
+      showNotes("query" in reveal && !!reveal.side)
+      setIncludeVariants(false)
+      setSearch("query" in reveal ? reveal.query : null)
+      setCursor(0)
+    }
   }
   // Reopening Transcript should follow the current time, not an old scrub.
   const lastTarget = useRef<TranscriptTarget | undefined>(
@@ -305,6 +347,11 @@ export function Transcript({
   useLayoutEffect(() => {
     if (!reveal || reveal === lastTarget.current) return
     lastTarget.current = reveal
+    if (
+      "at" in reveal &&
+      (current || annotated || query || editing || side.draft)
+    )
+      return
     if ("query" in reveal) {
       const hits = Array.from(
         panel.current?.querySelectorAll("mark[data-hit]") ?? [],
@@ -313,11 +360,12 @@ export function Transcript({
         if (reveal.side)
           return (
             hit.closest<HTMLElement>(".sideRead") &&
-            hit.closest<HTMLElement>("article")?.dataset.sideId === reveal.side
+            hit.closest<HTMLElement>("[data-side-id]")?.dataset.sideId ===
+              reveal.side
           )
         return (
           hit.closest("[data-transcript-text]") &&
-          hit.closest<HTMLElement>("article")?.dataset.row ===
+          hit.closest<HTMLElement>("[data-row]")?.dataset.row ===
             reveal.row?.toString()
         )
       })
@@ -330,7 +378,7 @@ export function Transcript({
     panel.current
       ?.querySelector<HTMLElement>('[data-row="' + row + '"]')
       ?.scrollIntoView({ block: "center" })
-  }, [reveal, segments])
+  }, [reveal, segments, current, annotated, query, editing, side.draft])
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (
@@ -406,6 +454,55 @@ export function Transcript({
       </Icon>
     )
   }
+  const speakerDisabled =
+    partial || busy || !!editing || !!side.draft || corrections.saving
+  // Most turns have no annotations. Keep the plain turns memoized during playback.
+  const parentRows = useMemo(() => {
+    const parents: number[] = []
+    for (const turn of turns) {
+      for (let i = turn.first; i <= turn.last; i++) parents[i] = turn.first
+    }
+    return parents
+  }, [turns])
+  const extras = new Map<
+    number,
+    Map<number, { before?: ReactNode; after: ReactNode; sideId?: string }>
+  >()
+  if (!partial) {
+    const affected = new Set([
+      ...notes.keys(),
+      ...Object.keys(r.transcript.originals ?? {}).map((k) => Number(k) - 1),
+    ])
+    if (draftRow != null) affected.add(draftRow)
+    if (editing?.target.row != null) affected.add(editing.target.row)
+    for (const i of affected) {
+      const parent = parentRows[i]
+      if (parent === undefined) continue
+      const extra = extras.get(parent) ?? new Map()
+      const note = notes.get(i)
+      extra.set(i, {
+        sideId: note?.id,
+        before:
+          editing?.target.row === i ? (
+            <TranscriptField editor={corrections} />
+          ) : undefined,
+        after: (
+          <>
+            {editing?.target.row !== i && original(i + 1)}
+            <SideField
+              editor={side}
+              note={note}
+              showFull={annotated}
+              editing={draftRow === i}
+              edit={() => editRow(i)}
+              highlight={lines.get(-1 - i)}
+            />
+          </>
+        ),
+      })
+      extras.set(parent, extra)
+    }
+  }
   const local = r.job?.stage === "speakers"
   const command = (
     <button
@@ -421,6 +518,35 @@ export function Transcript({
   )
   return (
     <section className="transcript">
+      {popup && (
+        <TurnMenu
+          popup={popup}
+          record={r}
+          segments={segments}
+          names={groups}
+          disabled={speakerDisabled}
+          editable={editable && !editing && !side.draft}
+          active={active}
+          close={() => openPopup(undefined)}
+          changed={(old, name, all) => {
+            setColors((previous) => {
+              const next = new Map(previous)
+              for (const [label, g] of groups) next.set(label, g.color)
+              if (!next.has(name))
+                next.set(
+                  name,
+                  all && old ? (next.get(old) ?? 0) : next.size % 6,
+                )
+              return next
+            })
+            if (all && current === old) only(name)
+          }}
+          edit={startEdit}
+          annotate={editRow}
+          seek={seek}
+          settings={speakers}
+        />
+      )}
       <header>
         {partial && <h2>{t("Live preview", "实时预览")}</h2>}
         {editable && !editing && !side.draft && (
@@ -465,23 +591,43 @@ export function Transcript({
               <Search />
             </button>
           )}
-          {(!follow || current) && (
-            <Icon
-              label={t("Follow playback", "跟随播放")}
+          {(!follow || current || query || annotated) && !!segments.length && (
+            <button
+              className="plain followPlayback"
+              disabled={!!editing || !!side.draft}
               onClick={() => {
                 setFollow(true)
                 showNotes(false)
                 only(undefined)
                 setSearch(null)
+                setIncludeVariants(false)
+                panel.current
+                  ?.querySelector("[data-active=true]")
+                  ?.scrollIntoView({ block: "nearest" })
               }}
             >
               <ArrowDown />
-            </Icon>
+              {t("Follow playback", "跟随播放")}
+            </button>
           )}
           {!partial && !text && !!segments.length && command}
-          <Icon label={t("Speaker settings", "说话人设置")} onClick={speakers}>
+          <button
+            className="plain"
+            onClick={(e) =>
+              groups.size
+                ? openPopup({
+                    mode: "manage",
+                    anchor: e.currentTarget,
+                    first: 0,
+                    last: 0,
+                  })
+                : speakers()
+            }
+          >
             <UsersRound />
-          </Icon>
+            {t("Speakers", "说话人")}
+            {groups.size > 0 && <ChevronDown />}
+          </button>
         </div>
       </header>
       {corrections.variants?.id === r.id && (
@@ -637,6 +783,7 @@ export function Transcript({
                   disabled={n.replaced}
                   onClick={() => seek(n.start)}
                 >
+                  <Play />
                   {clock(n.start)}
                 </button>
                 <div className="turnText">
@@ -665,100 +812,30 @@ export function Transcript({
               </article>
             ))}
             {segments.length
-              ? segments.map((s, i) =>
-                  (current && s.speaker !== current) ||
-                  (annotated &&
-                    !notes.has(i) &&
-                    side.draft?.row !== i) ? null : (
-                    <article
-                      key={i}
-                      data-row={i}
-                      data-side-id={notes.get(i)?.id}
-                      data-color={groups.get(s.speaker ?? "")?.color}
-                      data-active={i === active}
-                      aria-current={i === active ? "time" : undefined}
-                    >
-                      <button
-                        className="stamp"
-                        title={
-                          (s.approximate
-                            ? t("Estimated timing · ", "估算时间 · ")
-                            : "") +
-                          clock(s.start) +
-                          " – " +
-                          clock(s.end)
-                        }
-                        onClick={() => {
-                          seek(s.start)
-                          setFollow(true)
-                        }}
-                      >
-                        {clock(s.start)}
-                      </button>
-                      <div className="turnText">
-                        {s.speaker && (
-                          <button
-                            className="speaker"
-                            disabled={busy || !!editing}
-                            title={t("Rename speaker", "重命名说话人")}
-                            onClick={() => {
-                              only(undefined)
-                              rename(s.speaker!)
-                            }}
-                          >
-                            <i />
-                            {s.speaker}
-                            <Pencil className="renameHint" />
-                          </button>
-                        )}
-                        {editing?.target.row === i ? (
-                          <TranscriptField editor={corrections} />
-                        ) : s.text ? (
-                          <>
-                            <p data-transcript-text>{lines.get(i) ?? s.text}</p>
-                            {original(i + 1)}
-                          </>
-                        ) : (
-                          <button
-                            className="plain audition"
-                            onClick={() => seek(s.start, s.end)}
-                          >
-                            <Play />
-                            {t("Play turn", "播放片段")} ·{" "}
-                            {clock(s.end - s.start)}
-                          </button>
-                        )}
-                        {!partial && (
-                          <SideField
-                            editor={side}
-                            note={notes.get(i)}
-                            showFull={annotated}
-                            editing={side.draft?.row === i}
-                            edit={() => editRow(i)}
-                            highlight={lines.get(-1 - i)}
-                          />
-                        )}
-                      </div>
-                      {editable && s.text.trim() && !editing && pencil(i)}
-                      {!editing &&
-                        !partial &&
-                        !notes.has(i) &&
-                        side.draft?.row !== i && (
-                          <Icon
-                            label={
-                              t("Add side note", "添加旁注") +
-                              " · " +
-                              mod +
-                              "Shift+M"
-                            }
-                            onClick={() => editRow(i)}
-                          >
-                            <StickyNote />
-                          </Icon>
-                        )}
-                    </article>
-                  ),
-                )
+              ? turns.map((turn) => {
+                  const { first, last } = turn
+                  const here = active >= first && active <= last
+                  const previewing =
+                    clip &&
+                    clip.at >= segments[first].start &&
+                    clip.at < turn.end
+                  return (
+                    <TranscriptTurn
+                      key={first}
+                      turn={turn}
+                      segments={segments}
+                      active={here ? active : -1}
+                      playing={playing && (clip ? !!previewing : here)}
+                      clip={previewing ? clip : undefined}
+                      color={groups.get(segments[first].speaker ?? "")?.color}
+                      lines={lines}
+                      extra={extras.get(first)}
+                      disabled={speakerDisabled}
+                      open={openPopup}
+                      seek={seek}
+                    />
+                  )
+                })
               : !annotated &&
                 (editing ? (
                   <TranscriptField editor={corrections} />

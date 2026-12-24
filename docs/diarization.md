@@ -2,7 +2,7 @@
 
 Choose **Transcribe** or **Save & transcribe** to get text and speaker labels together. **Settings → Speakers → Separate speakers on this device** is enabled by default. Finch groups voices locally while your selected speech service handles transcription. To keep both steps offline, [configure a local speech model](local-ollama.md).
 
-Play turns, filter by speaker or click a name to rename that speaker throughout the recording. [Enroll a personal voiceprint](voiceprint-profiles.md) to label your own turns.
+Finch displays consecutive segments from one speaker as a single turn. Use the play button to hear the turn, or select the segment count to listen to individual segments. Click a speaker name to assign a name to all segments from that detected speaker in the recording. Choose **This turn** or **This segment** to correct an exception. **Speakers** renames the displayed name across the recording. For older recordings, Finch uses the existing labels to identify speakers. [Enroll a personal voiceprint](voiceprint-profiles.md) to label your own turns in future recordings.
 
 On long recordings, Finch analyzes 15 minutes at a time. It uses overlapping audio at the boundaries and compares voice samples across windows. A short or ambiguous sample can receive a new speaker number. Review names before relying on attributions.
 

@@ -157,8 +157,86 @@ async fn ffmpeg(inputs: &[&Path], args: &[&str], output: &Path) -> Result<()> {
     }
     Ok(())
 }
+fn peak_bins(
+    mut pcm: impl std::io::Read,
+    samples: usize,
+    bins: usize,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<f32>> {
+    let mut peaks = vec![0f32; bins];
+
+    let mut buffer = [0u8; 32768];
+    let mut start = 0;
+    for (index, peak) in peaks.iter_mut().enumerate() {
+        if cancelled() {
+            return Ok(vec![]);
+        }
+        let end = ((index + 1) * samples).div_ceil(bins);
+        let mut max = 0;
+        while start < end {
+            let n = (end - start).min(buffer.len() / 2);
+            pcm.read_exact(&mut buffer[..2 * n]).map_err(err)?;
+            for pair in buffer[..2 * n].chunks_exact(2) {
+                max = max.max(i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs());
+            }
+            start += n;
+        }
+        *peak = max as f32 / 32768.;
+    }
+    Ok(peaks)
+}
+
+// Only the foreground player requests detail. Drop work superseded by another viewport.
+#[tauri::command]
+pub async fn waveform_peaks(
+    db: State<'_, Store>,
+    file: String,
+    start: f64,
+    end: f64,
+) -> Result<Vec<f32>> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LATEST: AtomicU64 = AtomicU64::new(0);
+    let path = PathBuf::from(&file);
+    let managed = path.parent() == Some(db.root.join("audio").as_path())
+        && path.extension().is_some_and(|ext| ext == "wav")
+        && path
+            .file_stem()
+            .and_then(|x| x.to_str())
+            .is_some_and(|name| uuid::Uuid::parse_str(name).is_ok());
+    if !managed {
+        stage(&db, &file)?;
+    }
+    if !start.is_finite()
+        || !end.is_finite()
+        || start < 0.
+        || end <= start
+        || end - start > 2700.01
+        || end > MAX_SECONDS as f64
+    {
+        return Err("Invalid waveform window.".into());
+    }
+    let request = LATEST.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut reader = hound::WavReader::open(path).map_err(err)?;
+        let first = (start * 16000.).floor() as u32;
+        let last = ((end * 16000.).ceil() as u32).min(reader.duration());
+        if first >= last
+            || reader.spec().channels != 1
+            || reader.spec().sample_rate != 16000
+            || reader.spec().bits_per_sample != 16
+        {
+            return Err("Invalid waveform window.".into());
+        }
+        reader.seek(first).map_err(err)?;
+        peak_bins(reader.into_inner(), (last - first) as usize, 512, || {
+            LATEST.load(Ordering::Relaxed) != request
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
 pub(crate) fn inspect(file: PathBuf) -> Result<Audio> {
-    use std::io::Read;
     let reader = hound::WavReader::open(&file).map_err(err)?;
     if reader.spec().channels != 1
         || reader.spec().bits_per_sample != 16
@@ -171,23 +249,7 @@ pub(crate) fn inspect(file: PathBuf) -> Result<Audio> {
     if !(0.1..=MAX_SECONDS as f64).contains(&duration) {
         return Err("Audio must be between 0.1 seconds and 6 hours.".into());
     }
-    let mut peaks = vec![0f32; 1024];
-    let mut pcm = reader.into_inner();
-    let mut buffer = [0u8; 32768];
-    let mut start = 0;
-    for (index, peak) in peaks.iter_mut().enumerate() {
-        let end = ((index + 1) * samples).div_ceil(1024);
-        let mut max = 0;
-        while start < end {
-            let n = (end - start).min(buffer.len() / 2);
-            pcm.read_exact(&mut buffer[..2 * n]).map_err(err)?;
-            for pair in buffer[..2 * n].chunks_exact(2) {
-                max = max.max(i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs());
-            }
-            start += n;
-        }
-        *peak = max as f32 / 32768.;
-    }
+    let peaks = peak_bins(reader.into_inner(), samples, 1024, || false)?;
     Ok(Audio {
         file: file.to_string_lossy().into_owned(),
         duration,
@@ -384,6 +446,15 @@ pub(crate) async fn export_note(r: &Recording, id: &str, path: PathBuf) -> Resul
 mod tests {
     use super::*;
 
+    #[test]
+    fn waveform_bins_respect_window_and_cancellation() {
+        let bytes = [0, 0, 0, 64, 0, 128, 0, 0, 0, 64];
+        assert_eq!(
+            peak_bins(&bytes[..], 4, 2, || false).unwrap(),
+            vec![0.5, 1.]
+        );
+        assert!(peak_bins(&bytes[..], 4, 2, || true).unwrap().is_empty());
+    }
     #[tokio::test]
     #[ignore = "requires bundled FFmpeg"]
     async fn join_preserves_pcm_order_and_duration() {

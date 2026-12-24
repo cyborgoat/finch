@@ -1,3 +1,4 @@
+import { Play } from "lucide-react"
 import {
   HoverCard,
   HoverCardContent,
@@ -6,10 +7,12 @@ import {
 
 export function InlineCitation({
   label,
+  playLabel,
   preview,
   onClick,
 }: {
   label: string
+  playLabel?: string
   preview: string
   onClick: () => void
 }) {
@@ -22,12 +25,13 @@ export function InlineCitation({
             type="button"
             className="citation"
             data-slot="inline-citation"
-            aria-label={label}
+            aria-label={playLabel ? playLabel + " · " + label : label}
             aria-description={preview}
             onClick={onClick}
           />
         }
       >
+        {playLabel && <Play size={12} />}
         {label}
       </HoverCardTrigger>
       <HoverCardContent side="top">

@@ -47,24 +47,6 @@ fn rename(db: State<Store>, id: String, title: String) -> Result<()> {
     })
 }
 #[tauri::command]
-fn speaker(db: State<Store>, id: String, old: String, name: String) -> Result<()> {
-    db.change(&id, |r| {
-        r.idle()?;
-        for s in &mut r.transcript.segments {
-            if s.speaker.as_ref() == Some(&old) {
-                s.speaker = Some(name.clone())
-            }
-        }
-        r.transcript.text = if r.transcript.text.is_empty() {
-            String::new()
-        } else {
-            r.transcript.plain()
-        };
-        Ok(())
-    })?;
-    db.rename_cached(&id, &old, &name)
-}
-#[tauri::command]
 fn delete_recording(db: State<Store>, id: String) -> Result<()> {
     db.delete(&id)
 }
@@ -115,7 +97,8 @@ fn main() {
             providers::suggest_title,
             detail,
             rename,
-            speaker,
+            store::assignment::speaker,
+            store::assignment::undo_speaker,
             delete_recording,
             save_note,
             store::side_notes::edit_side_note,
@@ -123,6 +106,7 @@ fn main() {
             store::corrections::edit_transcript_batch,
             delete_note,
             media::media_limits,
+            media::waveform_peaks,
             media::import_audio,
             media::save_audio,
             media::discard_audio,

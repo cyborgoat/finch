@@ -1,3 +1,4 @@
+import { Play } from "lucide-react"
 import { useRef, useState, useMemo, type ReactNode } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { RememberSpelling } from "./Vocabulary"
@@ -163,12 +164,15 @@ export function CorrectionReview({
               <button
                 className="plain"
                 disabled={stale}
-                title={segment.speaker ?? undefined}
+                title={[t("Play from here", "从这里播放"), segment.speaker]
+                  .filter(Boolean)
+                  .join(" · ")}
                 onClick={() => {
                   seek(segment.start)
                   assistant.reveal(e.id - 1)
                 }}
               >
+                <Play />
                 {clock(segment.start)}
               </button>
             )}

@@ -3,6 +3,10 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import {
   nearestTurn,
+  activeSegment,
+  displayTurns,
+  detectedSpeaker,
+  segmentSeparator,
   timestampLookup,
   speakerGroups,
 } from "../src/desktop/transcriptTimeline.ts"
@@ -20,6 +24,104 @@ import {
   sameNote,
   validTargets,
 } from "../src/desktop/proposals.ts"
+
+import {
+  timeEntry,
+  waveformBars,
+  windowStart,
+} from "../src/desktop/waveformMath.ts"
+
+test("merged turns retain source rows, break on hidden or unknown speakers and regroup after assignments", () => {
+  const rows = ["Alex", "Alex", "Jay", "Alex", null, null].map(
+    (speaker, i) => ({
+      speaker,
+      start: i * 10,
+      end: i * 10 + 3,
+      text: String(i),
+    }),
+  )
+  const before = structuredClone(rows)
+  assert.deepEqual(displayTurns(rows), [
+    { first: 0, last: 1, end: 13 },
+    { first: 2, last: 2, end: 23 },
+    { first: 3, last: 3, end: 33 },
+    { first: 4, last: 4, end: 43 },
+    { first: 5, last: 5, end: 53 },
+  ])
+  assert.equal(displayTurns(rows, (i) => rows[i].speaker === "Alex").length, 2)
+  assert.deepEqual(rows, before)
+  rows[2].speaker = "Alex"
+  assert.deepEqual(displayTurns(rows)[0], { first: 0, last: 3, end: 33 })
+  rows[1].speaker = "Jay"
+  assert.equal(displayTurns(rows).length, 5)
+})
+
+test("the speaker picker defaults to the detected voice across the recording", () => {
+  const rows = ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 1", null].map(
+    (speaker, i) => ({ speaker, start: i, end: i + 1 }),
+  )
+  assert.deepEqual(detectedSpeaker(rows, 2, 3), {
+    source: "Speaker 1",
+    count: 3,
+    start: 0,
+    end: 4,
+    wholeName: true,
+  })
+  assert.equal(detectedSpeaker(rows, 4, 4), undefined)
+  rows[0].speaker_id = ""
+  rows[1].speaker_id = "Speaker 2"
+  rows[1].speaker = "Speaker 1"
+  assert.equal(detectedSpeaker(rows, 0, 0), undefined)
+  assert.equal(detectedSpeaker(rows, 1, 3), undefined)
+  assert.deepEqual(detectedSpeaker(rows, 3, 3), {
+    source: "Speaker 1",
+    count: 2,
+    start: 2,
+    end: 4,
+    wholeName: false,
+  })
+})
+
+test("paragraph breaks and bilingual spacing preserve text anchors", () => {
+  const gap = (a, b, delay = 0) =>
+    segmentSeparator({ text: a, end: 5 }, { text: b, start: 5 + delay })
+  assert.equal(gap("Quick", "check"), " ")
+  assert.equal(gap("Quick ", "check"), "")
+  assert.equal(gap("Hello", ", Jay"), "")
+  assert.equal(gap("明天", "见。"), "")
+  assert.equal(gap("讨论", "MAAP"), " ")
+  assert.equal(gap("MAAP", "产品"), " ")
+  assert.equal(gap("End.", "Next", 5), "\n\n")
+})
+
+test("playback resolves the first overlapping segment and preserves silence", () => {
+  const rows = [
+    { start: 1, end: 8 },
+    { start: 2, end: 3 },
+    { start: 4, end: 10 },
+    { start: 12, end: 14 },
+  ]
+  assert.deepEqual(
+    [0, 2, 4, 8, 10, 12, 14].map((at) => activeSegment(rows, at)),
+    [-1, 0, 0, 2, -1, 3, -1],
+  )
+  assert.deepEqual(
+    [0, 11, 11.5, 15].map((at) => nearestTurn(rows, at)),
+    [0, 2, 3, 3],
+  )
+  assert.equal(activeSegment([...rows].reverse(), 2), 2)
+})
+
+test("time entry rejects malformed or out-of-range jumps and waveform windows stay bounded", () => {
+  assert.equal(timeEntry("01:03:20", 6000), 3800)
+  assert.equal(timeEntry("2：12.5", 180), 132.5)
+  for (const value of ["", "-1:00", "12:60", "1:1", "1:60:03", "03:01"])
+    assert.equal(timeEntry(value, 180), undefined)
+  assert.equal(windowStart(-9, 5, 10), 0)
+  assert.equal(windowStart(10, 5, 10), 5)
+  assert.deepEqual(waveformBars([1, 3, 4, 2], 0, 1, 2), [3, 4])
+  assert.deepEqual(waveformBars([1, 3, 4, 2], 0.5, 1, 4), [4, 4, 2, 2])
+})
 
 const note = { id: "n", body: "Hello", title: "Demo" }
 test("speaker filters prioritize names, total duration, then first appearance", () => {

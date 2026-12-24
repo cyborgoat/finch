@@ -537,6 +537,7 @@ pub async fn analyze(
             }
             let zh = prefs.language == "zh";
             let mut labels = BTreeMap::new();
+            let analysis_id = crate::store::uid();
             let mut segments = vec![];
             for t in turns {
                 let n = labels.len() + 1;
@@ -562,6 +563,7 @@ pub async fn analyze(
                         start,
                         end,
                         speaker: Some(label.clone()),
+                        speaker_id: Some(format!("{analysis_id}:{}", t.id)),
                         text: String::new(),
                         approximate: false,
                     });

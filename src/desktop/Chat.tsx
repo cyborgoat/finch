@@ -122,6 +122,11 @@ function Citation({
   return (
     <InlineCitation
       label={label}
+      playLabel={
+        segment || (side && !side.replaced)
+          ? t("Play from here", "从这里播放")
+          : undefined
+      }
       preview={preview + (text.length > 280 ? "…" : "")}
       onClick={() => {
         if (note) openNote(note.id)
