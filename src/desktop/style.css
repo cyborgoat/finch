@@ -1157,7 +1157,7 @@ main {
   border-radius: 8px;
   gap: 8px;
 }
-.noteGrid .noteCard:hover:not(:disabled),
+.noteGrid button.noteCard:hover:not(:disabled),
 .noteGrid .noteCard:focus-visible {
   background: color-mix(in srgb, var(--panel) 74%, var(--tint));
   border-color: var(--wave);
@@ -1167,6 +1167,38 @@ main {
   height: 18px;
   color: var(--accent);
   margin-bottom: 3px;
+}
+.pendingNote {
+  display: flex;
+  border: 1px solid var(--wave);
+  background: color-mix(in srgb, var(--panel) 76%, var(--tint));
+  color: var(--accent);
+}
+.noteSkeleton {
+  display: grid;
+  width: 100%;
+  gap: 12px;
+  margin-top: 6px;
+  animation: notePulse 1.6s ease-in-out infinite alternate;
+}
+.noteSkeleton > span {
+  height: 9px;
+  background: var(--wave);
+  border-radius: 5px;
+}
+.noteSkeleton > span:nth-child(2) {
+  width: 88%;
+}
+.noteSkeleton > span:last-child {
+  width: 58%;
+}
+@keyframes notePulse {
+  from {
+    opacity: 0.5;
+  }
+  to {
+    opacity: 1;
+  }
 }
 .cardTitle,
 .cardPreview {
@@ -1328,6 +1360,8 @@ input.noteTitle:hover {
   flex: none;
 }
 .notePage {
+  --note-text: calc((var(--reading) + 2px) * var(--note-zoom, 1));
+  --note-code: calc(var(--note-text) * 0.9);
   max-width: 900px;
   margin-inline: auto;
   min-height: 100%;
@@ -1346,11 +1380,14 @@ input.noteTitle:hover {
 .notePage > p {
   margin-top: 14px;
 }
+.editor .prose h1 {
+  font-size: 1.5em;
+}
 .editor .prose h2 {
-  font-size: 19px;
+  font-size: 1.25em;
 }
 .editor .prose h3 {
-  font-size: 16px;
+  font-size: 1.1em;
 }
 .editor .prose pre {
   padding: 14px;
@@ -1472,12 +1509,17 @@ input.noteTitle:hover {
     display: flex;
   }
 }
+/* MDXEditor applies its extra-small source font on the inner scroller. */
+.notePage .prose,
+.notePage .mdxeditor-contenteditable-wrapper,
+.notePage .mdxeditor .cm-sourceView .cm-scroller {
+  font-size: var(--note-text);
+  line-height: 1.6;
+}
 .editor .prose {
   flex: 1;
   min-width: 0;
-  font-size: var(--reading);
   padding: 10px 0 32px;
-  line-height: 1.6;
 }
 .editor .prose > :first-child {
   margin-top: 0;
@@ -2993,6 +3035,9 @@ dialog > .folderDecision {
 }
 .editor .cm-editor .cm-content {
   caret-color: var(--ink);
+}
+.notePage .prose .cm-editor {
+  font-size: var(--note-code);
 }
 .dark .editor .cm-editor .cm-line span {
   color: inherit;

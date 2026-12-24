@@ -1,5 +1,6 @@
 import { NoteFind } from "./NoteFind"
 import { notePreview } from "./notePreview"
+import { bindNoteZoom } from "./noteZoom"
 import { MarkdownContent } from "@/components/documents/MarkdownContent"
 import { Templates } from "./Templates"
 import {
@@ -231,7 +232,18 @@ export function Notes({
   const current =
     draft?.record === r.id && draft.note.id === note?.id ? draft.note : note
   const untitled = t("Untitled note", "无标题笔记")
-  const busy = r.job?.status === "running"
+  // The grid opens when generation is accepted, before the job refresh arrives.
+  const waiting = page.mode === "notes-grid" && page.waiting?.record === r.id
+  const generating =
+    waiting ||
+    (r.job?.status === "running" &&
+      r.job.kind !== "speech" &&
+      r.job.kind !== "speakers")
+  const busy = waiting || r.job?.status === "running"
+  const grid = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (generating && grid.current) grid.current.scrollTop = 0
+  }, [generating])
   const llm = activeProfile(prefs.llm)?.profile
 
   useEffect(() => {
@@ -458,7 +470,7 @@ export function Notes({
               )}
             </div>
           )}
-          <article className="notePage editor">
+          <article ref={bindNoteZoom} className="notePage editor">
             {mode !== "read" && (
               <div className="noteInput" hidden={!editing}>
                 <Editor
@@ -498,8 +510,6 @@ export function Notes({
     )
   }
 
-  const generating =
-    busy && r.job?.kind !== "speech" && r.job?.kind !== "speakers"
   const closeDialog = () => setTemplatesOpen(false)
   function generateNote(kind: string) {
     closeDialog()
@@ -589,8 +599,21 @@ export function Notes({
           )}
         </Menu>
       </header>
-      {r.notes.length ? (
-        <div className="noteGrid">
+      {generating || r.notes.length ? (
+        <div className="noteGrid" ref={grid}>
+          {generating && (
+            <div className="noteCard pendingNote" role="status">
+              <Feather aria-hidden />
+              <span className="cardTitle">
+                {t("Writing your note…", "正在撰写笔记…")}
+              </span>
+              <span className="noteSkeleton" aria-hidden>
+                <span />
+                <span />
+                <span />
+              </span>
+            </div>
+          )}
           {r.notes.map((n) => (
             <button
               key={n.id}
@@ -610,24 +633,18 @@ export function Notes({
           <div className="emptyNotesIcon">
             <NotebookPen />
           </div>
-          <h3>
-            {generating
-              ? t("Writing your note…", "正在撰写笔记…")
-              : t("No notes yet", "暂无笔记")}
-          </h3>
-          {!generating && (
-            <p>
-              {r.transcript.text
-                ? t(
-                    "Choose a template, generate an AI summary, or write your own note.",
-                    "选择模板、生成 AI 摘要，或自己写笔记。",
-                  )
-                : t(
-                    "Write a note now or transcribe this recording to generate notes with AI.",
-                    "直接写笔记，或先转写录音再用 AI 生成笔记。",
-                  )}
-            </p>
-          )}
+          <h3>{t("No notes yet", "暂无笔记")}</h3>
+          <p>
+            {r.transcript.text
+              ? t(
+                  "Choose a template, generate an AI summary, or write your own note.",
+                  "选择模板、生成 AI 摘要，或自己写笔记。",
+                )
+              : t(
+                  "Write a note now or transcribe this recording to generate notes with AI.",
+                  "直接写笔记，或先转写录音再用 AI 生成笔记。",
+                )}
+          </p>
         </div>
       )}
     </section>

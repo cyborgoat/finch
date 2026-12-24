@@ -77,7 +77,9 @@ When you ask about a name, Chat automatically looks for similar spellings and pr
 
 Switch between **Transcript** and **Notes** in the recording header. Toggle **Chat** to work alongside either view. Drag the divider to resize Chat or use the expand button to give it the full workspace. On smaller windows Chat overlays the recording. Finch remembers the sidebar width and visibility. Notes starts with a compact player. **Expand player** shows the waveform and **Collapse player** restores the slim seek bar. Finch remembers this choice separately for Transcript and Notes until you close the app.
 
-**Notes** shows this recording’s notes, newest first. Open a card to read it or start a new note in Edit mode. Use **Edit / View** to preview your current draft without forcing a save. The formatting toolbar stays visible as you write. On smaller screens, open **More formatting** for images, tables, code blocks and dividers. The back arrow returns to the grid or the chat you came from.
+**Notes** shows this recording’s notes, newest first. A temporary card marks a note being generated. Open a saved card to read it or start a new note in Edit mode. Use **Edit / View** to preview your current draft without forcing a save. The formatting toolbar stays visible as you write. On smaller screens, open **More formatting** for images, tables, code blocks and dividers. The back arrow returns to the grid or the chat you came from.
+
+To resize text in a note, hold **⌘** on macOS or **Ctrl** on Windows and scroll over the note. Finch remembers the zoom level on this device across Edit, View and Markdown source mode. Zoom affects only how notes look on screen.
 
 In **Edit**, the last two toolbar buttons switch between **Rich text** and **Source mode**. Use Source mode to type or paste Markdown directly. **View** and Chat both render tables, inline math (`$x^2$`), display math (`$$x^2$$`) and fenced code blocks. Add a language such as `python` after the opening fence for highlighting. Use `mermaid` to draw a diagram. **Source** reveals its definition, and the copy button copies the original code. If a diagram cannot render, Finch shows the source.
 
@@ -200,5 +202,7 @@ Open **Settings → Shortcuts** to search the list. With a chat tab focused, pre
 | Annotate the focused or playing transcript segment | ⌘ Shift M | Ctrl Shift M |
 | Save a note or side note | ⌘ S | Ctrl S |
 | Switch between Edit and View | ⌘ Shift E | Ctrl Shift E |
+| Enlarge or shrink note text | ⌘ + / − | Ctrl + / − |
+| Reset note text size | ⌘ 0 | Ctrl 0 |
 
 Outside interactive controls, press Space to play or pause and the left or right arrow to skip 15 seconds.

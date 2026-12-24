@@ -1,9 +1,6 @@
 .notePreview > :is(ul, ol, blockquote, .mdTable, .mdBlock, hr) {
   margin-block: 0.85em;
 }
-.notePreview h1 {
-  font-size: 1.5em;
-}
 .notePreview img {
   max-width: 100%;
 }
@@ -79,7 +76,7 @@
   padding: 12px;
   overflow-x: auto;
   white-space: pre;
-  font-size: 13px;
+  font-size: var(--note-code, 13px);
   line-height: 1.55;
   user-select: text;
   tab-size: 4;
