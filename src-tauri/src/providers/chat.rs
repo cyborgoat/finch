@@ -7,6 +7,7 @@ mod progress;
 mod proofread;
 mod session;
 mod targeted;
+pub(super) use targeted::ReviewProgress;
 mod tools;
 use super::*;
 use crate::store::chat::{revision, Active, Turn};
@@ -277,6 +278,12 @@ pub enum ChatDelta {
     Activity(Value),
     Start,
     Confirm(String),
+    Extend {
+        token: String,
+        minutes: u16,
+        remaining: usize,
+        waiting: bool,
+    },
     Thinking(String),
     Answer(String),
 }
@@ -352,6 +359,13 @@ impl Content {
             Self::Answer => emit(ChatDelta::Answer(text)),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum StreamTiming {
+    Chat,
+    Spelling,
+    Notes,
 }
 
 #[derive(Default)]
@@ -498,7 +512,7 @@ impl Api {
                 return Err("Check the model and its streaming support.".into());
             }
         };
-        self.decode_chat(response, true, emit).await
+        self.decode_chat(response, StreamTiming::Chat, emit).await
     }
 
     // Notes handles rate limiting before handing a streaming reply to the
@@ -508,13 +522,13 @@ impl Api {
         response: reqwest::Response,
         emit: &mut impl FnMut(ChatDelta),
     ) -> Result<bool> {
-        self.decode_chat(response, false, emit).await
+        self.decode_chat(response, StreamTiming::Notes, emit).await
     }
 
     async fn decode_chat(
         &self,
         response: reqwest::Response,
-        interactive: bool,
+        timing: StreamTiming,
         emit: &mut impl FnMut(ChatDelta),
     ) -> Result<bool> {
         let mut answered = false;
@@ -524,7 +538,7 @@ impl Api {
             }
             emit(delta);
         };
-        let result = self.read_chat(response, None, interactive, forward).await;
+        let result = self.read_chat(response, None, timing, forward).await;
         match result {
             Err(e) if e == LIMIT && !answered => Err(REASONING_LIMIT.into()),
             other => other.map(|_| answered),
@@ -535,7 +549,7 @@ impl Api {
         &self,
         mut response: reqwest::Response,
         native: Option<&mut native::Native>,
-        interactive: bool,
+        timing: StreamTiming,
         mut emit: impl FnMut(ChatDelta),
     ) -> Result<()> {
         let anthropic = self.config.protocol == "anthropic";
@@ -558,7 +572,7 @@ impl Api {
             return self.decode(response).await.map(|_| ());
         }
         let mut stream = ChatStream {
-            progress: interactive.then(progress::Progress::new),
+            progress: (timing != StreamTiming::Notes).then(progress::Progress::new),
             native,
             anthropic,
             ..Default::default()
@@ -570,7 +584,7 @@ impl Api {
             .and_then(|v| v.to_str().ok())
             .is_some_and(|t| t.starts_with("application/json"))
         {
-            let v = if interactive {
+            let v = if timing == StreamTiming::Chat {
                 tokio::time::timeout(progress::IDLE, self.decode(response))
                     .await
                     .map_err(|_| STALLED)??
@@ -604,7 +618,7 @@ impl Api {
             return completion(&v, anthropic).map(|_| ());
         }
         let result = self
-            .read_stream(&mut response, &mut stream, &mut emit)
+            .read_stream(&mut response, &mut stream, timing, &mut emit)
             .await;
         stream.flush(&mut emit);
         result
@@ -614,10 +628,15 @@ impl Api {
         &self,
         response: &mut reqwest::Response,
         stream: &mut ChatStream<'_>,
+        timing: StreamTiming,
         emit: &mut impl FnMut(ChatDelta),
     ) -> Result<()> {
         loop {
-            let next = if let Some(progress) = &stream.progress {
+            let next = if let Some(progress) = stream
+                .progress
+                .as_ref()
+                .filter(|_| timing == StreamTiming::Chat)
+            {
                 if tokio::time::Instant::now() >= progress.deadline {
                     return Err(STALLED.into());
                 }
@@ -887,6 +906,8 @@ async fn run_chat(
     let mut thinking = String::new();
     let mut answer = String::new();
     let mut partial = false;
+    let (matches, timer) = tokio::sync::watch::channel(ReviewProgress::default());
+    api.spelling_progress = Some(matches);
     let mut emit = |chunk: ChatDelta| {
         match &chunk {
             ChatDelta::Thinking(text) => thinking.push_str(text),
@@ -903,7 +924,7 @@ async fn run_chat(
                 partial = step["partial"] == true
             }
             ChatDelta::Activity(_) | ChatDelta::Suggestions(_) | ChatDelta::Decisions(_) => {}
-            ChatDelta::Confirm(_) | ChatDelta::Start => return,
+            ChatDelta::Confirm(_) | ChatDelta::Extend { .. } | ChatDelta::Start => return,
         }
         let _ = delta.send(chunk);
     };
@@ -974,7 +995,34 @@ async fn run_chat(
         )
         .await
     };
-    let result = tokio::select! {biased; _=token.cancelled()=>Ok(()),result=work=>result};
+    let minutes = api.config.spelling_timeout_minutes.map_or(3, |n| n.get());
+    let mut extension = None;
+    let ask_extension = |progress: ReviewProgress| {
+        let key = uid();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        db.review_confirmations
+            .lock()
+            .unwrap()
+            .insert(key.clone(), tx);
+        extension = Some(key.clone());
+        delta
+            .send(ChatDelta::Extend {
+                token: key,
+                minutes,
+                remaining: progress.remaining,
+                waiting: progress.waiting,
+            })
+            .map_err(err)?;
+        Ok(rx)
+    };
+    let result = tokio::select! {
+        biased;
+        _ = token.cancelled() => Ok(()),
+        result = targeted::with_extensions(work, timer, Duration::from_secs(u64::from(minutes)*60), ask_extension, &token) => result,
+    };
+    if let Some(key) = extension {
+        db.review_confirmations.lock().unwrap().remove(&key);
+    }
     db.review_confirmations
         .lock()
         .unwrap()
@@ -1316,6 +1364,7 @@ mod tests {
                 ChatDelta::Thinking(s) => thinking.push_str(&s),
                 ChatDelta::Answer(s) => answer.push_str(&s),
                 ChatDelta::Confirm(_)
+                | ChatDelta::Extend { .. }
                 | ChatDelta::Start
                 | ChatDelta::Activity(_)
                 | ChatDelta::Suggestions(_)
@@ -1404,6 +1453,7 @@ mod tests {
                     ChatDelta::Answer(s) => answer.push_str(&s),
                     ChatDelta::Thinking(s) => thinking.push_str(&s),
                     ChatDelta::Confirm(_)
+                    | ChatDelta::Extend { .. }
                     | ChatDelta::Start
                     | ChatDelta::Activity(_)
                     | ChatDelta::Suggestions(_)

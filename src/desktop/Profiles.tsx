@@ -239,6 +239,7 @@ const blank: Config = {
   model_output_limit: null,
   model_context_limit: null,
   max_output_tokens: null,
+  spelling_timeout_minutes: null,
   legacy_max_tokens: false,
   format: "auto",
   mode: "fast",
@@ -499,6 +500,7 @@ export function Connection({
     draft.model_context_limit !== saved.model_context_limit ||
     draft.model_output_limit !== saved.model_output_limit ||
     draft.max_output_tokens !== saved.max_output_tokens ||
+    draft.spelling_timeout_minutes !== saved.spelling_timeout_minutes ||
     draft.legacy_max_tokens !== saved.legacy_max_tokens ||
     draft.name !== saved.name ||
     draft.url !== saved.url ||
@@ -1104,6 +1106,7 @@ export function Connection({
                   : null}
                 {(draft.context_window !== "auto" ||
                   draft.max_output_tokens !== null ||
+                  draft.spelling_timeout_minutes != null ||
                   draft.thinking_effort !== "auto") && (
                   <>
                     {" "}
@@ -1115,6 +1118,7 @@ export function Connection({
                         update({
                           context_window: "auto",
                           max_output_tokens: null,
+                          spelling_timeout_minutes: null,
                           thinking_effort: "auto",
                         })
                       }}
@@ -1142,6 +1146,30 @@ export function Connection({
               {t(
                 "Auto uses the model default for final replies and lower effort for internal steps like extraction and source selection when supported.",
                 "自动模式在最终回复时采用模型默认设置，在支持的服务端对提取、合并和来源选择等内部步骤自动降低 Thinking effort。",
+              )}
+            </small>
+            <Picker
+              label={t(...labels.spellingTimeout)}
+              showLabel
+              value={String(draft.spelling_timeout_minutes ?? 3)}
+              onChange={(choice) =>
+                update({
+                  spelling_timeout_minutes:
+                    choice === "3" ? null : Number(choice),
+                })
+              }
+              options={[
+                ["1", t("1 minute", "1 分钟")],
+                ["2", t("2 minutes", "2 分钟")],
+                ["3", t("3 minutes (default)", "3 分钟（默认）")],
+                ["5", t("5 minutes", "5 分钟")],
+                ["10", t("10 minutes", "10 分钟")],
+              ]}
+            />
+            <small>
+              {t(
+                "Finch asks whether to continue only after this long without new model output or match results.",
+                "仅当模型在这段时间内没有新输出，也没有新的匹配结果时，Finch 才会询问是否继续检查。",
               )}
             </small>
           </div>

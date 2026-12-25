@@ -363,14 +363,16 @@ export function useChats(id: string, updated: number) {
         (origin.scope === "transcript" || origin.scope === "all")
       const delta = new Channel<ChatDelta>((chunk) => {
         if (chunk.kind === "start") return start()
-        if (chunk.kind === "confirm") {
+        if (chunk.kind === "confirm" || chunk.kind === "extend") {
+          const extension = chunk.kind === "extend" ? chunk.text : undefined
+          const token = chunk.kind === "confirm" ? chunk.text : chunk.text.token
           const active = () => {
             const live = client.getQueryData<Session>(sessionKey)?.live
             return live?.id === request && !live.stopping
           }
           if (!active()) {
             void call("confirm_chat_review", {
-              token: chunk.text,
+              token,
               approved: false,
             }).catch(() => call("stop_chat", { id, request }))
             return
@@ -382,21 +384,55 @@ export function useChats(id: string, updated: number) {
                 : s,
             )
           confirming(true)
-          void confirm(
-            t(
-              "I couldn’t find enough information in the relevant passages. Check all selected sources? This may take a while.",
-              "在相关段落中没有找到足够的信息。要检查全部已选来源吗？这可能需要一些时间。",
-            ),
-            {
-              okLabel: t("Check all selected sources", "检查全部已选来源"),
-              cancelLabel: t("Cancel", "取消"),
-            },
-          )
+          const prompt = extension
+            ? confirm(
+                t(
+                  (extension.waiting
+                    ? "The model has been busy for "
+                    : "No new spelling results or model output for ") +
+                    (extension.minutes === 1
+                      ? "1 minute. "
+                      : extension.minutes + " minutes. ") +
+                    (extension.remaining === 1
+                      ? "1 match is still unchecked."
+                      : extension.remaining + " matches are still unchecked.") +
+                    " Continue? Stopping keeps the results so far.",
+                  (extension.waiting ? "模型已忙碌 " : "模型已连续 ") +
+                    extension.minutes +
+                    (extension.waiting
+                      ? " 分钟。"
+                      : " 分钟没有新输出或拼写结果。") +
+                    "还有 " +
+                    extension.remaining +
+                    " 处匹配未检查。是否继续？停止后会保留已有结果。",
+                ),
+                {
+                  title:
+                    t("Spelling check", "拼写检查") +
+                    " · " +
+                    origin.record.title,
+                  okLabel: extension.waiting
+                    ? t("Keep waiting", "继续等待")
+                    : t("Continue checking", "继续检查"),
+                  cancelLabel: t("Stop checking", "停止检查"),
+                },
+              )
+            : confirm(
+                t(
+                  "I couldn’t find enough information in the relevant passages. Check all selected sources? This may take a while.",
+                  "在相关段落中没有找到足够的信息。要检查全部已选来源吗？这可能需要一些时间。",
+                ),
+                {
+                  okLabel: t("Check all selected sources", "检查全部已选来源"),
+                  cancelLabel: t("Cancel", "取消"),
+                },
+              )
+          void prompt
             .catch(() => false)
             .then((approved) => {
               confirming(false)
               return call("confirm_chat_review", {
-                token: chunk.text,
+                token,
                 approved: approved && active(),
               })
             })

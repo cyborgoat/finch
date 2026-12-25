@@ -454,7 +454,7 @@ pub(super) async fn converse(
                 }
             };
             if let Err(e) = api
-                .read_chat(response, Some(&mut native), true, forward)
+                .read_chat(response, Some(&mut native), StreamTiming::Chat, forward)
                 .await
             {
                 if required && e.starts_with("Invalid tool") {

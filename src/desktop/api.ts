@@ -132,6 +132,7 @@ export type Config = {
   model_context_limit: number | null
   model_output_limit: number | null
   max_output_tokens: number | null
+  spelling_timeout_minutes: number | null
   legacy_max_tokens: boolean
   keyed: boolean
   format: string
@@ -211,6 +212,15 @@ export type Activity = {
 export type ChatDelta =
   | { kind: "start" }
   | { kind: "confirm"; text: string }
+  | {
+      kind: "extend"
+      text: {
+        token: string
+        minutes: number
+        remaining: number
+        waiting: boolean
+      }
+    }
   | { kind: "thinking" | "answer"; text: string }
   | { kind: "activity"; text: Activity }
   | { kind: "suggestions"; text: import("./proposals").Correction[] }

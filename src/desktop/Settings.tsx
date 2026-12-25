@@ -150,7 +150,7 @@ export function Preferences({
       "llm",
       t("Language models", "语言模型"),
       MessagesSquare,
-      "llm chat model api format API 格式 advanced thinking effort reasoning 高级设置 思考强度 推理 context window 32k 64k 128k 256k 32768 65536 131072 262144 max output tokens generation limit anthropic openai base url model id api key profile certificate tls 接口地址 模型 ID API 密钥 对话 大语言模型 上下文窗口 最大输出令牌数 证书 密钥 接口 配置",
+      "llm chat model api format API 格式 advanced spelling check idle timeout minutes 拼写检查 无响应超时 超时时间 分钟 thinking effort reasoning 高级设置 思考强度 推理 context window 32k 64k 128k 256k 32768 65536 131072 262144 max output tokens generation limit anthropic openai base url model id api key profile certificate tls 接口地址 模型 ID API 密钥 对话 大语言模型 上下文窗口 最大输出令牌数 证书 密钥 接口 配置",
     ],
     [
       "vocabulary",

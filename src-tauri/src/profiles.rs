@@ -322,6 +322,7 @@ mod tests {
         assert_eq!(p.llm[0].context_window, ContextWindow::Auto);
         assert_eq!(p.llm[0].thinking_effort, ThinkingEffort::Auto);
         assert_eq!(p.llm[0].max_output_tokens, None);
+        assert_eq!(p.llm[0].spelling_timeout_minutes, None);
         assert!(!p.llm[0].legacy_max_tokens);
         assert!(p.llm[0].keyed && p.llm[0].credential.is_none());
         raw["speech"] = json!({"provider":"","model":"","url":"","keyed":false});
@@ -350,6 +351,7 @@ mod tests {
         inactive.context_window = ContextWindow::K128;
         inactive.thinking_effort = ThinkingEffort::Medium;
         inactive.max_output_tokens = std::num::NonZeroU32::new(8192);
+        inactive.spelling_timeout_minutes = std::num::NonZeroU16::new(5);
         inactive.legacy_max_tokens = true;
         let updated = save(&db, "llm", inactive, None).unwrap();
         assert_eq!(updated.llm[0].max_output_tokens, None);
@@ -361,6 +363,7 @@ mod tests {
         assert_eq!(edited.context_window, ContextWindow::K128);
         assert_eq!(edited.thinking_effort, ThinkingEffort::Medium);
         assert_eq!(edited.max_output_tokens.unwrap().get(), 8192);
+        assert_eq!(edited.spelling_timeout_minutes.unwrap().get(), 5);
         assert!(edited.legacy_max_tokens);
         assert_eq!(edited.id, first.id);
         edited.name = "Personal".into();

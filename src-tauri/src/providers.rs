@@ -111,6 +111,8 @@ pub(super) enum LlmOutcome {
     Rejected(u16, String),
 }
 
+const REQUEST_LIMIT: Duration = Duration::from_secs(600);
+
 struct Api {
     client: Client,
     config: Config,
@@ -119,6 +121,7 @@ struct Api {
     skip_auto_effort: AtomicBool,
     use_legacy_max_tokens: AtomicBool,
     slots: &'static Semaphore,
+    spelling_progress: Option<tokio::sync::watch::Sender<chat::ReviewProgress>>,
 }
 impl Api {
     fn new(
@@ -145,7 +148,6 @@ impl Api {
         }
         let client = builder
             .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(600))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(network_error)?;
@@ -157,6 +159,7 @@ impl Api {
             skip_auto_effort: AtomicBool::new(false),
             use_legacy_max_tokens: AtomicBool::new(legacy_max_tokens),
             slots: if local { &LOCAL } else { &REMOTE },
+            spelling_progress: None,
         })
     }
     fn parallelism(&self) -> usize {
@@ -291,6 +294,7 @@ impl Api {
                 "{}/audio/transcriptions",
                 self.config.url.trim_end_matches('/')
             ))
+            .timeout(REQUEST_LIMIT)
             .multipart(form))
     }
     async fn complete(&self, text: &str) -> Result<String> {
@@ -385,15 +389,28 @@ impl Api {
         payload: Value,
         effort_override: Option<ThinkingEffort>,
     ) -> Result<LlmOutcome> {
+        self.send_llm_with_limit(payload, effort_override, Some(REQUEST_LIMIT))
+            .await
+    }
+
+    // A spelling check owns a renewable deadline. A fixed client timeout
+    // would still expire during a confirmation or an approved extension.
+    async fn send_llm_with_limit(
+        &self,
+        payload: Value,
+        effort_override: Option<ThinkingEffort>,
+        limit: Option<Duration>,
+    ) -> Result<LlmOutcome> {
         let (mut current, auto_effort, mut has_effort) =
             self.prepare_llm_payload(payload, effort_override);
         let mut tried_effort = false;
         let mut tried_legacy = false;
         loop {
-            let res = self
-                .request(self.post_llm(&current))
-                .await
-                .map_err(network_error)?;
+            let mut request = self.post_llm(&current);
+            if let Some(limit) = limit {
+                request = request.timeout(limit);
+            }
+            let res = self.request(request).await.map_err(network_error)?;
             let status = res.status().as_u16();
             if !matches!(status, 400 | 422) {
                 return Ok(LlmOutcome::Response(res));

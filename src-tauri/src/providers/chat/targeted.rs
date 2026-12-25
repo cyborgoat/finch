@@ -521,19 +521,55 @@ enum Response {
     Answer(String),
     RateLimit(Duration),
 }
-const PAGE_LIMIT: Duration = Duration::from_secs(180);
-const PAGE_TIMEOUT: &str = "The model took over 3 minutes to review a spelling batch.";
-const QUEUE_TIMEOUT: &str = "Other requests kept the model busy for 3 minutes.";
-const STREAM_UNSUPPORTED: &str = "The provider does not support streaming spelling checks.";
 
-// The shared slots may all be held by transcription, notes or another chat.
-// Waiting for one says nothing about whether this model is responding.
-async fn review_slot(api: &Api) -> Result<tokio::sync::SemaphorePermit<'static>> {
-    tokio::time::timeout(PAGE_LIMIT, api.slots.acquire())
-        .await
-        .map_err(|_| QUEUE_TIMEOUT)?
-        .map_err(err)
+// One timer for the whole match review. Waiting for the first model slot has
+// its own interval, so the queue cannot consume the model's time.
+#[derive(Default, Copy, Clone)]
+pub(crate) struct ReviewProgress {
+    pub remaining: usize,
+    pub waiting: bool,
 }
+
+impl ReviewProgress {
+    // Only decoded, nonempty content counts. SSE pings and whitespace cannot
+    // keep a check alive. No model text is stored or forwarded to the UI.
+    fn observe(progress: &tokio::sync::watch::Sender<Self>, delta: &ChatDelta) {
+        if matches!(delta, ChatDelta::Answer(text) | ChatDelta::Thinking(text) if !text.trim().is_empty())
+        {
+            progress.send_modify(|_| {});
+        }
+    }
+}
+
+pub(super) async fn with_extensions(
+    work: impl std::future::Future<Output = Result<()>>,
+    mut matches: tokio::sync::watch::Receiver<ReviewProgress>,
+    interval: Duration,
+    mut ask: impl FnMut(ReviewProgress) -> Result<tokio::sync::oneshot::Receiver<bool>>,
+    token: &CancellationToken,
+) -> Result<()> {
+    tokio::pin!(work);
+    loop {
+        let state = *matches.borrow_and_update();
+        tokio::select! {
+            biased;
+            result = &mut work => return result,
+            changed = matches.changed() => {
+                changed.map_err(err)?;
+                continue;
+            }
+            _ = tokio::time::sleep(interval), if state.remaining > 0 => {}
+        }
+        // Do not poll the work or start another countdown during the decision.
+        // Continue resumes the same streams, pending pages and validated results.
+        if !ask(state)?.await.map_err(err)? {
+            token.cancel();
+            return Ok(());
+        }
+    }
+}
+
+const STREAM_UNSUPPORTED: &str = "The provider does not support streaming spelling checks.";
 
 async fn classify(
     api: &Api,
@@ -541,66 +577,68 @@ async fn classify(
     data: String,
     streaming: &AtomicBool,
 ) -> Result<Response> {
-    let send = async {
-        let mut payload = api.completion_payload(&format!("{prompt}\n{data}"), None)?;
-        let stream = streaming.load(Ordering::Relaxed);
-        if stream {
-            payload["stream"] = true.into();
+    let mut payload = api.completion_payload(&format!("{prompt}\n{data}"), None)?;
+    let stream = streaming.load(Ordering::Relaxed);
+    if stream {
+        payload["stream"] = true.into();
+    }
+    let res = match api
+        .send_llm_with_limit(
+            payload,
+            Some(helper_effort(api.config.thinking_effort)),
+            None,
+        )
+        .await?
+    {
+        LlmOutcome::Response(r) => r,
+        LlmOutcome::Rejected(_, reason) if context_rejection(&reason) => {
+            return Err(CONTEXT_ERROR.into())
         }
-        let res = match api
-            .send_llm(payload, Some(helper_effort(api.config.thinking_effort)))
-            .await?
+        LlmOutcome::Rejected(_, reason)
+            if stream && unsupported_param(&reason, &["stream"], true) =>
         {
-            LlmOutcome::Response(r) => r,
-            LlmOutcome::Rejected(_, reason) if context_rejection(&reason) => {
-                return Err(CONTEXT_ERROR.into())
-            }
-            LlmOutcome::Rejected(_, reason)
-                if stream && unsupported_param(&reason, &["stream"], true) =>
-            {
-                streaming.store(false, Ordering::Relaxed);
-                return Err(STREAM_UNSUPPORTED.into());
-            }
-            LlmOutcome::Rejected(status, _) => {
-                return Err(format!(
-                    "HTTP {status} · Check the model and response format"
-                ))
-            }
-        };
-        if res.status().as_u16() == 429 {
-            return Ok(Response::RateLimit(retry_delay(
-                res.headers()
-                    .get(reqwest::header::RETRY_AFTER)
-                    .and_then(|s| s.to_str().ok()),
-            )));
+            streaming.store(false, Ordering::Relaxed);
+            return Err(STREAM_UNSUPPORTED.into());
         }
-        // A JSON-only endpoint can ignore stream=true. Preserve the existing
-        // decoder for buffered replies and errors. SSE gets Chat's idle timer,
-        // repeated-reasoning guard and completion checks. Never publish fragments.
-        if !res.status().is_success()
-            || !res
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|s| s.to_str().ok())
-                .is_some_and(|s| s.starts_with("text/event-stream"))
-        {
-            return api.decode_completion(res).await.map(Response::Answer);
+        LlmOutcome::Rejected(status, _) => {
+            return Err(format!(
+                "HTTP {status} · Check the model and response format"
+            ))
         }
-        let mut answer = String::new();
-        api.decode_chat(res, true, &mut |delta| {
-            if let ChatDelta::Answer(text) = delta {
-                answer.push_str(&text);
-            }
-        })
-        .await?;
-        if answer.trim().is_empty() {
-            return Err(EMPTY_REPLY.into());
-        }
-        Ok(Response::Answer(answer))
     };
-    tokio::time::timeout(PAGE_LIMIT, send)
-        .await
-        .map_err(|_| PAGE_TIMEOUT)?
+    if res.status().as_u16() == 429 {
+        return Ok(Response::RateLimit(retry_delay(
+            res.headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|s| s.to_str().ok()),
+        )));
+    }
+    // A JSON-only endpoint can ignore stream=true. Preserve the existing
+    // decoder for buffered replies and errors. The match review owns the
+    // deadline. Keep Chat's repetition and completion checks for streams.
+    if !res.status().is_success()
+        || !res
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|s| s.to_str().ok())
+            .is_some_and(|s| s.starts_with("text/event-stream"))
+    {
+        return api.decode_completion(res).await.map(Response::Answer);
+    }
+    let mut answer = String::new();
+    api.decode_chat(res, StreamTiming::Spelling, &mut |delta| {
+        if let Some(progress) = &api.spelling_progress {
+            ReviewProgress::observe(progress, &delta);
+        }
+        if let ChatDelta::Answer(text) = delta {
+            answer.push_str(&text);
+        }
+    })
+    .await?;
+    if answer.trim().is_empty() {
+        return Err(EMPTY_REPLY.into());
+    }
+    Ok(Response::Answer(answer))
 }
 
 // The futures stay owned by this turn. Dropping it on Stop cancels every
@@ -676,7 +714,7 @@ async fn dispatch<F: std::future::Future<Output = Result<Response>>>(
                 halted = true;
             }
             Err(reason) => {
-                let timeout = matches!(reason.as_str(), STALLED | PAGE_TIMEOUT);
+                let timeout = reason == STALLED;
                 if timeout {
                     // Avoid stacking more work behind a slow or serial provider.
                     limit = 1;
@@ -696,13 +734,12 @@ async fn dispatch<F: std::future::Future<Output = Result<Response>>>(
                     ]
                     .iter()
                     .any(|s| reason.starts_with(s));
-                if can_retry && transient && reason != PAGE_TIMEOUT && consecutive_stalls < 2 {
+                if can_retry && transient && consecutive_stalls < 2 {
                     retry = true;
                 } else {
                     // Invalid credentials, a disconnected provider or sustained throttling
                     // affect every page. Drain in-flight results without launching more.
-                    if reason == PAGE_TIMEOUT
-                        || consecutive_stalls >= 2
+                    if consecutive_stalls >= 2
                         || (!transient
                             && !matches!(
                                 reason.as_str(),
@@ -827,12 +864,22 @@ pub(super) async fn review_matches(
         };
         let total = pages.len();
         let streaming = AtomicBool::new(true);
-        let mut first = api.slots.try_acquire().ok().map(Ok);
+        let mut remaining: usize = pages.iter().map(|(ids, _)| ids.len()).sum();
+        let notify = |action: &str, count: usize, remaining: usize| {
+            if let Some(tx) = &api.spelling_progress {
+                tx.send_replace(ReviewProgress {
+                    remaining,
+                    waiting: action == "waiting_model",
+                });
+            }
+            progress(action, count, total)
+        };
+        let mut first = api.slots.try_acquire().ok();
         if first.is_none() {
-            emit(progress("waiting_model", 0, total));
-            first = Some(review_slot(api).await);
+            emit(notify("waiting_model", 0, remaining));
+            first = Some(api.slots.acquire().await.map_err(err)?);
         }
-        emit(progress("classify", 0, total));
+        emit(notify("classify", 0, remaining));
         let prompt = prompt.as_str();
         let streaming = &streaming;
         result = dispatch(
@@ -841,8 +888,8 @@ pub(super) async fn review_matches(
                 let reserved = first.take();
                 async move {
                     let _permit = match reserved {
-                        Some(result) => result?,
-                        None => review_slot(api).await?,
+                        Some(permit) => permit,
+                        None => api.slots.acquire().await.map_err(err)?,
                     };
                     classify(api, prompt, data, streaming).await
                 }
@@ -851,6 +898,7 @@ pub(super) async fn review_matches(
             |done, decisions, retrying| {
                 // IDs refer to the initial sorted list, even when pages finish
                 // out of order. Keep the saved answer format unchanged.
+                remaining -= decisions.len();
                 let mut confirmed = Vec::new();
                 for d in &decisions {
                     match d.decision {
@@ -874,10 +922,10 @@ pub(super) async fn review_matches(
                 } else if !general && !conditional && !decisions.is_empty() {
                     emit(ChatDelta::Decisions(decisions));
                 }
-                emit(progress(
+                emit(notify(
                     if retrying { "retry_review" } else { "classify" },
                     done,
-                    total,
+                    remaining,
                 ));
             },
         )
@@ -934,6 +982,177 @@ pub(super) async fn planned(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn streaming_output_keeps_a_check_alive_but_pings_do_not() {
+        let (updates, timer) = tokio::sync::watch::channel(ReviewProgress::default());
+        let interval = Duration::from_millis(40);
+        let work = async {
+            updates.send_replace(ReviewProgress {
+                remaining: 29,
+                waiting: false,
+            });
+            // The overall request spans multiple idle intervals.
+            for i in 0..9 {
+                tokio::time::sleep(interval / 4).await;
+                let event = if i < 5 {
+                    ChatDelta::Thinking(format!("step {i}"))
+                } else {
+                    ChatDelta::Answer(format!("decision {i}"))
+                };
+                ReviewProgress::observe(&updates, &event);
+            }
+            Ok(())
+        };
+        with_extensions(
+            work,
+            timer,
+            interval,
+            |_| panic!("active review was interrupted"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let (updates, timer) = tokio::sync::watch::channel(ReviewProgress {
+            remaining: 2,
+            waiting: false,
+        });
+        let idle = async {
+            for _ in 0..8 {
+                tokio::time::sleep(interval / 4).await;
+                ReviewProgress::observe(&updates, &ChatDelta::Answer("  ".into()));
+                ReviewProgress::observe(&updates, &ChatDelta::Thinking(String::new()));
+            }
+            panic!("empty events hid a stall")
+        };
+        let token = CancellationToken::new();
+        with_extensions(
+            idle,
+            timer,
+            interval,
+            |_| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                tx.send(false).unwrap();
+                Ok(rx)
+            },
+            &token,
+        )
+        .await
+        .unwrap();
+        assert!(token.is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn extending_a_review_renews_the_timer_without_restarting_work() {
+        use tokio::sync::{mpsc, oneshot, watch};
+        use tokio::time::Instant;
+        let interval = Duration::from_millis(20);
+        let (matches, timer) = watch::channel(ReviewProgress::default());
+        let (prompts, mut decisions) = mpsc::unbounded_channel();
+        let (finish, finished) = oneshot::channel();
+        let starts = std::cell::Cell::new(0);
+        let work = async {
+            starts.set(starts.get() + 1);
+            matches.send_replace(ReviewProgress {
+                remaining: 29,
+                waiting: false,
+            });
+            finished.await.unwrap();
+            Ok(())
+        };
+        let token = CancellationToken::new();
+        let review = with_extensions(
+            work,
+            timer,
+            interval,
+            |state| {
+                let (tx, rx) = oneshot::channel();
+                prompts.send((state.remaining, tx)).unwrap();
+                Ok(rx)
+            },
+            &token,
+        );
+        let user = async {
+            let (remaining, yes) = decisions.recv().await.unwrap();
+            assert_eq!(remaining, 29);
+            tokio::time::sleep(interval * 2).await;
+            assert!(decisions.try_recv().is_err());
+            let renewed = Instant::now();
+            yes.send(true).unwrap();
+            matches.send_replace(ReviewProgress {
+                remaining: 13,
+                waiting: false,
+            });
+            let (remaining, yes) = decisions.recv().await.unwrap();
+            assert!(renewed.elapsed() >= interval);
+            assert_eq!(remaining, 13);
+            yes.send(true).unwrap();
+            finish.send(()).unwrap();
+        };
+        let (result, ()) = tokio::join!(review, user);
+        result.unwrap();
+        assert_eq!(starts.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn declining_a_review_extension_releases_inflight_requests() {
+        let (matches, timer) = tokio::sync::watch::channel(ReviewProgress::default());
+        let slots = Semaphore::new(3);
+        let work = async {
+            let _permits = slots.acquire_many(3).await.unwrap();
+            matches.send_replace(ReviewProgress {
+                remaining: 17,
+                waiting: false,
+            });
+            std::future::pending().await
+        };
+        let token = CancellationToken::new();
+        let result = with_extensions(
+            work,
+            timer,
+            Duration::from_millis(1),
+            |state| {
+                assert_eq!(state.remaining, 17);
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                tx.send(false).unwrap();
+                Ok(rx)
+            },
+            &token,
+        )
+        .await;
+        result.unwrap();
+        assert!(token.is_cancelled());
+        assert_eq!(slots.available_permits(), 3);
+    }
+
+    #[tokio::test]
+    async fn ordinary_chat_and_completed_matching_skip_the_review_timer() {
+        let (matches, timer) = tokio::sync::watch::channel(ReviewProgress::default());
+        let work = async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            matches.send_replace(ReviewProgress {
+                remaining: 1,
+                waiting: false,
+            });
+            tokio::task::yield_now().await;
+            matches.send_replace(ReviewProgress {
+                remaining: 0,
+                waiting: false,
+            });
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            Ok(())
+        };
+        with_extensions(
+            work,
+            timer,
+            Duration::from_millis(1),
+            |_| panic!("unexpected prompt"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     #[ignore = "real-time loopback check spanning the 60-second idle deadline"]
     async fn slow_streaming_spelling_batch_keeps_making_progress() {

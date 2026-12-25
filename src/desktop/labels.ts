@@ -13,4 +13,5 @@ export const labels = {
   contextWindow: "Context window (tokens)",
   maxOutput: "Max output tokens",
   thinking: "Thinking effort",
+  spellingTimeout: ["Spelling check idle timeout", "拼写检查无响应超时"],
 } as const

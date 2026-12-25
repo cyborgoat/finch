@@ -193,6 +193,7 @@ pub struct Config {
     pub model_context_limit: Option<std::num::NonZeroU32>,
     pub model_output_limit: Option<std::num::NonZeroU32>,
     pub max_output_tokens: Option<std::num::NonZeroU32>,
+    pub spelling_timeout_minutes: Option<std::num::NonZeroU16>,
     pub legacy_max_tokens: bool,
     pub keyed: bool,
     pub format: String,
