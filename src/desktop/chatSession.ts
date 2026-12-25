@@ -55,6 +55,7 @@ type Send = {
   question: string
   profile: Config
   previous?: Pick<ChatTurn, "id" | "status">
+  preserveReview?: boolean
   origin: Origin
   mentions: Mention[]
 }
@@ -257,13 +258,17 @@ export function useChats(id: string, updated: number) {
       question,
       profile,
       previous,
+      preserveReview,
       origin,
       mentions,
       source,
       submitted,
       request,
     }: Send & { request: string; source: string; submitted: Draft }) => {
-      const retry = previous?.status === "complete" ? undefined : previous?.id
+      const retry =
+        preserveReview || previous?.status === "complete"
+          ? undefined
+          : previous?.id
       // The backend uses the first request ID as the new thread ID.
       const target = unsaved(source) ? request : source
       const live: Live = {

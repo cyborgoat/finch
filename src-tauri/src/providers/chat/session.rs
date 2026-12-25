@@ -310,15 +310,16 @@ async fn run_spelling(
         return proofread::scan(api, lib, question, emit).await;
     }
     let mut answer = String::new();
-    targeted::planned(api, lib, question, task, |d| match d {
+    let result = targeted::planned(api, lib, question, task, |d| match d {
         ChatDelta::Answer(s) => answer = s,
         other => emit(other),
     })
-    .await?;
+    .await;
     if answer.starts_with("{\"corrections\":") {
         emit(ChatDelta::Answer(answer));
-        return Ok(());
+        return result;
     }
+    result?;
     finish(
         api,
         &[],

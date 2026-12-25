@@ -60,6 +60,7 @@ import {
   activeProfile,
   clock,
   providerMessage,
+  spellingFailure,
   report,
   useText,
   type Note,
@@ -176,14 +177,16 @@ function Answer({
   const thinking =
     !quick && !!turn.thinking?.trim() && working && !turn.answer.trim()
   const incomplete = turn.status !== "complete" && !live
+  const failure = spellingFailure(turn)
   const edits = quick?.edits
   const discarded = quick?.discarded
   const applied = quick?.applied
   const hasApplied = !!applied && Object.keys(applied).length > 0
   const batch = useMemo(() => {
     if (edits) return remainingCorrections(edits, discarded, applied)
-    if (turn.status === "complete") return correctionBatch(turn.answer)
-  }, [edits, discarded, applied, turn.status, turn.answer])
+    if (turn.status === "complete" || failure?.count)
+      return correctionBatch(turn.answer)
+  }, [edits, discarded, applied, turn.status, turn.answer, failure?.count])
   const emptyReview = batch?.length === 0
   const editing =
     !!quick ||
@@ -363,7 +366,28 @@ function Answer({
         {current?.stopping && !current.settled && (
           <small role="status">{t("Stopping…", "正在停止…")}</small>
         )}
-        {incomplete && !review?.decisions.batch && (
+        {failure && (
+          <div className="spellingFailure">
+            <span role="alert">
+              <strong>
+                {t(
+                  failure.count === 1
+                    ? "1 match wasn’t checked."
+                    : failure.count + " matches weren’t checked.",
+                  "有 " + failure.count + " 处匹配未完成检查。",
+                )}
+              </strong>{" "}
+              {providerMessage(failure.reason, t)}
+            </span>
+            {retry && (
+              <button onClick={retry} type="button">
+                <RotateCcw />
+                {t("Retry spelling check", "重新检查拼写")}
+              </button>
+            )}
+          </div>
+        )}
+        {incomplete && !failure && !review?.decisions.batch && (
           <small role="status" className={turn.error ? "danger" : ""}>
             {turn.status === "stopped"
               ? t("Stopped", "已停止")
@@ -418,7 +442,7 @@ function Answer({
                 {t("Create note", "创建笔记")}
               </button>
             )}
-          {retry && !live && !review?.decisions.batch && (
+          {retry && !failure && !live && !review?.decisions.batch && (
             <button className="plain" onClick={retry}>
               <RotateCcw />
               {t("Retry", "重试")}
@@ -756,7 +780,18 @@ export default function Chat({
       setup()
       return
     }
-    if (previous && (!prior || previous.stale)) {
+    // A manual spelling retry starts a new check against the current
+    // transcript. Keep the prior review, including applied/discarded rows.
+    const recheck =
+      previous &&
+      spellingFailure(previous) &&
+      prior &&
+      (prior.scope === "transcript" || prior.scope === "all") &&
+      !prior.note &&
+      !prior.explicitFocus &&
+      prior.row === undefined &&
+      !previous.mentions.length
+    if (previous && (!prior || (previous.stale && !recheck))) {
       if (!chat.hasDraft(chat.thread)) {
         chat.draft(previous.question, previous.mentions)
         input.current?.focus()
@@ -802,6 +837,7 @@ export default function Chat({
       question: question.trim(),
       profile,
       previous,
+      preserveReview: !!(recheck && previous?.answer),
       origin: { record: r, ...context },
       mentions,
     })

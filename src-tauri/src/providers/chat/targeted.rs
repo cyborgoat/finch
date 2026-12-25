@@ -402,18 +402,67 @@ enum Verdict {
     Uncertain,
 }
 
+const INVALID_DECISIONS: &str = "The model returned an unreadable spelling review.";
+const MISSING_DECISIONS: &str = "The model skipped or duplicated some spelling decisions.";
+const RATE_LIMITED: &str = "HTTP 429 · Check rate limits or billing";
+
+// A provider can wrap valid JSON in Markdown. Never extract fragments from prose.
+// Validate each ID independently and discard both sides of a conflicting verdict.
 fn parse_decisions(text: &str, ids: &[usize]) -> Option<Vec<Decision>> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Answer {
-        decisions: Vec<Decision>,
+        decisions: Vec<Value>,
     }
-    let answer: Answer = serde_json::from_str(text.trim()).ok()?;
-    let mut remaining: HashSet<_> = ids.iter().copied().collect();
-    if !answer.decisions.iter().all(|d| remaining.remove(&d.id)) || !remaining.is_empty() {
-        return None;
+    let text = text.trim();
+    let raw = text
+        .strip_prefix("```json")
+        .or_else(|| text.strip_prefix("```"))
+        .and_then(|body| body.strip_suffix("```"))
+        .unwrap_or(text);
+    let answer: Answer = serde_json::from_str(raw).ok()?;
+    let mut seen = HashSet::new();
+    let mut duplicate = HashSet::new();
+    let mut valid = vec![];
+    for item in answer.decisions {
+        let Some(id) = item["id"].as_u64().and_then(|n| usize::try_from(n).ok()) else {
+            continue;
+        };
+        if !ids.contains(&id) {
+            continue;
+        }
+        if !seen.insert(id) {
+            duplicate.insert(id);
+        } else if let Ok(d) = serde_json::from_value::<Decision>(item) {
+            valid.push(d);
+        }
     }
-    Some(answer.decisions)
+    valid.retain(|d| !duplicate.contains(&d.id));
+    (!valid.is_empty()).then_some(valid)
+}
+
+// Reuse the bounded passages already built for this page. Remove completed
+// candidates and their markers, and omit passages with no outstanding work.
+fn retry_input(data: &str, resolved: &[Decision], missing: &[usize]) -> String {
+    let mut groups: Vec<Value> = serde_json::from_str(data).expect("locally encoded spelling page");
+    groups.retain_mut(|group| {
+        let matches = group["matches"].as_array_mut().unwrap();
+        matches.retain(|m| missing.iter().any(|id| m["id"] == *id));
+        if matches.is_empty() {
+            return false;
+        }
+        let mut passage = group["passage"].as_str().unwrap().to_owned();
+        for d in resolved {
+            passage = passage.replace(&format!("[[{}]]", d.id), "");
+        }
+        group["passage"] = passage.into();
+        true
+    });
+    format!(
+        "Return only JSON. Include exactly one decision for each of these IDs: {}.\n{}",
+        json!(missing),
+        json!(groups)
+    )
 }
 
 fn needs_model(m: &Match) -> bool {
@@ -453,7 +502,7 @@ fn batches(index: &Index, edits: &[Match], limit: usize) -> Vec<(Vec<usize>, Str
             size /= 2;
         };
         rest = &rest[size..];
-        if !page.is_empty() && (cost + n > limit || ids.len() + group.len() > 32) {
+        if !page.is_empty() && (cost + n > limit || ids.len() + group.len() > 16) {
             pages.push((std::mem::take(&mut ids), json!(page).to_string()));
             cost = 0;
             page.clear();
@@ -472,22 +521,51 @@ enum Response {
     Answer(String),
     RateLimit(Duration),
 }
+const PAGE_LIMIT: Duration = Duration::from_secs(180);
+const PAGE_TIMEOUT: &str = "The model took over 3 minutes to review a spelling batch.";
+const QUEUE_TIMEOUT: &str = "Other requests kept the model busy for 3 minutes.";
+const STREAM_UNSUPPORTED: &str = "The provider does not support streaming spelling checks.";
+
+// The shared slots may all be held by transcription, notes or another chat.
+// Waiting for one says nothing about whether this model is responding.
+async fn review_slot(api: &Api) -> Result<tokio::sync::SemaphorePermit<'static>> {
+    tokio::time::timeout(PAGE_LIMIT, api.slots.acquire())
+        .await
+        .map_err(|_| QUEUE_TIMEOUT)?
+        .map_err(err)
+}
+
 async fn classify(
     api: &Api,
     prompt: &str,
-    page: usize,
-    data: &str,
-    retry: bool,
-) -> (usize, bool, Result<Response>) {
+    data: String,
+    streaming: &AtomicBool,
+) -> Result<Response> {
     let send = async {
-        let payload = api.completion_payload(&format!("{prompt}\n{data}"), None)?;
-        let _permit = api.slots.acquire().await.map_err(err)?;
+        let mut payload = api.completion_payload(&format!("{prompt}\n{data}"), None)?;
+        let stream = streaming.load(Ordering::Relaxed);
+        if stream {
+            payload["stream"] = true.into();
+        }
         let res = match api
             .send_llm(payload, Some(helper_effort(api.config.thinking_effort)))
             .await?
         {
             LlmOutcome::Response(r) => r,
-            LlmOutcome::Rejected(..) => return Err("Review request rejected.".into()),
+            LlmOutcome::Rejected(_, reason) if context_rejection(&reason) => {
+                return Err(CONTEXT_ERROR.into())
+            }
+            LlmOutcome::Rejected(_, reason)
+                if stream && unsupported_param(&reason, &["stream"], true) =>
+            {
+                streaming.store(false, Ordering::Relaxed);
+                return Err(STREAM_UNSUPPORTED.into());
+            }
+            LlmOutcome::Rejected(status, _) => {
+                return Err(format!(
+                    "HTTP {status} · Check the model and response format"
+                ))
+            }
         };
         if res.status().as_u16() == 429 {
             return Ok(Response::RateLimit(retry_delay(
@@ -496,68 +574,167 @@ async fn classify(
                     .and_then(|s| s.to_str().ok()),
             )));
         }
-        api.decode_completion(res).await.map(Response::Answer)
+        // A JSON-only endpoint can ignore stream=true. Preserve the existing
+        // decoder for buffered replies and errors. SSE gets Chat's idle timer,
+        // repeated-reasoning guard and completion checks. Never publish fragments.
+        if !res.status().is_success()
+            || !res
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|s| s.to_str().ok())
+                .is_some_and(|s| s.starts_with("text/event-stream"))
+        {
+            return api.decode_completion(res).await.map(Response::Answer);
+        }
+        let mut answer = String::new();
+        api.decode_chat(res, true, &mut |delta| {
+            if let ChatDelta::Answer(text) = delta {
+                answer.push_str(&text);
+            }
+        })
+        .await?;
+        if answer.trim().is_empty() {
+            return Err(EMPTY_REPLY.into());
+        }
+        Ok(Response::Answer(answer))
     };
-    (
-        page,
-        retry,
-        tokio::time::timeout(progress::IDLE, send)
-            .await
-            .unwrap_or_else(|_| Err(STALLED.into())),
-    )
+    tokio::time::timeout(PAGE_LIMIT, send)
+        .await
+        .map_err(|_| PAGE_TIMEOUT)?
 }
 
 // The futures stay owned by this turn. Dropping it on Stop cancels every
 // request and any pending Retry-After timer. IDs preserve transcript order.
-async fn dispatch<F: std::future::Future<Output = (usize, bool, Result<Response>)>>(
+async fn dispatch<F: std::future::Future<Output = Result<Response>>>(
     parallelism: usize,
-    send: impl Fn(usize, bool) -> F,
-    pages: &[(Vec<usize>, String)],
-    mut progress: impl FnMut(usize, Vec<Decision>),
-) -> bool {
+    mut send: impl FnMut(String) -> F,
+    mut pages: Vec<(Vec<usize>, String)>,
+    mut progress: impl FnMut(usize, Vec<Decision>, bool),
+) -> Result<()> {
     use futures_util::{stream::FuturesUnordered, StreamExt};
     use tokio::time::{sleep_until, Instant};
-    let mut pending: std::collections::VecDeque<_> = (0..pages.len()).map(|i| (i, false)).collect();
+    let mut pending: std::collections::VecDeque<_> = (0..pages.len()).collect();
     let mut active = FuturesUnordered::new();
     let mut limit = parallelism.clamp(1, 3);
     let mut resume = Instant::now();
     let mut done = 0;
-    let mut partial = false;
+    let mut remaining: usize = pages.iter().map(|(ids, _)| ids.len()).sum();
+    let mut failure = None;
+    let mut retried = HashSet::new();
+    let mut halted = false;
+    let mut consecutive_stalls = 0;
     while !active.is_empty() || !pending.is_empty() {
         if active.is_empty() && resume > Instant::now() {
             sleep_until(resume).await;
         }
         while active.len() < limit && resume <= Instant::now() {
-            let Some((i, retry)) = pending.pop_front() else {
-                break;
-            };
-            active.push(send(i, retry));
+            let Some(i) = pending.pop_front() else { break };
+            let request = send(pages[i].1.clone());
+            active.push(async move { (i, request.await) });
         }
-        let Some((i, retry, result)) = active.next().await else {
+        let Some((i, result)) = active.next().await else {
             break;
         };
-        let batch = match result {
+        let (ids, data) = &mut pages[i];
+        // One extra attempt per page, at most two per check. An unhealthy
+        // provider must not double the cost of a long transcript.
+        let can_retry = !halted && retried.len() < 2 && !retried.contains(&i);
+        let mut batch = vec![];
+        let mut retry = false;
+        let stalled = matches!(&result, Err(e) if e == STALLED);
+        if stalled {
+            consecutive_stalls += 1;
+        } else {
+            consecutive_stalls = 0;
+        }
+        match result {
             Ok(Response::Answer(text)) => {
-                parse_decisions(&text, &pages[i].0).unwrap_or_else(|| {
-                    partial = true;
-                    vec![]
-                })
+                batch = parse_decisions(&text, ids).unwrap_or_default();
+                remaining -= batch.len();
+                if batch.len() < ids.len() {
+                    if can_retry {
+                        ids.retain(|id| !batch.iter().any(|d| d.id == *id));
+                        *data = retry_input(data, &batch, ids);
+                        retry = true;
+                    } else {
+                        let reason = if batch.is_empty() {
+                            INVALID_DECISIONS
+                        } else {
+                            MISSING_DECISIONS
+                        };
+                        failure.get_or_insert_with(|| reason.to_owned());
+                    }
+                }
             }
-            Ok(Response::RateLimit(wait)) if !retry && wait <= Duration::from_secs(60) => {
+            Ok(Response::RateLimit(wait)) if can_retry && wait <= Duration::from_secs(60) => {
                 limit = 1;
                 resume = resume.max(Instant::now() + wait);
-                pending.push_front((i, true));
-                continue;
+                retry = true;
             }
-            _ => {
-                partial = true;
-                break;
+            Ok(Response::RateLimit(_)) => {
+                failure = Some(RATE_LIMITED.to_owned());
+                halted = true;
             }
-        };
-        done += 1;
-        progress(done, batch);
+            Err(reason) => {
+                let timeout = matches!(reason.as_str(), STALLED | PAGE_TIMEOUT);
+                if timeout {
+                    // Avoid stacking more work behind a slow or serial provider.
+                    limit = 1;
+                }
+                let transient = timeout
+                    || [
+                        STREAM_UNSUPPORTED,
+                        CLOSED,
+                        "HTTP 500 ",
+                        "HTTP 502 ",
+                        "HTTP 503 ",
+                        "HTTP 504 ",
+                        EMPTY_REPLY,
+                        "Invalid provider response",
+                        "The connection closed",
+                        "Could not read the provider response.",
+                    ]
+                    .iter()
+                    .any(|s| reason.starts_with(s));
+                if can_retry && transient && reason != PAGE_TIMEOUT && consecutive_stalls < 2 {
+                    retry = true;
+                } else {
+                    // Invalid credentials, a disconnected provider or sustained throttling
+                    // affect every page. Drain in-flight results without launching more.
+                    if reason == PAGE_TIMEOUT
+                        || consecutive_stalls >= 2
+                        || (!transient
+                            && !matches!(
+                                reason.as_str(),
+                                LIMIT | REASONING_LIMIT | INTERRUPTED | CONTEXT_ERROR
+                            ))
+                    {
+                        halted = true;
+                    }
+                    failure.get_or_insert(reason);
+                }
+            }
+        }
+        if halted {
+            pending.clear();
+        }
+        if retry {
+            retried.insert(i);
+            if stalled {
+                // Give independent passages a turn before replaying a quiet stream.
+                pending.push_back(i);
+            } else {
+                pending.push_front(i);
+            }
+        } else {
+            done += 1;
+        }
+        progress(done, batch, retry);
     }
-    partial
+    match failure {
+        Some(reason) => Err(format!("spelling-incomplete {remaining} {reason}")),
+        None => Ok(()),
+    }
 }
 
 pub(super) async fn review_matches(
@@ -575,11 +752,14 @@ pub(super) async fn review_matches(
             json!(question)
         );
         let args = if let Some(api) = api {
-            tokio::time::timeout(progress::IDLE, api.complete_limited(&prompt, Some(512)))
-                .await
-                .map_err(|_| STALLED)?
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
+            let text =
+                tokio::time::timeout(progress::IDLE, api.complete_limited(&prompt, Some(512)))
+                    .await
+                    .map_err(|_| STALLED)??;
+            Some(
+                serde_json::from_str(&text)
+                    .map_err(|_| "The model could not interpret the spelling request.")?,
+            )
         } else {
             None
         };
@@ -628,7 +808,7 @@ pub(super) async fn review_matches(
     }
     let mut keep = HashSet::new();
     let pending = edits.iter().any(needs_model);
-    let mut fallback = pending && api.is_none();
+    let mut result = Ok(());
     if let Some(api) = api.filter(|_| pending) {
         let limit = review::page_size(&api.config);
         let (original, pages) = tauri::async_runtime::spawn_blocking(move || {
@@ -645,12 +825,30 @@ pub(super) async fn review_matches(
         } else {
             PROMPT.to_owned()
         };
-        emit(progress("classify", 0, pages.len()));
-        fallback = dispatch(
+        let total = pages.len();
+        let streaming = AtomicBool::new(true);
+        let mut first = api.slots.try_acquire().ok().map(Ok);
+        if first.is_none() {
+            emit(progress("waiting_model", 0, total));
+            first = Some(review_slot(api).await);
+        }
+        emit(progress("classify", 0, total));
+        let prompt = prompt.as_str();
+        let streaming = &streaming;
+        result = dispatch(
             api.parallelism(),
-            |i, retry| classify(api, &prompt, i, &pages[i].1, retry),
-            &pages,
-            |done, decisions| {
+            |data| {
+                let reserved = first.take();
+                async move {
+                    let _permit = match reserved {
+                        Some(result) => result?,
+                        None => review_slot(api).await?,
+                    };
+                    classify(api, prompt, data, streaming).await
+                }
+            },
+            pages,
+            |done, decisions, retrying| {
                 // IDs refer to the initial sorted list, even when pages finish
                 // out of order. Keep the saved answer format unchanged.
                 let mut confirmed = Vec::new();
@@ -676,19 +874,25 @@ pub(super) async fn review_matches(
                 } else if !general && !conditional && !decisions.is_empty() {
                     emit(ChatDelta::Decisions(decisions));
                 }
-                emit(progress("classify", done, pages.len()));
+                emit(progress(
+                    if retrying { "retry_review" } else { "classify" },
+                    done,
+                    total,
+                ));
             },
         )
         .await;
     }
-    if fallback {
-        emit(progress("local_review", 0, 0))
-    }
     let edits: Vec<_> = edits
         .into_iter()
         .enumerate()
-        .filter_map(|(i, m)| (!keep.contains(&i) && visible(&m)).then_some(m))
+        .filter_map(|(i, m)| {
+            (!keep.contains(&i) && visible(&m) && (!conditional || m.certain)).then_some(m)
+        })
         .collect();
+    if edits.is_empty() && result.is_err() {
+        return result;
+    }
     let answer = if edits.is_empty() {
         match (general, zh) {
             (true, true) => "未发现有把握的拼写更正。",
@@ -701,7 +905,7 @@ pub(super) async fn review_matches(
         json!({"corrections":edits}).to_string()
     };
     emit(ChatDelta::Answer(answer));
-    Ok(())
+    result
 }
 
 // The model can only check the transcript captured for this request.
@@ -730,6 +934,67 @@ pub(super) async fn planned(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    #[ignore = "real-time loopback check spanning the 60-second idle deadline"]
+    async fn slow_streaming_spelling_batch_keeps_making_progress() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = Api::new(
+            &Default::default(),
+            "llm",
+            Config {
+                protocol: "openai".into(),
+                url: format!("http://{}", server.local_addr().unwrap()),
+                model: "slow".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        let provider = std::thread::spawn(move || {
+            let (mut socket, _) = server.accept().unwrap();
+            let mut reader = BufReader::new(&socket);
+            let mut header = String::new();
+            while !header.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut header).unwrap(), 0);
+            }
+            let len = header
+                .to_ascii_lowercase()
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: ")?.parse::<usize>().ok())
+                .unwrap();
+            let mut bytes = vec![0; len];
+            reader.read_exact(&mut bytes).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes).unwrap()["stream"],
+                true
+            );
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            for part in [
+                json!({"reasoning_content":"checking"}),
+                json!({"content":"{\"decisions\":["}),
+                json!({"content":"{\"id\":1,\"decision\":\"keep\"}]}"}),
+            ] {
+                std::thread::sleep(Duration::from_secs(21));
+                let event = json!({"choices":[{"delta":part}]});
+                write!(socket, "data: {event}\n\n").unwrap();
+            }
+            write!(socket, "data: [DONE]\n\n").unwrap();
+        });
+        let response = classify(&api, PROMPT, "[]".into(), &AtomicBool::new(true))
+            .await
+            .unwrap();
+        provider.join().unwrap();
+        let Response::Answer(answer) = response else {
+            panic!()
+        };
+        assert_eq!(parse_decisions(&answer, &[1]).unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn quick_check_meeting_first_suggestions() {
         // 600 three-second segments. Compare the previous dictionary policy
@@ -822,26 +1087,27 @@ mod tests {
 
     #[tokio::test]
     async fn progressive_batches_keep_original_ids_and_do_not_wait_for_the_slowest_page() {
-        let pages = vec![(vec![1], String::new()), (vec![2], String::new())];
+        let pages = vec![(vec![1], "1".to_owned()), (vec![2], "2".to_owned())];
         let ready = tokio::sync::Notify::new();
         let mut ids = vec![];
         let partial = tokio::time::timeout(
             Duration::from_secs(2),
             dispatch(
                 2,
-                |i, retry| {
+                |data| {
                     let ready = &ready;
                     async move {
-                        if i == 0 {
+                        let id = data.parse::<usize>().unwrap();
+                        if id == 1 {
                             ready.notified().await
                         }
                         let text =
-                            json!({"decisions":[{"id":i+1,"decision":"correct"}]}).to_string();
-                        (i, retry, Ok(Response::Answer(text)))
+                            json!({"decisions":[{"id":id,"decision":"correct"}]}).to_string();
+                        Ok(Response::Answer(text))
                     }
                 },
-                &pages,
-                |_, batch| {
+                pages,
+                |_, batch, _| {
                     ids.push(batch[0].id);
                     ready.notify_one();
                 },
@@ -849,7 +1115,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(!partial);
+        partial.unwrap();
         assert_eq!(ids, [2, 1]);
     }
 
@@ -860,18 +1126,99 @@ mod tests {
         for parallelism in [1, 4] {
             let started = Cell::new(0);
             let slots = tokio::sync::Semaphore::new(5);
-            let send = |_: usize, _: bool| async {
+            let send = |_: String| async {
                 started.set(started.get() + 1);
                 let _permit = slots.acquire().await.unwrap();
                 std::future::pending().await
             };
-            let mut task = Box::pin(dispatch(parallelism, send, &pages, |_, _| panic!()));
+            let mut task = Box::pin(dispatch(
+                parallelism,
+                send,
+                pages.clone(),
+                |_, _, _| panic!(),
+            ));
             let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
             assert!(std::future::Future::poll(task.as_mut(), &mut cx).is_pending());
             assert_eq!(started.get(), parallelism.min(3));
             drop(task);
             assert_eq!(slots.available_permits(), 5);
         }
+    }
+
+    #[tokio::test]
+    async fn partial_review_only_retries_missing_ids_and_continues_next_page() {
+        let pages = vec![
+            (
+                vec![2, 5, 8],
+                json!([
+                    {"passage":"[[2]]Finhc", "matches":[{"id":2}]},
+                    {"passage":"[[5]]name and [[8]]word", "matches":[{"id":5},{"id":8}]}
+                ])
+                .to_string(),
+            ),
+            (vec![10], "last".into()),
+        ];
+        let requests = std::cell::RefCell::new(Vec::new());
+        let mut accepted = vec![];
+        let error = dispatch(1, |data| {
+            let mut sent = requests.borrow_mut();
+            sent.push(data);
+            let answer = match sent.len() {
+                1 => r#"{"decisions":[{"id":2,"decision":"correct"},{"id":5,"decision":"keep"},{"id":8,"decision":"bad"}]}"#,
+                2 => "malformed",
+                3 => r#"{"decisions":[{"id":10,"decision":"correct"}]}"#,
+                _ => panic!("unexpected request"),
+            };
+            std::future::ready(Ok(Response::Answer(answer.into())))
+        }, pages, |_, batch, _| accepted.extend(batch.into_iter().map(|d| d.id))).await.unwrap_err();
+        assert_eq!(accepted, [2, 5, 10]);
+        assert_eq!(error, format!("spelling-incomplete 1 {INVALID_DECISIONS}"));
+        let requests = requests.into_inner();
+        assert_eq!(requests.len(), 3);
+        assert!(!requests[1].contains("Finhc"));
+        assert!(!requests[1].contains("[[5]]"));
+        assert!(requests[1].contains("[[8]]"));
+        assert_eq!(requests[2], "last");
+    }
+
+    #[tokio::test]
+    async fn conflicting_decisions_retry_once_and_accept_a_fenced_reply() {
+        let page =
+            json!([{"passage":"[[1]]term [[2]]word","matches":[{"id":1},{"id":2}]}]).to_string();
+        let mut output = vec![];
+        dispatch(1, |data| {
+            let answer = if data == page {
+                r#"{"decisions":[{"id":1,"decision":"keep"},{"id":2,"decision":"keep"},{"id":2,"decision":"correct"}]}"#
+            } else {
+                assert!(!data.contains("[[1]]"));
+                assert!(data.contains("[[2]]"));
+                r#"```json
+{"decisions":[{"id":2,"decision":"uncertain"}]}
+```"#
+            };
+            std::future::ready(Ok(Response::Answer(answer.into())))
+        }, vec![(vec![1,2], page.clone())], |done, decisions, retry| {
+            output.push((done,decisions[0].id,retry));
+        }).await.unwrap();
+        assert_eq!(output, [(0, 1, true), (1, 2, false)]);
+    }
+
+    #[tokio::test]
+    async fn authorization_errors_do_not_replay_the_queue() {
+        let mut calls = 0;
+        let error = dispatch(
+            1,
+            |_| std::future::ready(Err("HTTP 401 · Check the API key and model access".into())),
+            vec![(vec![1], "a".into()), (vec![2], "b".into())],
+            |_, _, retry| {
+                assert!(!retry);
+                calls += 1;
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(calls, 1);
+        assert!(error.starts_with("spelling-incomplete 2 HTTP 401"));
     }
 
     #[test]
@@ -907,6 +1254,61 @@ mod tests {
         assert!(edits.iter().all(|e| e.certain && e.before == "map"));
         assert!(batches(&index, &edits, 2048).is_empty());
     }
+    #[tokio::test]
+    async fn one_quiet_stream_does_not_abandon_29_matches() {
+        let index = Index::build(vec!["Demo map. ".repeat(29)]);
+        let edits = index
+            .find_transcript_variants(&Query::target("MAAP"), &[])
+            .unwrap();
+        let pages = batches(&index, &edits, 2048);
+        assert_eq!(pages.len(), 2);
+        assert_eq!(pages[0].0.len(), 16);
+        assert_eq!(pages[1].0.len(), 13);
+        let tokens: usize = pages
+            .iter()
+            .map(|(_, data)| context::tokens(&format!("{PROMPT}\n{data}")))
+            .sum();
+        let groups = pages
+            .iter()
+            .flat_map(|(_, data)| serde_json::from_str::<Vec<Value>>(data).unwrap())
+            .collect::<Vec<_>>();
+        let baseline = context::tokens(&format!("{PROMPT}\n{}", json!(groups)));
+        eprintln!(
+            "29 matches, one request {baseline} input tokens, two requests {tokens} input tokens"
+        );
+        let requests = std::cell::RefCell::new(Vec::new());
+        let mut confirmed = vec![];
+        dispatch(
+            1,
+            |data| {
+                let groups: Vec<Value> = serde_json::from_str(&data).unwrap();
+                let ids = groups
+                    .iter()
+                    .flat_map(|g| g["matches"].as_array().unwrap())
+                    .map(|m| m["id"].as_u64().unwrap())
+                    .collect::<Vec<_>>();
+                let mut calls = requests.borrow_mut();
+                calls.push(ids[0]);
+                std::future::ready(if calls.len() == 1 {
+                    Err(STALLED.into())
+                } else {
+                    let decisions = ids
+                        .into_iter()
+                        .map(|id| json!({"id":id,"decision":"correct"}))
+                        .collect::<Vec<_>>();
+                    Ok(Response::Answer(json!({"decisions":decisions}).to_string()))
+                })
+            },
+            pages,
+            |_, batch, _| confirmed.extend(batch.into_iter().map(|d| d.id)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(requests.into_inner(), [1, 17, 1]);
+        confirmed.sort_unstable();
+        assert_eq!(confirmed, (1..=29).collect::<Vec<_>>());
+    }
+
     #[test]
     fn sparse_review_budget() {
         let rows:Vec<String>=(0..1200).map(|i|if i%200==10{

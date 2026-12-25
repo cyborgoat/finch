@@ -319,10 +319,6 @@ export function ToolActivity({
     similar: t("Included similar matches", "包含相似匹配"),
     matches: t("Local matches", "本地匹配"),
     classify: t("Checking spelling", "检查拼写"),
-    local_review: t(
-      "Some matches could not be checked.",
-      "部分匹配未能完成检查。",
-    ),
     review_recording: t("Reading sources", "读取来源"),
     answer: t("Preparing answer", "整理回答"),
     fallback: t("Local retrieval", "本地检索"),
@@ -344,6 +340,7 @@ export function ToolActivity({
   const reads = steps.filter(
     (s) =>
       s !== current &&
+      !(s.action === "matches" && !s.count) &&
       ![
         "answer",
         "propose_changes",
@@ -351,7 +348,6 @@ export function ToolActivity({
         "waiting_model",
         "retry_answer",
         "select",
-        "local_review",
         "deep",
         "review_recording",
         "proofread",
@@ -359,15 +355,10 @@ export function ToolActivity({
         "retry_review",
       ].includes(s.action),
   )
-  if (!reads.length && !steps.some((s) => s.action === "local_review"))
-    return null
+  if (!reads.length) return null
   return (
     <details className="toolActivity">
-      <summary>
-        {steps.some((s) => s.action === "local_review") &&
-          labels.local_review + " "}
-        {t("Source activity", "来源记录")}
-      </summary>
+      <summary>{t("Source activity", "来源记录")}</summary>
       {reads.map((step, i) => (
         <div key={i}>{label(step)}</div>
       ))}
@@ -416,18 +407,20 @@ export function ChatProgress({
     ["deep", "review_recording", "proofread"].includes(action)
   const label = writing
     ? t("Writing reply", "正在回答")
-    : action.startsWith("retry")
-      ? t("Retrying", "正在重试")
-      : deep
-        ? t(
-            "Checking the full sources. This may take a while.",
-            "正在查看完整来源，可能需要一些时间。",
-          )
-        : reviewing || ["proofread", "matches", "classify"].includes(action)
-          ? t("Checking spelling", "正在检查拼写")
-          : editing
-            ? labels.propose_changes
-            : (labels[action] ?? t("Preparing", "正在准备"))
+    : action === "waiting_model"
+      ? labels.waiting_model
+      : action.startsWith("retry")
+        ? t("Retrying", "正在重试")
+        : deep
+          ? t(
+              "Checking the full sources. This may take a while.",
+              "正在查看完整来源，可能需要一些时间。",
+            )
+          : reviewing || ["proofread", "matches", "classify"].includes(action)
+            ? t("Checking spelling", "正在检查拼写")
+            : editing
+              ? labels.propose_changes
+              : (labels[action] ?? t("Preparing", "正在准备"))
   return (
     <div className="chatProgress" role="status">
       <span className="chatDots" aria-hidden="true">

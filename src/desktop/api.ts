@@ -455,6 +455,12 @@ export function useText() {
     [lang],
   )
 }
+export function spellingFailure(turn: ChatTurn) {
+  if (turn.status !== "failed" || !turn.error) return
+  const match = /^spelling-incomplete (\d+) (.+)$/.exec(turn.error)
+  if (match) return { count: Number(match[1]), reason: match[2] }
+}
+
 export function providerMessage(
   message: string,
   t: ReturnType<typeof useText>,
@@ -571,6 +577,33 @@ export function providerMessage(
       "推理消耗了全部输出令牌，模型未能生成正文。请在设置 → 语言模型中提高 Max output tokens 或降低 Thinking effort。",
     )
   const translations: Record<string, string> = {
+    "The model took over 3 minutes to review a spelling batch.":
+      "模型检查一批拼写的用时超过了 3 分钟。",
+    "Other requests kept the model busy for 3 minutes.":
+      "其他请求占用了模型，已等待 3 分钟。",
+    "The provider does not support streaming spelling checks.":
+      "模型服务不支持流式拼写检查。",
+    "The model could not interpret the spelling request.":
+      "模型未能解析拼写检查请求。",
+    "The model returned an unreadable spelling review.":
+      "模型返回的拼写检查结果格式无效。",
+    "The model skipped or duplicated some spelling decisions.":
+      "模型遗漏或重复了部分拼写判断。",
+    "The recording and conversation may exceed the model's context limit. Try a larger-context model or a new chat.":
+      "录音和对话可能超出模型上下文限制。请切换到上下文更大的模型或新建对话。",
+    "Check the API key and model access": "请检查 API key 和模型访问权限。",
+    "Check the base URL and model ID": "请检查 Base URL 和 Model ID。",
+    "Check rate limits or billing": "请检查请求频率限制或账户余额。",
+    "Provider request failed": "模型服务请求失败。",
+    "Invalid provider response": "模型服务返回的响应格式无效。",
+    "Check the model and response format": "请检查模型和响应格式。",
+    "Could not read the provider response.": "无法读取模型服务的响应。",
+    "Could not connect to the server. Check the address, port and network access.":
+      "无法连接服务器。请检查地址、端口和网络连接。",
+    "The connection closed before the provider finished responding.":
+      "模型服务完成响应前连接已关闭。",
+    "No HTTP response received. Check the provider and network connection.":
+      "未收到 HTTP 响应，请检查模型服务和网络连接。",
     "The model stopped responding. Retry or choose another model.":
       "模型没有响应，请重试或切换模型。",
     "The model kept repeating itself without answering. Retry or choose another model.":

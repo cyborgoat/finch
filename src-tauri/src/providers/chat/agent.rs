@@ -1340,6 +1340,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn spelling_failure_keeps_local_edits_and_never_reports_an_all_clear() {
+        for local in [false, true] {
+            let mut r = record();
+            r.transcript.segments.truncate(1);
+            r.transcript.segments[0].text = if local {
+                "Please recieve the memo. Finch Finch Finch Finhc."
+            } else {
+                "Finch Finch Finch Finhc."
+            }
+            .into();
+            let (api, handle) = mock("openai", vec![(401, json!({"error":"private detail"}))]);
+            let mut answer = String::new();
+            let error = run(
+                &api,
+                spelling_library(&r, true),
+                &[],
+                "Check spelling",
+                false,
+                |event| {
+                    if let ChatDelta::Answer(text) = event {
+                        answer += &text;
+                    }
+                },
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(
+                error,
+                "spelling-incomplete 1 HTTP 401 · Check the API key and model access"
+            );
+            assert_eq!(handle.join().unwrap().len(), 1);
+            if local {
+                let doc: Value = serde_json::from_str(&answer).unwrap();
+                assert_eq!(doc["corrections"][0]["after"], "receive");
+            } else {
+                assert!(answer.is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn corrections_conditional_review_retries_and_checks_original_request() {
         let question = "Replace map with MAAP only for the product";
         let reply = reply(
@@ -1389,12 +1430,13 @@ mod tests {
             ("invalid", false),
             (r#"{"decisions":[{"id":1,"decision":"correct"}]}"#, false),
         ] {
-            let (api, handle) = mock("openai", vec![reply(text, false)]);
+            let replies = vec![reply(text, false); if valid { 1 } else { 2 }];
+            let (api, handle) = mock("openai", replies);
             let mut answer = String::new();
             let mut initial = false;
             let mut reviewed = false;
-            let mut partial = false;
-            targeted::review_matches(
+            let mut retried = false;
+            let result = targeted::review_matches(
                 Some(&api),
                 ix.clone(),
                 vec![],
@@ -1416,21 +1458,26 @@ mod tests {
                         reviewed = true;
                     }
                     ChatDelta::Activity(a) if a["action"] == "classify" => assert!(initial),
-                    ChatDelta::Activity(a) if a["action"] == "local_review" => partial = true,
+                    ChatDelta::Activity(a) if a["action"] == "retry_review" => retried = true,
                     ChatDelta::Answer(a) => answer = a,
                     _ => {}
                 },
             )
-            .await
-            .unwrap();
+            .await;
+            if valid {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().starts_with("spelling-incomplete 1 "));
+            }
             let doc: Value = serde_json::from_str(&answer).unwrap();
             assert_eq!(doc["corrections"][1]["certain"], false);
             assert_eq!(
                 doc["corrections"].as_array().unwrap().len(),
                 if valid { 3 } else { 2 }
             );
-            assert_eq!((initial, reviewed, partial), (true, valid, !valid));
+            assert_eq!((initial, reviewed, retried), (true, valid, !valid));
             let calls = handle.join().unwrap();
+            assert_eq!(calls.len(), if valid { 1 } else { 2 });
             let prompt = calls[0]["messages"][0]["content"].as_str().unwrap();
             assert!(
                 prompt.contains("[[3]]") && !prompt.contains("[[1]]") && !prompt.contains("[[2]]")

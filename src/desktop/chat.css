@@ -850,6 +850,24 @@
   font-size: 12px;
   line-height: 1.6;
 }
+.spellingFailure {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--tint);
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.spellingFailure strong {
+  color: var(--ink);
+}
+.spellingFailure button {
+  font-size: 12px;
+  min-height: 28px;
+}
 .toolActivity summary {
   cursor: pointer;
 }
