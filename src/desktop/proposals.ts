@@ -9,7 +9,6 @@ export type Intent = {
   recap?: boolean
   selection?: string
   proofread?: boolean
-  fullReview?: boolean
   newNote?: boolean
 }
 
@@ -211,6 +210,8 @@ type Verdicts = Record<string, ModelDecision["decision"]>
 export type QuickReview = {
   edits: Correction[]
   verdicts: Verdicts
+  // Keep the original positions intact for model decisions arriving later.
+  discarded?: Record<string, true>
   // Immutable snapshot of automatic choices when the first checkbox changes.
   frozen?: Record<string, true>
   stopped?: boolean
@@ -220,7 +221,21 @@ export function occurrence(e: Correction) {
   return e.id + ":" + e.start
 }
 
-// Quick check publishes only confirmed batches. Keep existing rows in place
+export function discardCorrection(
+  review: QuickReview,
+  key: string,
+): QuickReview {
+  return { ...review, discarded: { ...review.discarded, [key]: true } }
+}
+
+export function remainingCorrections(
+  edits: Correction[],
+  discarded?: QuickReview["discarded"],
+) {
+  return discarded ? edits.filter((e) => !discarded[occurrence(e)]) : edits
+}
+
+// Spelling checks publish only confirmed batches. Keep existing rows in place
 // even if an earlier passage finishes later, then sort once when applying.
 export function appendConfirmed(review: QuickReview, batch: Correction[]) {
   if (review.stopped || !batch.length) return review
@@ -275,6 +290,7 @@ export function correctionChecked(
   quick?: QuickReview,
 ) {
   const key = occurrence(e)
+  if (quick?.discarded?.[key]) return false
   if (decisions?.[key]) return decisions[key] === "accepted"
   if (quick?.frozen) return !!quick.frozen[key]
   return e.certain || quick?.verdicts[key] === "correct"

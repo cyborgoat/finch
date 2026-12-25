@@ -54,3 +54,21 @@ FINCH_PRECISE=1 cargo test --locked --manifest-path src-tauri/Cargo.toml ollama_
 The test prints elapsed milliseconds for milestones such as `first_text_ms`, `asr_ms`, `speakers_ms` in Fast mode and `total_ms`. It then checks that a replay with completed checkpoints and cached speaker turns produces the same text. This simulates an interruption before the result is saved. [Successful jobs clear speech checkpoints](long-audio.md#cancel-and-retry).
 
 When comparing runs, record the hardware, model tag, server version, mode, audio duration and whether the server was warm. Compare fresh runs separately from replays. Use the same recording to check speaker changes and text near chunk boundaries.
+
+## Chat overview request comparison
+
+The `casual_six_page_overview` Rust fixture asks “what did we talked about” over six transcript passages of 1,200 repeated words each. All runs used the same machine and a loopback OpenAI-compatible mock. The original mock planner requested a complete review. The first revision sent all six passages in one request. The recording memory route sends a short excerpt from each passage. Counts include planning, extraction and synthesis. Token estimates use o200k over serialized requests and responses including framing.
+
+| Route | Requests | Input | Output | First answer / total, cold | First answer / total, warm |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 8 | 9,420 | 180 | 246.64 / 246.66 ms | 20.66 / 20.67 ms |
+| Local overview | 1 | 7,927 | 24 | 238.93 / 238.96 ms | 12.09 / 12.10 ms |
+| Recording memory | 1 | 1,112 | 24 | 228.21 / 228.23 ms | 1.95 / 1.95 ms |
+| Recording memory with tools | 1 | 1,362 | 24 | 230.33 / 230.35 ms | 3.63 / 3.65 ms |
+| Memory with task-specific tools and shorter instructions | 1 | 822 | 24 | 236.26 / 236.34 ms | 3.26 / 3.27 ms |
+
+Timing starts at local source preparation and ends when the answer completes. The first run includes tokenizer initialization. The second reuses the tokenizer. The first two routes rebuild the source library each time. The memory routes read a saved digest. The latest route retained excerpts from all six passages and reduced input by about 40% compared with the earlier tool-enabled request. In the latest run, inserting the recording, building the digest and computing its revision took 3.50 ms once, before either question. Each timing is one observation. The mock returns fixed JSON replies, so these figures exclude model inference, remote latency and UI rendering. They do not measure production speed or answer quality.
+
+On the same six-passage recording, “Hi” used one OpenAI-compatible mock request both before and after the change. Estimated input fell from 2,070 to 44 tokens with the same 21-token mock response. The greeting bypasses digest lookup, history, source tools and model discovery. The separate conversation fixture checks that a capability question can finish in one model request with no source lookup or review confirmation on both supported protocols.
+
+In the loopback “Compare pricing?” fixture the native OpenAI and Anthropic paths each use two requests, down from three with the separate planner. The first requests a search and the next answers from the matching passage. No unrelated transcript or notes appear in either request. A mock gateway that explicitly rejects native tools uses three requests including the rejection and structured fallback.

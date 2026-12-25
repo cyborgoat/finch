@@ -43,7 +43,9 @@ Paths are relative to the repository root. Start with the [architecture](archite
 
 [Assistant.tsx](../src/desktop/Assistant.tsx) connects the sidebar to the current editor. [proposals.ts](../src/desktop/proposals.ts) validates changes before [ChangeReview.tsx](../src/desktop/ChangeReview.tsx) offers them for review.
 
-[providers/chat.rs](../src-tauri/src/providers/chat.rs) scopes the recording and streams replies. [agent.rs](../src-tauri/src/providers/chat/agent.rs) coordinates tool calls against the read-only [recording index](../src-tauri/src/providers/chat/library.rs). [store/chat.rs](../src-tauri/src/store/chat.rs) owns the local conversation tables and source revisions.
+[providers/chat.rs](../src-tauri/src/providers/chat.rs) scopes each turn and streams replies. [store/chat.rs](../src-tauri/src/store/chat.rs) owns the conversation tables and source revisions. [store/digest.rs](../src-tauri/src/store/digest.rs) builds compact recording memory. [memory.rs](../src-tauri/src/providers/chat/memory.rs) selects current passages and relevant exchanges from the same scope.
+
+[agent.rs](../src-tauri/src/providers/chat/agent.rs) routes requests to focused answers, tool-assisted conversations or full reviews. [session.rs](../src-tauri/src/providers/chat/session.rs) runs the model loop. The [tool registry](../src-tauri/src/providers/chat/tools/registry.rs) filters and validates calls, and the [executor](../src-tauri/src/providers/chat/tools/executor.rs) manages reads against the [recording index](../src-tauri/src/providers/chat/library.rs). [progress.rs](../src-tauri/src/providers/chat/progress.rs) checks for stalled responses.
 
 ## Packaging
 

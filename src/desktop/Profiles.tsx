@@ -372,8 +372,8 @@ function PrivacyNotice({ kind }: { kind: Category }) {
             </p>
             <p>
               {t(
-                "Chat sends your question, source metadata and recent history, then reads relevant excerpts within your chosen scope. Narrowing sources excludes history. Mentions prioritize saved notes. Targeting a draft includes its text. Full reviews can send all allowed content over multiple requests. Quick check sends ambiguous excerpts and proposed spellings for review. Full AI review can send the whole transcript and matching vocabulary. Find variants works offline. Switching providers sends future requests to the new provider.",
-                "对话会发送问题、来源概况和近期历史，再按需读取所选范围内的片段。缩小范围后不发送历史。@ 引用的已保存笔记优先读取。指定草稿也会发送其内容。完整回顾可能分多次发送全部允许的内容。Quick check 会发送存疑片段和建议拼写。Full AI review 可能分批发送全部转写和匹配的词条。Find variants 可离线使用。切换服务后，后续请求将发送给新服务。",
+                "Chat starts with a compact local memory of each recording. It sends your question, relevant exchanges from this chat, and selected passages within the same scope. Mentions prioritize saved notes. Targeting a draft includes its text. The model can search and read passages. If those don’t answer your question, Finch asks before checking all selected sources. Detailed reviews, decisions, action items and formal summaries can send all selected content in batches. Spelling checks can include transcript excerpts or the whole transcript and matching vocabulary. Find variants works offline. Switching providers sends future requests to the new provider.",
+                "Finch 优先使用录音的本地记忆，发送问题、当前对话中相同范围内的相关历史和所选片段。@ 引用的已保存笔记优先读取。指定草稿也会发送其内容。模型可搜索和读取相关片段。如果仍无法回答，Finch 会在检查全部已选来源前征求你的同意。深入查看、梳理决策和待办事项或生成正式摘要时，可能分批发送所选范围内的全部内容。拼写检查可能会发送部分或全部转写和匹配的词条。Find variants 可离线使用。切换服务后，后续请求将发送给新服务。",
               )}
             </p>
           </>

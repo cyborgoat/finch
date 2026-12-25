@@ -2,8 +2,6 @@
 export const labels = {
   askFinch: "Ask Finch",
   findVariants: "Find variants",
-  quickCheck: "Quick check",
-  fullReview: "Full AI review",
   fast: "Fast",
   precise: "Precise",
   baseUrl: "Base URL",

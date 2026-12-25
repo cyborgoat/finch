@@ -15,11 +15,13 @@ struct Piece {
 
 pub(super) struct Library {
     pieces: Vec<Piece>,
-    pub index: Option<std::sync::Arc<crate::variants::Index>>,
+    pub cancel: CancellationToken,
+    locations: std::collections::HashMap<String, std::ops::Range<usize>>,
     focus: Option<String>,
     pub metadata: Value,
     pub priority: Vec<String>,
     pub pin_focus: bool,
+    pub snapshot: Option<crate::variants::Snapshot>,
     pub limit: usize,
     pub proofread: proofread::Mode,
     pub vocabulary: Vec<vocabulary::Spelling>,
@@ -37,7 +39,7 @@ fn timestamp(word: &str) -> Option<f64> {
     Some(hours.unwrap_or(0) as f64 * 3600. + minutes as f64 * 60. + seconds as f64)
 }
 
-fn terms(query: &str) -> HashSet<String> {
+pub(super) fn terms(query: &str) -> HashSet<String> {
     let mut terms = HashSet::new();
     for word in query.unicode_words() {
         let word = word.to_lowercase();
@@ -53,6 +55,28 @@ fn terms(query: &str) -> HashSet<String> {
                 | "what"
                 | "were"
                 | "about"
+                | "we"
+                | "is"
+                | "in"
+                | "a"
+                | "of"
+                | "on"
+                | "to"
+                | "it"
+                | "who"
+                | "say"
+                | "said"
+                | "they"
+                | "discuss"
+                | "talk"
+                | "talked"
+                | "when"
+                | "please"
+                | "tell"
+                | "me"
+                | "you"
+                | "can"
+                | "could"
                 | "this"
                 | "的"
                 | "了"
@@ -97,6 +121,7 @@ pub(super) fn mentions(record: &Recording, scope: Scope, ids: &[String]) -> Resu
 impl Library {
     pub fn new(record: &Recording, evidence: Value, mentions: &[Mention], limit: usize) -> Self {
         let mut pieces = vec![];
+        let mut locations = std::collections::HashMap::new();
         let mut focus = None;
         let mut counts = [0usize; 3];
         let mut priority = vec![];
@@ -157,6 +182,7 @@ impl Library {
                 .or_else(|| item["title"].as_str())
                 .unwrap_or("");
             let chunks = review::split(&text, (limit * 3 / 4).max(32));
+            let first = pieces.len();
             let mut byte = 0;
             for (i, chunk) in chunks
                 .iter()
@@ -186,17 +212,20 @@ impl Library {
                 });
                 byte += chunk.len();
             }
+            locations.insert(id, first..pieces.len());
         }
         let metadata = json!({"segments":counts[0],"notes":counts[1],"side_notes":counts[2],
             "seconds":record.audio.duration,"mentioned":named,"focus":focus});
         Self {
             pieces,
-            index: None,
+            cancel: CancellationToken::new(),
+            locations,
             focus,
             metadata,
             priority,
             limit,
             pin_focus: false,
+            snapshot: None,
             proofread: proofread::Mode::Disabled,
             vocabulary: vec![],
         }
@@ -219,7 +248,21 @@ impl Library {
         })
     }
 
-    pub fn review_pages(&self, recap: bool) -> Vec<String> {
+    pub fn referenced(&self, ids: &HashSet<&str>) -> Vec<Value> {
+        let mut ranges: Vec<_> = ids
+            .iter()
+            .filter_map(|id| self.locations.get(*id).cloned())
+            .collect();
+        ranges.sort_by_key(|range| range.start);
+        ranges
+            .into_iter()
+            .flat_map(|range| &self.pieces[range])
+            .map(|p| p.value.clone())
+            .collect()
+    }
+
+    // Pack complete source fragments, preserving their original citation IDs.
+    pub fn material(&self, recap: bool, spoken: bool) -> Vec<&Value> {
         // The side-note shortcut only needs annotations and their spoken context.
         let linked: HashSet<_> = self
             .pieces
@@ -235,7 +278,80 @@ impl Library {
                 || linked.contains(p.id.as_str())
                 || self.priority.contains(&p.id)
         });
-        review::batches(rows.map(|p| p.value.to_string()), self.limit)
+        let transcript = spoken && self.metadata["segments"] != 0;
+        rows.filter(|p| !transcript || p.id.starts_with('T'))
+            .map(|p| &p.value)
+            .collect()
+    }
+
+    // Stratify by position. Prefer substantive topic/speaker changes within
+    // each interval, keeping both ends and never joining nonadjacent quotes.
+    pub fn overview(&self, limit: usize) -> (Vec<Value>, bool) {
+        let rows: Vec<_> = self
+            .pieces
+            .iter()
+            .filter(|p| self.metadata["segments"] == 0 || p.id.starts_with('T'))
+            .collect();
+        let total: usize = rows.iter().map(|p| p.cost).sum();
+        if total <= limit {
+            return (rows.iter().map(|p| p.value.clone()).collect(), false);
+        }
+        let mut left = limit.min(6144);
+        let mut chosen = std::collections::BTreeSet::new();
+        let mut speakers = HashSet::new();
+        let add = |i: usize,
+                   left: &mut usize,
+                   chosen: &mut std::collections::BTreeSet<usize>,
+                   speakers: &mut HashSet<String>| {
+            if rows[i].cost <= *left && chosen.insert(i) {
+                *left -= rows[i].cost;
+                speakers.insert(
+                    rows[i]
+                        .value
+                        .get(2)
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                );
+            }
+        };
+        add(0, &mut left, &mut chosen, &mut speakers);
+        add(rows.len() - 1, &mut left, &mut chosen, &mut speakers);
+        let bins = (left / total.div_ceil(rows.len()).max(128))
+            .clamp(1, 48)
+            .min(rows.len());
+        for k in 0..bins {
+            let allowance = left / (bins - k);
+            let span = (k * rows.len() / bins)..((k + 1) * rows.len() / bins);
+            let best = span
+                .filter(|i| rows[*i].cost <= allowance && !chosen.contains(i))
+                .max_by_key(|i| {
+                    let piece = rows[*i];
+                    let speaker = piece.value.get(2).and_then(Value::as_str);
+                    let transition = [
+                        "next",
+                        "decided",
+                        "agreed",
+                        "topic",
+                        "接下来",
+                        "决定",
+                        "议题",
+                        "另外",
+                    ]
+                    .iter()
+                    .any(|t| piece.searchable.contains(t));
+                    piece.cost.min(80)
+                        + 40 * usize::from(transition)
+                        + 30 * usize::from(!speakers.contains(speaker.unwrap_or("")))
+                });
+            if let Some(i) = best {
+                add(i, &mut left, &mut chosen, &mut speakers);
+            }
+        }
+        (
+            chosen.into_iter().map(|i| rows[i].value.clone()).collect(),
+            true,
+        )
     }
 
     // Limit expansion to distinctive terms and keep every hit scoped to the
@@ -246,7 +362,10 @@ impl Library {
         keywords: &HashSet<String>,
     ) -> std::collections::HashMap<String, Vec<crate::variants::Hit>> {
         let mut rows = std::collections::HashMap::<String, Vec<crate::variants::Hit>>::new();
-        let Some(ix) = &self.index else { return rows };
+        let Some(snapshot) = &self.snapshot else {
+            return rows;
+        };
+        let ix = snapshot.resolve();
         let mut targets = Vec::new();
         let mut add = |term: &str| {
             if targets.len() < 12
@@ -311,6 +430,9 @@ impl Library {
             }
         }
         for target in targets {
+            if self.cancel.is_cancelled() {
+                break;
+            }
             for hit in ix.search(&target, &self.vocabulary) {
                 rows.entry(format!("T{}", hit.id)).or_default().push(hit)
             }
@@ -318,135 +440,272 @@ impl Library {
         rows
     }
 
-    pub fn read(&self, name: &str, args: &Value) -> Result<Value> {
-        let invalid = "Invalid tool arguments.";
-        let page = args
-            .get("page")
-            .map_or(Some(0), Value::as_u64)
-            .ok_or(invalid)?;
-        let query = args["query"].as_str().unwrap_or("").trim().to_lowercase();
-        if args.get("id").is_some_and(|id| !id.is_string())
-            || args.as_object().is_none_or(|obj| {
-                obj.keys().any(|key| match key.as_str() {
-                    "page" => false,
-                    "id" => !matches!(name, "read_note" | "read_side_notes" | "search_recording"),
-                    "query" => name != "search_recording",
-                    "from" | "to" | "start" | "end" => name != "read_transcript",
-                    _ => true,
-                })
-            })
-        {
-            return Err(invalid.into());
+    // All IDs and ranges refer exclusively to this scope-filtered snapshot.
+    pub fn passage(&self, id: &str, radius: usize, page: usize) -> Result<Value> {
+        let range = self.locations.get(id).ok_or("Invalid source ID.")?;
+        let mut pieces: Vec<_> = self.pieces[range.clone()].iter().collect();
+        if let Some(row) = id.strip_prefix('T').and_then(|n| n.parse::<usize>().ok()) {
+            for i in row.saturating_sub(radius)..=row.saturating_add(radius) {
+                if i == row {
+                    continue;
+                }
+                if let Some(r) = self.locations.get(&format!("T{i}")) {
+                    pieces.extend(&self.pieces[r.clone()]);
+                }
+            }
         }
+        self.page(pieces.into_iter(), page)
+    }
+
+    pub fn speaker_statistics(&self, page: usize) -> Result<Value> {
+        let mut stats = std::collections::BTreeMap::new();
+        for p in &self.pieces {
+            self.check_cancelled()?;
+            if p.bytes.start != 0 {
+                continue;
+            }
+            let row = p.value.get("source").unwrap_or(&p.value);
+            if let (Some((start, end)), Some(speaker)) =
+                (p.span, row[2].as_str().filter(|s| !s.is_empty()))
+            {
+                let entry = stats.entry(speaker).or_insert((0usize, 0., &p.id));
+                entry.0 += 1;
+                entry.1 += (end - start).max(0.);
+            }
+        }
+        let total = stats.len();
+        let items:Vec<_>=stats.into_iter().skip(page*32).take(32).map(|(speaker,(segments,seconds,id))|json!({"speaker":speaker,"segments":segments,"seconds":seconds,"id":id})).collect();
+        Ok(
+            json!({"items":items,"total_speakers":total,"next_page":((page+1)*32<total).then_some(page+1)}),
+        )
+    }
+
+    pub fn speaker(&self, query: &str, page: usize) -> Result<Value> {
+        let query = query.to_lowercase();
+        self.page(
+            self.pieces.iter().filter(|p| {
+                let row = p.value.get("source").unwrap_or(&p.value);
+                row[2].as_str().is_some_and(|s| s.to_lowercase() == query)
+            }),
+            page,
+        )
+    }
+
+    pub fn literal(&self, query: &str, quotes: bool, page: usize) -> Result<Value> {
+        let query = query.to_lowercase();
+        // Count once per original source, including matches across page boundaries.
+        let mut count = 0;
+        let mut matches = vec![];
+        for group in self.pieces.chunk_by(|a, b| a.id == b.id) {
+            self.check_cancelled()?;
+            let first = &group[0];
+            if !first.id.starts_with('T') && self.metadata["segments"] != 0 {
+                continue;
+            }
+            let text = group
+                .iter()
+                .map(|p| {
+                    let row = p.value.get("source").unwrap_or(&p.value);
+                    row[3]
+                        .as_str()
+                        .or_else(|| row["text"].as_str())
+                        .unwrap_or("")
+                })
+                .collect::<String>();
+            let hits = text.to_lowercase().matches(&query).count();
+            if hits == 0 {
+                continue;
+            }
+            count += hits;
+            if quotes || matches.len() < 3 {
+                let before = matches.len();
+                matches.extend(
+                    group
+                        .iter()
+                        .filter(|p| {
+                            let row = p.value.get("source").unwrap_or(&p.value);
+                            row[3]
+                                .as_str()
+                                .or_else(|| row["text"].as_str())
+                                .is_some_and(|s| s.to_lowercase().contains(&query))
+                        })
+                        .take(if quotes { usize::MAX } else { 1 }),
+                );
+                if matches.len() == before {
+                    // A hit can straddle two text fragments of one source.
+                    for pair in group.windows(2) {
+                        let start = pair[0].bytes.start;
+                        let end = pair[1].bytes.end;
+                        if text
+                            .get(start..end)
+                            .is_some_and(|s| s.to_lowercase().contains(&query))
+                        {
+                            matches.extend(pair);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let mut result = self.page(matches.into_iter(), page)?;
+        result["literal_count"] = json!(count);
+        result["scope"] = json!(if self.metadata["segments"] != 0 {
+            "transcript"
+        } else {
+            "notes"
+        });
+        Ok(result)
+    }
+
+    fn page<'a>(&self, pieces: impl Iterator<Item = &'a Piece>, requested: usize) -> Result<Value> {
+        let mut items = vec![];
+        let (mut used, mut rows, mut page) = (0, 0, 0);
+        for p in pieces {
+            self.check_cancelled()?;
+            if p.cost > self.limit {
+                return Err("Source metadata exceeds the read limit.".into());
+            }
+            if used + p.cost > self.limit || rows == 8 {
+                if page == requested {
+                    return Ok(json!({"items":items,"next_page":page+1}));
+                }
+                used = 0;
+                rows = 0;
+                page += 1;
+            }
+            used += p.cost;
+            rows += 1;
+            if page == requested {
+                items.push(&p.value)
+            }
+        }
+        Ok(json!({"items":items}))
+    }
+
+    fn check_cancelled(&self) -> Result<()> {
+        if self.cancel.is_cancelled() {
+            return Err("Cancelled.".into());
+        }
+        Ok(())
+    }
+
+    pub fn focus(&self) -> Result<Value> {
+        self.page(
+            self.pieces.iter().filter(|p| {
+                let source = p.value.get("source").unwrap_or(&p.value);
+                self.focus
+                    .as_ref()
+                    .is_some_and(|f| &p.id == f || source["segment"].as_str() == Some(f.as_str()))
+            }),
+            0,
+        )
+    }
+
+    pub fn timeline(
+        &self,
+        from: usize,
+        to: usize,
+        start: f64,
+        end: f64,
+        page: usize,
+    ) -> Result<Value> {
+        self.page(
+            self.pieces.iter().filter(|p| {
+                let Some(row) = p.id.strip_prefix('T').and_then(|s| s.parse::<usize>().ok()) else {
+                    return false;
+                };
+                let (begin, finish) = p.span.unwrap_or_default();
+                (from..=to).contains(&row) && finish >= start && begin <= end
+            }),
+            page,
+        )
+    }
+
+    pub fn note_titles(&self, page: usize) -> Result<Value> {
+        let mut entries = vec![];
+        for p in self
+            .pieces
+            .iter()
+            .filter(|p| p.id.starts_with('N') && p.bytes.start == 0)
+        {
+            self.check_cancelled()?;
+            let source = p.value.get("source").unwrap_or(&p.value);
+            let entry = json!({"id":p.id,"title":source["title"]});
+            let cost = context::tokens(&entry.to_string()) + 2;
+            entries.push((0, cost, std::borrow::Cow::Owned(entry), false));
+        }
+        self.ranked_page(entries, page)
+    }
+
+    pub fn search(&self, query: &str, id: &str, page: usize) -> Result<Value> {
+        let query = query.trim().to_lowercase();
         let keywords = terms(&query);
         let times: Vec<_> = query
             .split(|c: char| !c.is_ascii_digit() && c != ':')
             .filter_map(timestamp)
             .collect();
-        let id = args["id"].as_str().unwrap_or("");
-        let mut ranked = Vec::new();
-        let mut listed = HashSet::new();
-        let bound = |key: &str, default| {
-            args.get(key)
-                .map_or(Some(default), Value::as_f64)
-                .filter(|n| *n >= 0.)
-                .ok_or(invalid)
-        };
-        let (start, end) = (bound("start", 0.)?, bound("end", f64::MAX)?);
-        let (from, to) = (bound("from", 0.)?, bound("to", f64::MAX)?);
-        if start > end
-            || from > to
-            || !args.is_object()
-            || (name == "search_recording" && (query.is_empty() || query.len() > 512))
-            || (name == "read_note" && !id.starts_with('N'))
-            || !matches!(
-                name,
-                "list_notes"
-                    | "read_note"
-                    | "read_focus"
-                    | "read_transcript"
-                    | "read_side_notes"
-                    | "search_recording"
-            )
-        {
-            return Err(invalid.into());
-        }
-        let variants = if name == "search_recording" && (id.is_empty() || id.starts_with('T')) {
+        let mut ranked = vec![];
+        let variants = if id.is_empty() || id.starts_with('T') {
             self.variant_hits(&query, &keywords)
         } else {
             Default::default()
         };
-        for p in &self.pieces {
-            let mut similar = false;
-            let source = p.value.get("source").unwrap_or(&p.value);
-            let mut score = 0;
-            match name {
-                "list_notes" if p.id.starts_with('N') && listed.insert(&p.id) => {
-                    let entry = json!({"id":p.id,"title":source["title"]});
-                    let cost = context::tokens(&entry.to_string()) + 2;
-                    ranked.push((score, cost, std::borrow::Cow::Owned(entry), false));
-                    continue;
-                }
-                "read_note" if p.id == id => {}
-                "read_side_notes"
-                    if p.id.starts_with('S')
-                        && (id.is_empty() || p.id == id || source["segment"] == id) => {}
-                "read_focus"
-                    if self.focus.as_ref().is_some_and(|f| {
-                        &p.id == f || source["segment"].as_str() == Some(f.as_str())
-                    }) => {}
-                "read_transcript" if p.id.starts_with('T') => {
-                    let (begin, finish) = p.span.unwrap_or_default();
-                    let row = p.id[1..].parse::<f64>().unwrap_or_default();
-                    if finish < start || begin > end || row < from || row > to {
-                        continue;
-                    }
-                }
-                "search_recording" => {
-                    if !id.is_empty() && p.id != id {
-                        continue;
-                    }
-                    let lexical = keywords
-                        .iter()
-                        .filter(|k| p.searchable.contains(k.as_str()))
-                        .count()
-                        + if p.searchable.contains(&query) { 10 } else { 0 };
-                    let best = variants
-                        .get(&p.id)
-                        .into_iter()
-                        .flatten()
-                        .filter(|hit| p.bytes.contains(&hit.byte))
-                        .map(|hit| match hit.category {
-                            "exact" => 50,
-                            "format" | "vocabulary" => 40,
-                            "spelling" => 30,
-                            _ => 20,
-                        })
-                        .max()
-                        .unwrap_or(0);
-                    score = if p.searchable.contains(&query) {
-                        60 + lexical.min(9)
-                    } else {
-                        best + lexical.min(9)
-                    };
-                    similar = best > 0 && best < 50 && score < 60;
-                    if keywords.contains(&p.id.to_ascii_lowercase())
-                        || p.span.is_some_and(|(start, end)| {
-                            times.iter().any(|&at| start.floor() <= at && at <= end)
-                        })
-                    {
-                        score += 100;
-                    }
-                    if score == 0 {
-                        continue;
-                    }
-                }
-                _ => continue,
+        let candidates = if id.is_empty() {
+            &self.pieces[..]
+        } else {
+            let range = self.locations.get(id).ok_or("Invalid source ID.")?;
+            &self.pieces[range.clone()]
+        };
+        for p in candidates {
+            self.check_cancelled()?;
+            let lexical = keywords
+                .iter()
+                .filter(|k| p.searchable.contains(k.as_str()))
+                .count()
+                + if p.searchable.contains(&query) { 10 } else { 0 };
+            let best = variants
+                .get(&p.id)
+                .into_iter()
+                .flatten()
+                .filter(|hit| p.bytes.contains(&hit.byte))
+                .map(|hit| match hit.category {
+                    "exact" => 50,
+                    "format" | "vocabulary" => 40,
+                    "spelling" => 30,
+                    _ => 20,
+                })
+                .max()
+                .unwrap_or(0);
+            let mut score = if p.searchable.contains(&query) {
+                60 + lexical.min(9)
+            } else {
+                best + lexical.min(9)
+            };
+            let similar = best > 0 && best < 50 && score < 60;
+            if keywords.contains(&p.id.to_ascii_lowercase())
+                || p.span.is_some_and(|(start, end)| {
+                    times.iter().any(|&at| start.floor() <= at && at <= end)
+                })
+            {
+                score += 100;
+            }
+            if score == 0 {
+                continue;
             }
             ranked.push((score, p.cost, std::borrow::Cow::Borrowed(&p.value), similar));
         }
-        if name == "search_recording" {
-            ranked.sort_by_key(|v| std::cmp::Reverse(v.0));
+        ranked.sort_by_key(|v| std::cmp::Reverse(v.0));
+        self.ranked_page(ranked, page)
+    }
+
+    fn ranked_page(
+        &self,
+        mut ranked: Vec<(usize, usize, std::borrow::Cow<'_, Value>, bool)>,
+        page: usize,
+    ) -> Result<Value> {
+        // Explicit source and time references outrank incidental word matches.
+        if ranked.first().is_some_and(|item| item.0 >= 100) {
+            ranked.retain(|item| item.0 >= 100);
         }
         let mut items = vec![];
         let mut used = 0;
@@ -455,7 +714,7 @@ impl Library {
         let mut next = None;
         let mut approximate = 0;
         for (_, cost, value, similar) in ranked {
-            if used > 0 && (used + cost > self.limit || (name == "search_recording" && rows == 8)) {
+            if used > 0 && (used + cost > self.limit || rows == 8) {
                 if index == page {
                     next = Some(index + 1);
                     break;

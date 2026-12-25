@@ -54,12 +54,14 @@ To fix a recurring name without sending anything to a model, select the name and
 
 In Chat, try “The product is called MAAP” or “Replace Finhc with Finch.” For a spelling check without a specific name, choose **Check spelling** on the transcript or **+ → Check spelling** in Chat and send an empty prompt.
 
-- **Quick check** immediately selects clear typos such as “recieve → receive” for review. Longer repeated phrases at segment boundaries appear unchecked so you can listen before removing them.
-- With a model configured, Finch checks short excerpts around ambiguous matches, including names, vocabulary entries and Mandarin homophones. Only confirmed corrections appear in a general spelling check. Uncertain matches stay hidden even if AI review stops or fails. For a broader search, select a term and choose **Find variants**.
+- Finch immediately selects clear typos such as “recieve → receive” for review. Longer repeated phrases at segment boundaries appear unchecked so you can listen before removing them.
+- Chat requires a language model. Finch checks short excerpts around ambiguous matches, including names, vocabulary entries and Mandarin homophones. Only confirmed corrections appear in a general spelling check. Uncertain matches stay hidden even if AI review stops or fails. For a broader search, select a term and choose **Find variants**.
 - Remote profiles can check up to three batches at once. Local profiles check one batch at a time. Finch may also ask the model to interpret your instruction. Confirmed fixes appear as each batch finishes. Finch selects them until you change a checkbox. After that, only you change the selection.
-- **Full AI review** sends the entire transcript and matching vocabulary in batches to your selected model. Use this when the quick check misses an error. Neither spelling mode sends audio or notes. Stop the review to cancel without applying changes.
+- To check every passage, ask “Check the entire transcript for misspellings.” Finch can send the transcript and matching vocabulary in batches to the selected model. Spelling checks exclude audio and notes.
 
-Click a timestamp to listen, then select a whole group or individual occurrences. For example, keep “open the map” unchanged when correcting the product name. During Quick check, **Stop** ends AI review and keeps the current suggestions available in this session. **Discard** stops the review and dismisses the list. **Apply selected** stops any remaining review and applies your selection immediately. Only Apply changes the transcript. One **Undo** reverses the entire selection.
+Click a timestamp to listen, then select a whole group or individual occurrences. For example, keep “open the map” unchanged when correcting the product name. During a check, **Discard** removes just that occurrence. The check continues even if the list is empty. **Stop** ends the check and keeps the remaining suggestions available in this session.
+
+Choose **Stop and apply selected** to finish early and apply your selection. Once the check ends, use **Apply selected** or **Discard all**. Only applying corrections changes the transcript. One **Undo** reverses the entire selection.
 
 After accepting a correction, choose **Remember this spelling** beside a corrected term to save the preferred spelling and the misheard form in this library. For a timestamped edit, this option appears for short replacements. Saving a term is optional and independent of transcript Undo.
 
@@ -147,13 +149,21 @@ Open **Chat** and type a question or pick a suggestion to edit. Press Enter to s
 
 Type `@` to find a saved note from this recording. Filter by title, use the arrow keys and press Enter to attach the note. Press Escape to dismiss the picker. You can attach several notes or remove one with ×. A mention prioritizes that note and leaves other sources in scope. To edit a note, focus it and use the edit action.
 
-The closed Chat selector shows the model name. Open its menu for the server address or visit **Settings → Language models → What Finch sends** for details about notes, title suggestions, Chat and spelling review. Chat starts with your question, source metadata and recent completed exchanges from the same source revision. The model can request relevant transcript passages, notes and annotations through local read-only tools. Explicitly targeting a draft includes its text. Chat excludes audio and other conversations. Switching providers can send recent history to the new provider.
+The closed Chat selector shows the model name. Open its menu for the server address or visit **Settings → Language models → What Finch sends** for details about notes, title suggestions, Chat and spelling review. Finch selects relevant passages locally and sends them with your question, source metadata and relevant exchanges from this chat in the same source scope. For ambiguous requests the model can use read-only tools to select more passages. Explicitly targeting a draft includes its text. Chat excludes audio and other conversations. Switching providers can send recent history to the new provider.
 
-When more than one source option is available, use **All sources** below the message to choose **Transcript only**, **Notes only** (including side notes and their quotes), or just the current note. To ask about a particular moment, include a timestamp, speaker name or segment ID such as `T12` in your question. Narrowing the scope excludes history. Remove note references before switching to a restricted scope that excludes them.
+When more than one source option is available, use **All sources** below the message to choose **Transcript only**, **Notes only** (including side notes and their quotes), or just the current note. To ask about a particular moment, include a timestamp, speaker name or segment ID such as `T12` in your question. Changing scope also changes which exchanges Finch remembers. After edits, Finch checks the current sources again. You can ask why Finch proposed a specific change or refer to a previous decision. Remove note references before switching to a restricted scope that excludes them.
 
-Expand **Source activity** to see reads during this session. **Local retrieval** means Finch selected excerpts locally for the configured model. This can miss related passages that use different words. Complete reviews and AI notes can send all permitted content in batches. Multiple requests can increase processing time and cost. **Stop** cancels remaining work.
+Finch keeps a compact memory of each recording on your device. It updates when you save a transcript, summary or edit. As the conversation continues, Finch brings recently cited passages back into memory for that chat and source scope.
 
-If the model finishes a review batch or the final answer without returning any answer text, Finch automatically retries that step once. This can add one billable request per question. Partial answers, cancelled requests and provider errors do not trigger an automatic retry.
+For everyday questions like “What did we talk about?”, Chat starts with this memory. If the answer is missing, the model can search for terms, read nearby passages, look up speakers and timestamps, or ask Finch to count exact occurrences. If the search still falls short, Finch offers to check all selected sources once. Choose **Cancel** for an answer explaining what remains unclear. You can also ask “Go deeper” or “Review it in full.” A brief message lets you know this may take a while.
+
+For decisions, action items, formal meeting summaries and explicit requests for all or every occurrence, Finch automatically reviews the full scope. It may split large recordings into batches.
+
+Search can miss related passages that use different words. Complete reviews and AI notes can send all permitted content in batches. Multiple requests can increase processing time and cost. **Stop** cancels remaining work.
+
+During a full review, Finch can retry one empty batch or an empty final answer once. This can add one billable request per question. Finch can split a batch that exceeds a provider’s context limit and retry a rate-limited batch once. It never restarts a cancelled request or replays a partially streamed answer.
+
+If the model stops responding or keeps repeating itself, Finch ends the request so you can retry or switch models.
 
 When the model sends visible reasoning, **Thinking** opens as it streams and folds when the answer starts. Select it to review the text later. Finch saves it locally with the chat and excludes it from follow-up requests, copied answers and note drafts. Models that only return an answer skip this section.
 

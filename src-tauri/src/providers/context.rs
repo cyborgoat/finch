@@ -120,6 +120,21 @@ impl Api {
     // Apply discovery to this request's copy only. Never send recording content
     // in the metadata request or require discovery for a working gateway.
     pub(super) async fn resolve_limits(&mut self, db: &Store) {
+        self.apply_limits(db, true).await;
+    }
+
+    // A compact Chat turn can start without a metadata round trip.
+    // Keep the conservative fallback local to this turn and out of the cache.
+    pub(super) async fn cached_chat_limits(&mut self, db: &Store) {
+        self.apply_limits(db, false).await;
+        if self.config.context_window == ContextWindow::Auto
+            && self.config.model_context_limit.is_none()
+        {
+            self.config.model_context_limit = NonZeroU32::new(32_768);
+        }
+    }
+
+    async fn apply_limits(&mut self, db: &Store, discover: bool) {
         let c = &self.config;
         let need_context =
             c.context_window == ContextWindow::Auto && c.model_context_limit.is_none();
@@ -136,6 +151,7 @@ impl Api {
             .map(|(_, limits)| *limits);
         let limits = match cached {
             Some(limits) => limits,
+            None if !discover => return,
             None => {
                 let limits = self.model_limits().await.unwrap_or_default();
                 db.model_limits

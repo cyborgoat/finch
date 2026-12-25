@@ -29,6 +29,7 @@ import {
   correctionBatch,
   validatedCorrections,
   appendConfirmed,
+  discardCorrection,
   updateVerdicts,
   freezeChoices,
   type QuickReview,
@@ -47,7 +48,7 @@ export type Review = {
 type Live = ChatTurn & { thread: string; retry?: string; stopping?: boolean }
 type Send = {
   question: string
-  profile?: Config
+  profile: Config
   previous?: Pick<ChatTurn, "id" | "status">
   origin: Origin
   mentions: Mention[]
@@ -166,7 +167,11 @@ export function useChats(id: string, updated: number) {
       hasDraft(target) &&
       !(await confirm(
         t("Discard this unsent message?", "丢弃这条未发送的消息？"),
-        { kind: "warning" },
+        {
+          kind: "warning",
+          okLabel: t("Discard", "丢弃"),
+          cancelLabel: t("Cancel", "取消"),
+        },
       ))
     )
       return
@@ -191,7 +196,11 @@ export function useChats(id: string, updated: number) {
     if (
       !(await confirm(
         t("Delete this chat and all its messages?", "删除此对话及其全部消息？"),
-        { kind: "warning" },
+        {
+          kind: "warning",
+          okLabel: t("Delete chat", "删除对话"),
+          cancelLabel: t("Cancel", "取消"),
+        },
       ))
     )
       return
@@ -223,7 +232,7 @@ export function useChats(id: string, updated: number) {
         id: request,
         question,
         mentions,
-        model: profile?.model ?? "Finch",
+        model: profile.model,
         status: "running",
         created: Date.now(),
         answer: "",
@@ -254,7 +263,6 @@ export function useChats(id: string, updated: number) {
           const context = {
             scope,
             proofread: origin.proofread,
-            fullReview: origin.fullReview,
             newNote: origin.newNote,
             note,
             row,
@@ -307,8 +315,40 @@ export function useChats(id: string, updated: number) {
         (origin.scope === "transcript" || origin.scope === "all")
       const delta = new Channel<ChatDelta>((chunk) => {
         if (chunk.kind === "start") return start()
+        if (chunk.kind === "confirm") {
+          const active = () => {
+            const live = client.getQueryData<Session>(sessionKey)?.live
+            return live?.id === request && !live.stopping
+          }
+          if (!active()) {
+            void call("confirm_chat_review", {
+              token: chunk.text,
+              approved: false,
+            }).catch(() => call("stop_chat", { id, request }))
+            return
+          }
+          void confirm(
+            t(
+              "I couldn’t find enough information in the relevant passages. Check all selected sources? This may take a while.",
+              "在相关段落中没有找到足够的信息。要检查全部已选来源吗？这可能需要一些时间。",
+            ),
+            {
+              okLabel: t("Check all selected sources", "检查全部已选来源"),
+              cancelLabel: t("Cancel", "取消"),
+            },
+          )
+            .catch(() => false)
+            .then((approved) =>
+              call("confirm_chat_review", {
+                token: chunk.text,
+                approved: approved && active(),
+              }),
+            )
+            .catch(() => call("stop_chat", { id, request }))
+          return
+        }
         if (chunk.kind === "suggestions" || chunk.kind === "decisions") {
-          if (!scanning || !canReview || origin.fullReview) return
+          if (!scanning || !canReview) return
           patch((s) => {
             const turn = s.turns[request]
             if (
@@ -344,7 +384,9 @@ export function useChats(id: string, updated: number) {
           if (chunk.text.action === "proofread") scanning = true
           if (chunk.text.action === "answer")
             canReplace = !!chunk.text.can_replace_focus
-          const retrying = chunk.text.action === "retry_answer"
+          const retrying = ["retry_answer", "select", "deep"].includes(
+            chunk.text.action,
+          )
           if (retrying) pending = { thinking: "", answer: "" }
           patch((s) => {
             if (s.live?.id !== request || s.live.stopping) return s
@@ -356,7 +398,7 @@ export function useChats(id: string, updated: number) {
               ) &&
               steps.at(-1)?.action === chunk.text.action
             )
-              steps.pop()
+              return s
             steps.push(chunk.text)
             return {
               ...s,
@@ -382,7 +424,6 @@ export function useChats(id: string, updated: number) {
             mentions: mentions.map((m) => m.id),
             recap: !!origin.recap,
             proofread: !!origin.proofread,
-            full_review: !!origin.fullReview,
             new_note: !!origin.newNote,
             explicit_focus: !!origin.explicitFocus,
             timestamp: origin.timestamp,
@@ -428,19 +469,24 @@ export function useChats(id: string, updated: number) {
       } finally {
         if (frame !== undefined) cancelAnimationFrame(frame)
         flush()
-        await Promise.all([
-          refresh(),
-          client.invalidateQueries({ queryKey: [...key, "turns", target] }),
-        ])
-        patch((s) => {
-          if (!started) return { ...s, starting: undefined }
-          if (s.live?.id !== request) return s
-          return { ...s, live: undefined }
-        })
+        try {
+          await Promise.all([
+            refresh(),
+            client.invalidateQueries({ queryKey: [...key, "turns", target] }),
+          ])
+        } finally {
+          // A failed history refresh must never keep the composer locked.
+          patch((s) => {
+            if (!started) return { ...s, starting: undefined }
+            if (s.live?.id !== request) return s
+            return { ...s, live: undefined }
+          })
+        }
       }
     },
     onError: (error) => report(providerMessage(String(error), t)),
   })
+  const recording = id
   const live = session.live
   function stopRequest(request: string) {
     // Seal the visible selection synchronously, before any IPC round trip.
@@ -509,30 +555,45 @@ export function useChats(id: string, updated: number) {
     decide: (
       id: string,
       target: string | string[],
-      decision: "accepted" | "rejected",
-    ) =>
+      decision: "accepted" | "rejected" | "discarded",
+    ) => {
+      // Checkbox changes are tentative until Apply selected.
+      const keys = Array.isArray(target) ? target : [target]
+      if (decision === "discarded" || keys.some((key) => !key.includes(":"))) {
+        void call("chat_decision", {
+          id: recording,
+          request: id,
+          keys,
+          decision,
+        }).catch(report)
+      }
       patch((s) => {
         const turn = s.turns[id]
         const review = turn?.review
-        if (!review) return s
-        const decisions = { ...review.decisions }
-        for (const key of Array.isArray(target) ? target : [target])
-          decisions[key] = decision
+        if (!review || review.decisions.batch) return s
+        let { quick, decisions } = review
+        if (decision === "discarded") {
+          if (!quick || typeof target !== "string") return s
+          // Discarding one occurrence should not freeze later automatic selections.
+          quick = discardCorrection(quick, target)
+        } else {
+          decisions = { ...decisions }
+          for (const key of Array.isArray(target) ? target : [target])
+            decisions[key] = decision
+          if (quick) quick = freezeChoices(quick)
+        }
         return {
           ...s,
           turns: {
             ...s.turns,
             [id]: {
               ...turn,
-              review: {
-                ...review,
-                decisions,
-                quick: review.quick && freezeChoices(review.quick),
-              },
+              review: { ...review, decisions, quick },
             },
           },
         }
-      }),
+      })
+    },
     draft,
     edit,
     intent: composer.intent,

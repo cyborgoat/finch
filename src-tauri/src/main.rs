@@ -129,9 +129,11 @@ fn main() {
             providers::test_config,
             providers::process,
             providers::chat::ask_chat,
+            providers::chat::confirm_chat_review,
             providers::chat::stop_chat,
             store::chat::chat_threads,
             store::chat::chat_messages,
+            store::chat::chat_decision,
             store::chat::rename_chat,
             store::chat::delete_chat,
             providers::cancel

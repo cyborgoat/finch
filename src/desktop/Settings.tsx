@@ -156,7 +156,7 @@ export function Preferences({
       "vocabulary",
       t("Vocabulary", "词汇表"),
       BookOpen,
-      "dictionary spelling names mishearings corrections transcript find variants quick check full ai review 词典 拼写 更正 转写 术语 查找变体 快速检查 完整 AI 检查",
+      "dictionary spelling names mishearings corrections transcript find variants check spelling 词典 拼写 更正 转写 术语 查找变体 检查拼写",
     ],
     [
       "speakers",

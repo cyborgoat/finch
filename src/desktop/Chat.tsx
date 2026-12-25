@@ -1,8 +1,13 @@
-import { labels } from "./labels"
 import type { Assistant } from "./Assistant"
 import { CorrectionReview } from "./CorrectionReview"
 import { ChangeReview } from "./ChangeReview"
-import { correctionBatch, proposals, sameNote, type Intent } from "./proposals"
+import {
+  correctionBatch,
+  proposals,
+  remainingCorrections,
+  sameNote,
+  type Intent,
+} from "./proposals"
 import { timestampLookup, timestampToken } from "./transcriptTimeline"
 import { correctionTarget } from "./TranscriptEditor"
 import type { ChatRequest } from "./TranscriptSelection"
@@ -167,12 +172,13 @@ function Answer({
   const thinking =
     !quick && !!turn.thinking?.trim() && live && !turn.answer.trim()
   const incomplete = turn.status !== "complete" && !live
-  const batch = useMemo(
-    () =>
-      quick?.edits ??
-      (turn.status === "complete" && correctionBatch(turn.answer)),
-    [quick?.edits, turn.status, turn.answer],
-  )
+  const edits = quick?.edits
+  const discarded = quick?.discarded
+  const batch = useMemo(() => {
+    if (edits) return remainingCorrections(edits, discarded)
+    if (turn.status === "complete") return correctionBatch(turn.answer)
+  }, [edits, discarded, turn.status, turn.answer])
+  const emptyReview = batch?.length === 0
   const editing =
     !!quick ||
     turn.answer.startsWith('{"corrections":') ||
@@ -265,7 +271,16 @@ function Answer({
           </small>
         )}
         {!!turn.activity?.length && !dismissed && (
-          <ToolActivity steps={turn.activity} live={live && !quick?.stopped} />
+          <ToolActivity
+            steps={turn.activity}
+            live={
+              live &&
+              !quick?.stopped &&
+              !thinking &&
+              !turn.answer &&
+              !emptyReview
+            }
+          />
         )}
         {turn.thinking?.trim() && (
           <Reasoning
@@ -281,6 +296,12 @@ function Answer({
           <div className="chatMarkdown">
             {dismissed ? (
               <small>{t("Discarded", "已放弃")}</small>
+            ) : emptyReview ? (
+              <small role="status">
+                {reviewing
+                  ? t("Checking for more corrections…", "正在继续检查…")
+                  : t("No corrections remaining.", "没有待处理的更正。")}
+              </small>
             ) : batch ? (
               <CorrectionReview
                 edits={batch}
@@ -292,6 +313,11 @@ function Answer({
                 assistant={assistant}
                 seek={seek}
                 decide={(keys, status) => chat.decide(turn.id, keys, status)}
+                discard={
+                  quick
+                    ? (key) => chat.decide(turn.id, key, "discarded")
+                    : undefined
+                }
               />
             ) : changes ? (
               <ChangeReview
@@ -320,14 +346,16 @@ function Answer({
                 {turn.answer}
               </MarkdownContent>
             )}
-            {live && !quick && turn.activity?.at(-1)?.action !== "classify" && (
-              <small role="status">
-                <LoaderCircle className="spin" />
-                {editing
-                  ? t("Preparing changes…", "正在准备更改…")
-                  : t("Answering…", "正在回答…")}
-              </small>
-            )}
+            {live &&
+              !quick &&
+              (editing || (!turn.activity?.length && !turn.answer)) && (
+                <small role="status">
+                  <LoaderCircle className="spin" />
+                  {editing
+                    ? t("Preparing changes…", "正在准备更改…")
+                    : t("Preparing…", "正在准备…")}
+                </small>
+              )}
           </div>
         )}
         {incomplete && !review?.decisions.batch && (
@@ -347,7 +375,7 @@ function Answer({
         )}
         <MessageFooter className="chatMeta">
           <span>{turn.model}</span>
-          {turn.answer && !live && !dismissed && (
+          {turn.answer && !live && !dismissed && !emptyReview && (
             <Icon
               label={
                 copied ? t("Copied", "已复制") : t("Copy answer", "复制回答")
@@ -694,15 +722,10 @@ export default function Chat({
       previous?.question ??
       (intent?.proofread
         ? chat.text.trim() ||
-          (intent.fullReview
-            ? t(
-                "Check the entire transcript for misspellings.",
-                "逐段检查全部转写的拼写。",
-              )
-            : t(
-                "Check the transcript for misspellings.",
-                "检查转写中的错别字和拼写错误。",
-              ))
+          t(
+            "Check the transcript for misspellings.",
+            "检查转写中的错别字和拼写错误。",
+          )
         : [intent?.prompt, chat.text.trim()].filter(Boolean).join("\n"))
     if (!question.trim() || !ready || chat.busy || chat.loading || chat.error)
       return
@@ -727,8 +750,7 @@ export default function Chat({
       )
     }
     const prior = previous && chat.context(previous.id)
-    const mode = prior ?? intent
-    if (!profile && (!mode?.proofread || mode.fullReview)) {
+    if (!profile) {
       setup()
       return
     }
@@ -820,8 +842,8 @@ export default function Chat({
             <h2>
               {!ready
                 ? t("Start with a transcript or note", "先转写或添加笔记")
-                : intent?.proofread
-                  ? contextLabel
+                : profile && intent?.proofread
+                  ? t("Which words should I check?", "要检查哪些词？")
                   : profile
                     ? t(
                         "Ask about this recording",
@@ -832,22 +854,17 @@ export default function Chat({
                         "配置语言模型后即可开始对话",
                       )}
             </h2>
-            {ready
-              ? !intent &&
-                !chat.text &&
-                (profile
-                  ? suggestions
-                  : transcript &&
-                    !chat.mentions.length && (
-                      <button
-                        disabled={assistant.correcting}
-                        onClick={() => attach({ proofread: true })}
-                      >
-                        <SpellCheck />
-                        {t("Check spelling", "检查拼写")}
-                      </button>
-                    ))
-              : sourceActions}
+            {ready ? (
+              profile ? (
+                !intent && !chat.text && suggestions
+              ) : (
+                <button onClick={setup}>
+                  {t("Set up language model", "配置语言模型")}
+                </button>
+              )
+            ) : (
+              sourceActions
+            )}
           </div>
         ) : (
           <MessageScrollerProvider autoScroll defaultScrollPosition="end">
@@ -938,33 +955,12 @@ export default function Chat({
               </button>
             ) : (
               <div>
-                {(!intent.proofread || chat.turns.length > 0) && (
-                  <strong>{contextLabel} </strong>
-                )}
-                {intent.proofread ? (
-                  <select
-                    aria-label={t("Review mode", "检查方式")}
-                    value={intent.fullReview ? "full" : "quick"}
-                    onChange={(e) =>
-                      chat.edit({
-                        intent: {
-                          ...intent,
-                          fullReview: e.target.value === "full",
-                        },
-                      })
-                    }
-                  >
-                    <option value="quick">{labels.quickCheck}</option>
-                    <option value="full" disabled={!profile}>
-                      {labels.fullReview}
-                    </option>
-                  </select>
-                ) : (
-                  intent.selection ||
-                  intent.prompt ||
-                  target?.title ||
-                  r.transcript.segments[row ?? -1]?.text
-                )}
+                <strong>{contextLabel} </strong>
+                {!intent.proofread &&
+                  (intent.selection ||
+                    intent.prompt ||
+                    target?.title ||
+                    r.transcript.segments[row ?? -1]?.text)}
               </div>
             )}
             <Icon
@@ -1139,7 +1135,7 @@ export default function Chat({
                   (!chat.text.trim() &&
                     !intent?.prompt &&
                     !intent?.proofread) ||
-                  (!profile && (!intent?.proofread || intent.fullReview)) ||
+                  !profile ||
                   chat.busy ||
                   chat.loading ||
                   !!chat.error

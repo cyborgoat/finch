@@ -141,6 +141,42 @@ pub(super) fn hints<'a>(
     hints
 }
 
+async fn scan_page(
+    api: &Api,
+    library: &Library,
+    question: &str,
+    batch: &[Part<'_>],
+) -> Result<Page> {
+    let text: Vec<_> = batch
+        .iter()
+        .enumerate()
+        .map(|(i, p)| json!({"part":i+1,"text":p.text}))
+        .collect();
+    let mut input = json!({"request":question,"transcript":text});
+    if !library.vocabulary.is_empty() {
+        let (window, reserve) = context::budget(&api.config);
+        let available = window.saturating_sub(
+            reserve + context::tokens(INSTRUCTIONS) + context::tokens(&input.to_string()) + 64,
+        );
+        let words = hints(
+            &library.vocabulary,
+            batch.iter().map(|part| part.text),
+            available.min(512),
+        );
+        if !words.is_empty() {
+            input["vocabulary"] = words.into();
+        }
+    }
+    let answer = review::complete_page(api, &format!("{INSTRUCTIONS}\n{input}")).await?;
+    let raw = answer.trim();
+    let raw = raw
+        .strip_prefix("```json")
+        .and_then(|s| s.strip_suffix("```"))
+        .unwrap_or(raw);
+    let page: Page = serde_json::from_str(raw).map_err(|_| INVALID)?;
+    Ok(page)
+}
+
 pub(super) async fn scan(
     api: &Api,
     library: &Library,
@@ -152,13 +188,17 @@ pub(super) async fn scan(
     let mut cost = 0;
     let mut last = None;
     let mut offset = 0;
+    let (window, reserve) = context::budget(&api.config);
+    let allowance = (window * 85 / 100)
+        .saturating_sub(reserve + context::tokens(INSTRUCTIONS) + context::tokens(question) + 640);
+    let limit = allowance.min(library.limit * 4);
     for (id, text) in library.transcript_parts() {
         if last != Some(id) {
             offset = 0;
             last = Some(id);
         }
         let size = context::tokens(&json!(text).to_string()) + 12;
-        if cost + size > library.limit && !parts.is_empty() {
+        if cost + size > limit && !parts.is_empty() {
             batches.push(std::mem::take(&mut parts));
             cost = 0;
         }
@@ -172,38 +212,43 @@ pub(super) async fn scan(
     batches.push(parts);
     let mut edits = vec![];
     let zh = question.chars().any(|c| ('一'..='鿿').contains(&c));
-    for (index, batch) in batches.iter().enumerate() {
-        emit(ChatDelta::Activity(
-            json!({"action":"proofread","detail":"","count":index+1,"total":batches.len()}),
-        ));
-        let text: Vec<_> = batch
-            .iter()
-            .enumerate()
-            .map(|(i, p)| json!({"part":i+1,"text":p.text}))
-            .collect();
-        let mut input = json!({"request":question,"transcript":text});
-        if !library.vocabulary.is_empty() {
-            let (window, reserve) = context::budget(&api.config);
-            let available = window.saturating_sub(
-                reserve + context::tokens(INSTRUCTIONS) + context::tokens(&input.to_string()) + 64,
-            );
-            let words = hints(
-                &library.vocabulary,
-                batch.iter().map(|part| part.text),
-                available.min(512),
-            );
-            if !words.is_empty() {
-                input["vocabulary"] = words.into();
+    let pages = review::ordered(
+        api,
+        batches.len(),
+        |index| {
+            let batch = &batches[index];
+            async move {
+                let mut pending = vec![(batch.as_slice(), 0)];
+                let mut edits = Vec::new();
+                let mut clarify = false;
+                while let Some((parts, depth)) = pending.pop() {
+                    match scan_page(api, library, question, parts).await {
+                        Err(e) if e == CONTEXT_ERROR && depth < 3 && parts.len() > 1 => {
+                            let (left, right) = parts.split_at(parts.len() / 2);
+                            pending.push((right, depth + 1));
+                            pending.push((left, depth + 1));
+                        }
+                        result => {
+                            let page = result?;
+                            clarify |= page.clarify;
+                            for suggestion in page.edits {
+                                edits.push(resolve(parts, suggestion)?);
+                            }
+                        }
+                    }
+                }
+                Ok((edits, clarify))
             }
-        }
-        let answer = api.complete(&format!("{INSTRUCTIONS}\n{input}")).await?;
-        let raw = answer.trim();
-        let raw = raw
-            .strip_prefix("```json")
-            .and_then(|s| s.strip_suffix("```"))
-            .unwrap_or(raw);
-        let page: Page = serde_json::from_str(raw).map_err(|_| INVALID)?;
-        if page.clarify {
+        },
+        |done, total| {
+            emit(ChatDelta::Activity(
+                json!({"action":"proofread","detail":"","count":done,"total":total}),
+            ))
+        },
+    )
+    .await?;
+    for (batch, clarify) in pages {
+        if clarify {
             emit(ChatDelta::Answer(
                 if zh {
                     "你想更正哪个词？请提供正确的拼写。"
@@ -214,9 +259,7 @@ pub(super) async fn scan(
             ));
             return Ok(());
         }
-        for suggestion in page.edits {
-            edits.push(resolve(batch, suggestion)?);
-        }
+        edits.extend(batch);
     }
     validate(&mut edits)?;
     if edits.is_empty() {

@@ -1,6 +1,7 @@
 pub mod assignment;
 pub mod chat;
 pub mod corrections;
+pub mod digest;
 pub mod library;
 pub mod note_runs;
 pub mod side_notes;
@@ -324,6 +325,7 @@ pub struct Store {
     speaker_undo: Mutex<Option<assignment::Undo>>,
     _library_lock: std::fs::File,
     pub credentials: crate::profiles::Credentials,
+    pub review_confirmations: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
     pub chats: Mutex<HashMap<String, chat::Active>>,
     pub tasks: Mutex<HashMap<String, CancellationToken>>,
 }
@@ -362,6 +364,9 @@ impl Store {
    FOREIGN KEY(recording,kind) REFERENCES note_runs(recording,kind) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS prefs(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS recording_memory(
+    recording TEXT PRIMARY KEY REFERENCES library(id) ON DELETE CASCADE,
+    revision BLOB NOT NULL,data TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS pins(recording TEXT PRIMARY KEY REFERENCES library(id) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS note_findings(recording TEXT REFERENCES library(id) ON DELETE CASCADE,
    note TEXT, findings TEXT NOT NULL, PRIMARY KEY(recording,note));
@@ -375,6 +380,7 @@ impl Store {
             credentials: Default::default(),
             model_limits: Default::default(),
             index: Default::default(),
+            review_confirmations: Mutex::default(),
             chats: Mutex::default(),
             root,
             db: Mutex::new(conn),
@@ -489,15 +495,15 @@ impl Store {
         Ok((r, snapshot))
     }
     pub fn insert(&self, r: &Recording) -> Result<()> {
-        self.db
-            .lock()
-            .unwrap()
-            .execute(
-                "INSERT INTO library VALUES(?,?)",
-                params![r.id, serde_json::to_string(r).map_err(err)?],
-            )
-            .map_err(err)?;
-        Ok(())
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction().map_err(err)?;
+        tx.execute(
+            "INSERT INTO library VALUES(?,?)",
+            params![r.id, serde_json::to_string(r).map_err(err)?],
+        )
+        .map_err(err)?;
+        digest::refresh(&tx, r, &chat::revision(r)?)?;
+        tx.commit().map_err(err)
     }
     pub fn analysis(&self, id: &str, stamp: &str) -> Result<Option<Vec<Segment>>> {
         let raw: Option<String> = self
@@ -696,6 +702,11 @@ impl Store {
             params![serde_json::to_string(&r).map_err(err)?, id],
         )
         .map_err(err)?;
+        // Keep memory in the same transaction as its sources. Skip speech
+        // progress writes, which can occur many times per recording.
+        if !r.busy() || !running {
+            digest::refresh(&tx, &r, &chat::revision(&r)?)?;
+        }
         tx.commit().map_err(err)?;
         let invalidate = correction != r.transcript.correction
             || old_audio != r.audio.file

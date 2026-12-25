@@ -40,7 +40,27 @@ pub fn migrate(db: &Connection) -> Result<()> {
         )
         .map_err(err)?;
     }
+    for column in ["context", "decisions"] {
+        if !db
+            .column_exists(None, "chat_messages", column)
+            .map_err(err)?
+        {
+            db.execute(
+                &format!("ALTER TABLE chat_messages ADD COLUMN {column} TEXT"),
+                [],
+            )
+            .map_err(err)?;
+        }
+    }
     Ok(())
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct TurnContext {
+    pub scope: String,
+    pub partial: bool,
+    #[serde(skip_serializing_if = "HashMap::is_empty", default)]
+    pub anchors: HashMap<String, String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -75,6 +95,10 @@ pub struct Turn {
     error: Option<String>,
     created: i64,
     pub stale: bool,
+    #[serde(skip)]
+    pub context: Option<TurnContext>,
+    #[serde(skip)]
+    pub decisions: HashMap<String, String>,
 }
 
 pub fn revision(record: &Recording) -> Result<Vec<u8>> {
@@ -91,16 +115,30 @@ pub fn revision(record: &Recording) -> Result<Vec<u8>> {
 
 impl Store {
     pub fn turns(&self, id: &str, thread: &str, stamp: &[u8]) -> Result<Vec<Turn>> {
+        self.load_turns(id, thread, stamp, None)
+    }
+
+    // Model requests read only recent, completed exchanges in the same scope.
+    pub fn load_turns(
+        &self,
+        id: &str,
+        thread: &str,
+        stamp: &[u8],
+        scope: Option<&str>,
+    ) -> Result<Vec<Turn>> {
         let db = self.db.lock().unwrap();
         let mut stmt = db
             .prepare(
-                "SELECT m.id,m.question,m.answer,m.model,m.status,m.error,m.created,m.revision<>?,m.thinking,m.mentions
+                "SELECT m.id,m.question,m.answer,m.model,m.status,m.error,m.created,m.revision<>?1,
+                CASE WHEN ?4 IS NULL THEN m.thinking ELSE '' END,m.mentions,m.context,m.decisions
              FROM chat_messages m JOIN chat_threads t ON m.thread=t.id
-             WHERE t.recording=? AND t.id=? ORDER BY m.rowid",
+             WHERE t.recording=?2 AND t.id=?3
+             AND (?4 IS NULL OR (m.status='complete' AND json_extract(m.context,'$.scope')=?4))
+             ORDER BY m.rowid DESC LIMIT CASE WHEN ?4 IS NULL THEN -1 ELSE 16 END",
             )
             .map_err(err)?;
         let rows = stmt
-            .query_map(params![stamp, id, thread], |r| {
+            .query_map(params![stamp, id, thread, scope], |r| {
                 Ok(Turn {
                     id: r.get(0)?,
                     question: r.get(1)?,
@@ -110,21 +148,51 @@ impl Store {
                     error: r.get(5)?,
                     created: r.get(6)?,
                     stale: r.get(7)?,
+                    context: r
+                        .get::<_, Option<String>>(10)?
+                        .and_then(|v| serde_json::from_str(&v).ok()),
+                    decisions: r
+                        .get::<_, Option<String>>(11)?
+                        .and_then(|v| serde_json::from_str(&v).ok())
+                        .unwrap_or_default(),
                     thinking: r.get(8)?,
                     mentions: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
                 })
             })
             .map_err(err)?;
-        rows.collect::<rusqlite::Result<_>>().map_err(err)
+        let mut turns = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        turns.reverse();
+        Ok(turns)
     }
 
     pub fn start_turn(
         &self,
         id: &str,
-        mut active: Active,
+        active: Active,
         question: &str,
         model: &str,
         stamp: &[u8],
+    ) -> Result<()> {
+        self.insert_turn(id, active, question, model, Some(stamp))
+    }
+
+    pub fn start_greeting(
+        &self,
+        id: &str,
+        active: Active,
+        question: &str,
+        model: &str,
+    ) -> Result<()> {
+        self.insert_turn(id, active, question, model, None)
+    }
+
+    fn insert_turn(
+        &self,
+        id: &str,
+        mut active: Active,
+        question: &str,
+        model: &str,
+        expected: Option<&[u8]>,
     ) -> Result<()> {
         // Always take the active map before SQLite, also when deleting or stopping.
         let mut chats = self.chats.lock().unwrap();
@@ -133,9 +201,28 @@ impl Store {
         }
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction().map_err(err)?;
-        if revision(&Self::read(&tx, id)?)? != stamp {
-            return Err("Sources changed. Review them and try again.".into());
-        }
+        let stamp = if let Some(expected) = expected {
+            let current = revision(&Self::read(&tx, id)?)?;
+            if current != expected {
+                return Err("Sources changed. Review them and try again.".into());
+            }
+            current
+        } else {
+            // A greeting references no evidence. Reuse the saved revision without
+            // decoding the recording. Older libraries may have no digest yet.
+            let saved: Option<Vec<u8>> = tx
+                .query_row(
+                    "SELECT revision FROM recording_memory WHERE recording=?",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(err)?;
+            match saved {
+                Some(stamp) => stamp,
+                None => revision(&Self::read(&tx, id)?)?,
+            }
+        };
         let title: String = question
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -189,6 +276,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn finish_turn(
         &self,
         id: &str,
@@ -196,6 +284,18 @@ impl Store {
         answer: &str,
         thinking: &str,
         result: Result<()>,
+    ) -> Result<()> {
+        self.finish_reply(id, request, answer, thinking, result, None)
+    }
+
+    pub fn finish_reply(
+        &self,
+        id: &str,
+        request: &str,
+        answer: &str,
+        thinking: &str,
+        result: Result<()>,
+        context: Option<TurnContext>,
     ) -> Result<()> {
         let mut chats = self.chats.lock().unwrap();
         let active = chats
@@ -213,8 +313,8 @@ impl Store {
             let mut db = self.db.lock().unwrap();
             let tx = db.transaction()?;
             tx.execute(
-                "UPDATE chat_messages SET answer=?,thinking=?,status=?,error=? WHERE id=? AND status='running'",
-                params![answer, thinking, status, result.err(), request],
+                "UPDATE chat_messages SET answer=?,thinking=?,status=?,error=?,context=? WHERE id=? AND status='running'",
+                params![answer, thinking, status, result.err(), context.as_ref().and_then(|meta|serde_json::to_string(meta).ok()), request],
             )?;
             // Retire the old partial only once the replacement is safely stored.
             if let Some(previous) = &active.retry {
@@ -228,6 +328,39 @@ impl Store {
         chats.remove(id);
         saved.map_err(err)
     }
+}
+
+// Store only explicit outcomes, never drafts or the text of proposed edits.
+// A running Quick check may receive decisions before its final answer arrives.
+#[tauri::command]
+pub fn chat_decision(
+    db: State<Store>,
+    id: String,
+    request: String,
+    keys: Vec<String>,
+    decision: String,
+) -> Result<()> {
+    if !matches!(decision.as_str(), "accepted" | "rejected" | "discarded")
+        || keys.iter().any(|k| k.len() > 48)
+    {
+        return Err("Invalid decision.".into());
+    }
+    let conn = db.db.lock().unwrap();
+    let raw:Option<String> = conn.query_row(
+        "SELECT decisions FROM chat_messages WHERE id=? AND thread IN (SELECT id FROM chat_threads WHERE recording=?)",
+        params![request,id], |r|r.get(0)).map_err(err)?;
+    let mut saved: HashMap<String, String> = raw
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+    for key in keys {
+        saved.insert(key, decision.clone());
+    }
+    conn.execute(
+        "UPDATE chat_messages SET decisions=? WHERE id=?",
+        params![serde_json::to_string(&saved).map_err(err)?, request],
+    )
+    .map_err(err)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -378,8 +511,19 @@ mod tests {
             &stamp,
         )
         .unwrap();
-        db.finish_turn("a", "2", "evidence [[T0]]", "Check sources", Ok(()))
-            .unwrap();
+        db.finish_reply(
+            "a",
+            "2",
+            "evidence [[T0]]",
+            "Check sources",
+            Ok(()),
+            Some(TurnContext {
+                scope: "transcript".into(),
+                partial: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
         assert!(db.turns("a", "other", &stamp).unwrap().is_empty());
         assert!(db.turns("b", &thread, &stamp).unwrap().is_empty());
         db.start_turn("a", active("3"), "why?", "model", &stamp)
@@ -390,6 +534,16 @@ mod tests {
         assert_eq!(turns.len(), 2);
         assert_eq!(turns[0].answer, "evidence [[T0]]");
         assert_eq!(turns[0].thinking, "Check sources");
+        assert!(turns[0].context.as_ref().unwrap().partial);
+        assert!(db
+            .load_turns("a", &thread, &stamp, Some("notes"))
+            .unwrap()
+            .is_empty());
+        let recent = db
+            .load_turns("a", &thread, &stamp, Some("transcript"))
+            .unwrap();
+        assert_eq!(recent.len(), 1);
+        assert!(recent[0].thinking.is_empty());
         assert_eq!(turns[0].mentions[0].id, "saved");
         assert_eq!(turns[1].status, "interrupted");
         db.change("a", |r| {

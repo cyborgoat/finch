@@ -76,6 +76,7 @@ export function CorrectionReview({
   assistant,
   seek,
   decide,
+  discard,
   stopReview,
 }: {
   edits: Correction[]
@@ -85,6 +86,7 @@ export function CorrectionReview({
   assistant: Pick<Assistant, "correcting" | "applyCorrections" | "reveal">
   seek: (seconds: number) => void
   decide: (keys: string | string[], status: "accepted" | "rejected") => void
+  discard?: (key: string) => void
 }) {
   const t = useText()
   const sources = {
@@ -147,7 +149,7 @@ export function CorrectionReview({
     stopReview?.()
     try {
       if (await assistant.applyCorrections(record, bodies))
-        decide("batch", "accepted")
+        decide(["batch", ...selected.map(occurrence)], "accepted")
     } catch (e) {
       report(e)
     } finally {
@@ -194,7 +196,14 @@ export function CorrectionReview({
               </button>
             )}
             {excerpt(originalText(record, e.id) ?? "", e)}
-            {(e.source || !e.certain) && <small>{confidence(e)}</small>}
+            <small>
+              {confidence(e)}
+              {discard && !locked && (
+                <button className="link" onClick={() => discard(occurrence(e))}>
+                  {t("Discard", "放弃")}
+                </button>
+              )}
+            </small>
           </div>
         </div>
       )
@@ -257,21 +266,23 @@ export function CorrectionReview({
           </small>
         ) : (
           <>
-            <button
-              disabled={pending}
-              onClick={() => {
-                stopReview?.()
-                decide("batch", "rejected")
-              }}
-            >
-              {t("Discard", "放弃")}
-            </button>
+            {!stopReview && (!discard || edits.length > 1) && (
+              <button
+                disabled={pending}
+                onClick={() => decide("batch", "rejected")}
+              >
+                {discard ? t("Discard all", "全部放弃") : t("Discard", "放弃")}
+              </button>
+            )}
             <button
               className="primary"
               disabled={pending || assistant.correcting || !selected.length}
               onClick={() => void apply()}
             >
-              {t("Apply selected", "应用所选更正")} ({selected.length})
+              {stopReview
+                ? t("Stop and apply selected", "停止并应用所选更正")
+                : t("Apply selected", "应用所选更正")}{" "}
+              ({selected.length})
             </button>
           </>
         )}

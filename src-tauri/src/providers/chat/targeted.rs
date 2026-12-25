@@ -538,14 +538,10 @@ pub(super) async fn review_matches(
         .collect();
     let answer = if edits.is_empty() {
         match (general, zh) {
-            (true, true) => "未发现有把握的拼写更正。可使用 Full AI review 逐段检查。",
-            (true, false) => {
-                "No clear spelling fixes found. Use Full AI review to check every passage."
-            }
-            (false, true) => "未找到可能的更正。需要逐段检查时，请选择 Full AI review。",
-            (false, false) => {
-                "No likely corrections found. Choose Full AI review to check every passage."
-            }
+            (true, true) => "未发现有把握的拼写更正。",
+            (true, false) => "No clear spelling fixes found.",
+            (false, true) => "未找到可能的更正。",
+            (false, false) => "No likely corrections found.",
         }
         .to_owned()
     } else {
@@ -555,7 +551,7 @@ pub(super) async fn review_matches(
     Ok(())
 }
 
-// For requests recognized by the ordinary chat planner, reuse its permitted transcript only.
+// The model can only check the transcript captured for this request.
 pub(super) async fn planned(
     api: &Api,
     library: &library::Library,
@@ -563,7 +559,10 @@ pub(super) async fn planned(
     task: Task,
     emit: impl FnMut(ChatDelta),
 ) -> Result<()> {
-    let index = library.index.clone().ok_or(corrections::STALE)?;
+    let snapshot = library.snapshot.clone().ok_or(corrections::STALE)?;
+    let index = tokio::task::spawn_blocking(move || snapshot.resolve())
+        .await
+        .map_err(err)?;
     review_matches(
         Some(api),
         index,
@@ -780,7 +779,7 @@ mod tests {
                 .sum::<usize>(),
             6
         );
-        eprintln!("Quick check prompt tokens: {sent} vs {full} transcript tokens");
+        eprintln!("Spelling check prompt tokens: {sent} vs {full} transcript tokens");
         assert!(sent * 10 < full);
     }
     #[test]

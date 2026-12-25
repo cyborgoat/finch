@@ -206,6 +206,7 @@ export type Activity = {
 }
 export type ChatDelta =
   | { kind: "start" }
+  | { kind: "confirm"; text: string }
   | { kind: "thinking" | "answer"; text: string }
   | { kind: "activity"; text: Activity }
   | { kind: "suggestions"; text: import("./proposals").Correction[] }
@@ -274,7 +275,6 @@ type Commands = {
         mentions: string[]
         recap: boolean
         proofread: boolean
-        full_review: boolean
         new_note: boolean
         explicit_focus: boolean
         timestamp?: CorrectionTarget
@@ -284,12 +284,21 @@ type Commands = {
           note?: string
           draft?: string
         }
-        profile?: Config
+        profile: Config
       }
       delta: Channel<ChatDelta>
     },
     void,
   ]
+  chat_decision: [
+    Id & {
+      request: string
+      keys: string[]
+      decision: "accepted" | "rejected" | "discarded"
+    },
+    void,
+  ]
+  confirm_chat_review: [{ token: string; approved: boolean }, void]
   stop_chat: [Id & { request: string }, void]
   settings: [void, Settings]
   built_in_templates: [
@@ -557,6 +566,17 @@ export function providerMessage(
       "推理消耗了全部输出令牌，模型未能生成正文。请在设置 → 语言模型中提高 Max output tokens 或降低 Thinking effort。",
     )
   const translations: Record<string, string> = {
+    "The model stopped responding. Retry or choose another model.":
+      "模型没有响应，请重试或切换模型。",
+    "The model kept repeating itself without answering. Retry or choose another model.":
+      "模型反复生成相同内容，未能给出回答。请重试或切换模型。",
+    "The model cited a source it did not read.": "模型引用了未读取的来源。",
+    "The model returned a quote that does not match the sources.":
+      "模型返回的引文与来源不符。",
+    "The model did not call the required tool correctly.":
+      "模型未能正确调用所需工具。",
+    "Sources or model changed. Ask again.": "来源或模型已更改，请重新提问。",
+    "Invalid proposal target.": "修改建议的目标无效。",
     "TLS certificate issuer is not trusted.": "不信任此 TLS 证书的签发机构。",
     "TLS certificate validation failed. Check the hostname, certificate validity and system clock.":
       "TLS 证书验证失败。请检查主机名、证书有效期及系统时间。",

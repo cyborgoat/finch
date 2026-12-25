@@ -20,7 +20,10 @@ import {
   appendConfirmed,
   correctionBatch,
   correctionChecked,
+  discardCorrection,
   freezeChoices,
+  occurrence,
+  remainingCorrections,
   updateVerdicts,
   validatedCorrections,
   correctionBodies,
@@ -239,6 +242,45 @@ test("Quick check appends only confirmed fixes and preserves manual choices acro
   assert.equal(correctionChecked(local, { "2:0": "rejected" }, frozen), false)
   const stopped = { ...initial, stopped: true }
   assert.equal(appendConfirmed(stopped, [ai]), stopped)
+})
+
+test("discarding the only correction keeps Quick check open for later occurrences", () => {
+  const first = { id: 1, start: 0, before: "map", after: "MAAP", certain: true }
+  const second = { ...first, start: 4, source: "ai" }
+  const review = discardCorrection(
+    { edits: [first], verdicts: {} },
+    occurrence(first),
+  )
+  assert.deepEqual(remainingCorrections(review.edits, review.discarded), [])
+  const next = appendConfirmed(review, [second])
+  assert.deepEqual(remainingCorrections(next.edits, next.discarded), [second])
+  assert.equal(correctionChecked(first, { "1:0": "accepted" }, next), false)
+  assert.equal(correctionChecked(second, {}, next), true)
+  const source = { transcript: { segments: [{ text: "map map" }] } }
+  const selected = next.edits.filter((e) => correctionChecked(e, {}, next))
+  assert.deepEqual(correctionBodies(source, selected), [
+    { row: 0, body: "map MAAP" },
+  ])
+})
+
+test("discard leaves model decision IDs and existing selections intact", () => {
+  const first = {
+    id: 1,
+    start: 0,
+    before: "map",
+    after: "MAAP",
+    certain: false,
+  }
+  const second = { ...first, id: 2 }
+  const initial = { edits: [first, second], verdicts: {} }
+  const review = discardCorrection(freezeChoices(initial), occurrence(first))
+  const next = updateVerdicts(review, [
+    { id: 1, decision: "correct" },
+    { id: 2, decision: "keep" },
+  ])
+  assert.deepEqual(next.verdicts, { "1:0": "correct", "2:0": "keep" })
+  assert.deepEqual(remainingCorrections(next.edits, next.discarded), [second])
+  assert.equal(correctionChecked(second, { "2:0": "accepted" }, next), true)
 })
 
 test("stopping seals the selected edits and rejects invalid or late AI decisions", () => {

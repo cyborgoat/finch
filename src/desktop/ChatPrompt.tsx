@@ -296,14 +296,21 @@ export function ToolActivity({
   live: boolean
 }) {
   const t = useText()
+  if (live && steps.some((step) => step.action === "deep")) {
+    return (
+      <small role="status">
+        {t(
+          "Checking the full sources. This may take a while.",
+          "正在查看完整来源，可能需要一些时间。",
+        )}
+      </small>
+    )
+  }
   const labels: Record<string, string> = {
+    followup: t("Rechecked earlier sources", "已重新核对先前来源"),
     select: t("Choosing sources…", "选择来源中…"),
     retry_answer: t("Retrying empty answer…", "回答为空，正在重试…"),
-    retry_review: t(
-      "Retrying empty review batch…",
-      "本批次结果为空，正在重试…",
-    ),
-    limited: t("Partial coverage", "仅查看了部分来源"),
+    retry_review: t("Retrying…", "正在重试…"),
     list_notes: t("Listed notes", "查看笔记列表"),
     read_note: t("Read note", "读取笔记"),
     read_focus: t("Read focused content", "读取当前内容"),
@@ -313,9 +320,12 @@ export function ToolActivity({
     proofread: t("Checking transcript", "检查转写"),
     similar: t("Included similar matches", "包含相似匹配"),
     matches: t("Local matches", "本地匹配"),
-    classify: t("Reviewing ambiguous matches with AI", "AI 正在核对存疑片段"),
-    local_review: t("AI review incomplete.", "AI 检查未完成。"),
-    review_recording: t("Reviewing batches", "分批阅读"),
+    classify: t("Checking spelling", "检查拼写"),
+    local_review: t(
+      "Some matches could not be checked.",
+      "部分匹配未能完成检查。",
+    ),
+    review_recording: t("Reading sources", "读取来源"),
     answer: t("Preparing answer", "整理回答"),
     fallback: t("Local retrieval", "本地检索"),
   }
@@ -323,30 +333,38 @@ export function ToolActivity({
     [
       labels[step.action],
       step.action === "answer" ? "" : step.detail,
-      step.total
-        ? step.count + "/" + step.total
-        : step.count
-          ? t(
-              " · " + step.count + (step.count === 1 ? " result" : " results"),
-              " · " + step.count + " 条结果",
-            )
-          : "",
+      !step.total && step.count
+        ? t(
+            " · " + step.count + (step.count === 1 ? " result" : " results"),
+            " · " + step.count + " 条结果",
+          )
+        : "",
     ]
       .filter(Boolean)
       .join(" ")
-  const fallback = steps.some((s) => s.action === "fallback")
+  const current = live ? steps.at(-1) : undefined
   const reads = steps.filter(
-    (s) => !["answer", "fallback", "select"].includes(s.action),
+    (s) =>
+      s !== current &&
+      ![
+        "answer",
+        "select",
+        "local_review",
+        "deep",
+        "review_recording",
+        "proofread",
+        "classify",
+        "retry_review",
+      ].includes(s.action),
   )
-  const partial = steps.some((s) => s.action === "limited")
+  if (!reads.length && !steps.some((s) => s.action === "local_review"))
+    return current ? <small role="status">{label(current)}</small> : null
   return (
     <details className="toolActivity">
       <summary>
         {!live &&
           steps.some((s) => s.action === "local_review") &&
           labels.local_review + " "}
-        {fallback && t("Local retrieval · ", "本地检索 · ")}
-        {partial && t("Partial coverage · ", "仅查看部分来源 · ")}
         {live
           ? label(steps[steps.length - 1])
           : t("Source activity", "来源记录")}

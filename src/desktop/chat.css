@@ -678,6 +678,17 @@
 .correctionLine input {
   margin-top: 3px;
 }
+.correctionLine > div {
+  flex: 1;
+  min-width: 0;
+}
+.correctionLine small .link {
+  margin-left: auto;
+  min-height: 22px;
+  padding: 1px 4px;
+  font-size: inherit;
+  color: var(--sub);
+}
 .correctionLine .plain {
   display: inline-flex;
   min-height: 0;
@@ -871,13 +882,6 @@
   vertical-align: baseline;
 }
 
-.contextBar select {
-  display: inline-block;
-  font: inherit;
-  width: auto;
-  padding: 2px 4px;
-  min-height: 24px;
-}
 .variantSearch {
   display: flex;
   flex-direction: column;
