@@ -2,7 +2,7 @@ export const repository = "https://github.com/x21labs/finch"
 export type Platform = "macOS" | "Windows"
 
 export function releaseTag(tag = process.env.FINCH_RELEASE_TAG) {
-  return tag && /^v\d+\.\d+\.\d+$/.test(tag) ? tag : "v0.0.8"
+  return tag && /^v\d+\.\d+\.\d+$/.test(tag) ? tag : "v0.0.9"
 }
 
 export function download(platform: Platform, tag: string) {
