@@ -1,23 +1,23 @@
-Finch 0.0.9 adds a sound check, separate recording levels and a more selective approach to answering questions in Chat.
+Finch 0.0.10 lets you apply corrections while spelling checks continue and makes it easier to follow work across recordings.
 
-## Check audio before recording
+## Check spelling in Chat
 
-- Open **Settings → Sound check** to test the microphone and system audio together or separately. Watch the meters and listen back to a sample of up to 10 seconds.
-- Adjust each source from 0% to 200%. Finch remembers these levels for new recordings and leaves device volume, playback and existing recordings unchanged.
+- Choose **Check spelling**, add optional instructions, then send. You can also ask in English or Chinese, including corrections like “It’s spelled Acme.”
+- **Apply selected** updates the transcript immediately. Keep reviewing new suggestions as they arrive. Only **Stop** in Chat ends a running check.
+- Finch checks smaller groups of ambiguous matches and gives slow models time to finish while they’re making progress. If a reply skips matches, Finch keeps valid decisions and retries the unresolved ones.
+- If checking still falls short, Chat shows how many matches remain unchecked and why. **Retry spelling check** starts a fresh check against the current transcript.
 
-## Ask about a recording
+## Follow work across recordings
 
-- Chat starts everyday questions with compact recording memory stored on your device. When it needs more detail, the model can search for terms, read a passage, look up speakers and timestamps, or count occurrences.
-- Follow-ups can refer to earlier answers and edit proposals in the same chat and source selection. Finch checks current sources after edits.
-- If a targeted search falls short, Finch asks once before reviewing all selected sources. Ask for a deep review, a formal summary, all decisions or action items to cover the full selection directly.
-- Discarding one spelling correction keeps the remaining check running. Use **Stop** to end the session.
-- Chat stops repeated reads and detects stalled responses so you can retry or switch models.
+- Chat shows its current step in the message list. Use the **Processing** filter and the spinner beside another recording to return to its active chat.
+- Finch asks before cancelling transcription, summaries or note generation and discarding progress. A failed job keeps matching completed steps for recovery.
+- Chat retries a missing tool call once for exact counts, quotations and speaker statistics. If the model still can’t run the lookup, Finch explains the problem.
 
-[Sound check](https://github.com/x21labs/finch/blob/v0.0.9/docs/features.md#record-or-import) · [Chat](https://github.com/x21labs/finch/blob/v0.0.9/docs/features.md#ask-about-a-recording) · [Transcript corrections](https://github.com/x21labs/finch/blob/v0.0.9/docs/features.md#correct-a-transcript)
+[Transcript corrections](https://github.com/x21labs/finch/blob/v0.0.10/docs/features.md#correct-a-transcript) · [Chat](https://github.com/x21labs/finch/blob/v0.0.10/docs/features.md#ask-about-a-recording) · [Long recordings and recovery](https://github.com/x21labs/finch/blob/v0.0.10/docs/long-audio.md)
 
 ## Downloads
 
-- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.9/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.9/Finch-0.0.9-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.10/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
+- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.10/Finch-0.0.10-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.
