@@ -96,6 +96,16 @@ pub(super) async fn ordered<T, F: std::future::Future<Output = Result<T>>>(
 }
 
 pub(super) async fn complete_page(api: &Api, request: &str) -> Result<String> {
+    // Bound each helper independently. A long review has no global deadline.
+    tokio::time::timeout(
+        Duration::from_secs(180),
+        complete_page_attempts(api, request),
+    )
+    .await
+    .map_err(|_| chat::STALLED)?
+}
+
+async fn complete_page_attempts(api: &Api, request: &str) -> Result<String> {
     let payload = api.completion_payload(request, Some(8192))?;
     for retry in [false, true] {
         let permit = api.slots.acquire().await.map_err(err)?;

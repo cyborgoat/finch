@@ -340,8 +340,10 @@ pub fn chat_decision(
     keys: Vec<String>,
     decision: String,
 ) -> Result<()> {
-    if !matches!(decision.as_str(), "accepted" | "rejected" | "discarded")
-        || keys.iter().any(|k| k.len() > 48)
+    if !matches!(
+        decision.as_str(),
+        "accepted" | "rejected" | "discarded" | "undone"
+    ) || keys.iter().any(|k| k.len() > 48)
     {
         return Err("Invalid decision.".into());
     }

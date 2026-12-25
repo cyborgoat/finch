@@ -35,12 +35,25 @@ type Draft = {
   range?: [number, number]
 }
 
-async function write(id: string, edits: TranscriptEdit[]) {
-  if (edits.length === 1) await call("edit_transcript", { id, edit: edits[0] })
-  else await call("edit_transcript_batch", { id, edits })
+export type OnCorrection = (
+  revision: string | undefined,
+  undone: boolean,
+) => void
+
+async function write(
+  id: string,
+  edits: TranscriptEdit[],
+  committed?: OnCorrection,
+) {
+  const revision =
+    edits.length === 1
+      ? await call("edit_transcript", { id, edit: edits[0] })
+      : await call("edit_transcript_batch", { id, edits })
+  committed?.(revision ?? undefined, !!edits[0].undo)
   refreshLibrary()
   await client.invalidateQueries({ queryKey: ["detail", id] })
-  return client.getQueryData<RecordingData>(["detail", id])
+  const saved = client.getQueryData<RecordingData>(["detail", id])
+  return (saved?.transcript.correction ?? null) === revision ? saved : undefined
 }
 
 // Offer a follow-up only for a short, isolated substitution.
@@ -96,12 +109,16 @@ export function useTranscriptEditor(
   function cancel() {
     if (!pending.current) setDraft(undefined)
   }
-  async function save(id: string, edits: TranscriptEdit[]) {
+  async function save(
+    id: string,
+    edits: TranscriptEdit[],
+    committed?: OnCorrection,
+  ) {
     if (edits.some(({ body }) => !body.trim()))
       throw new Error(t("Enter transcript text.", "请输入转写文本。"))
     if (latest.current.side.draft && !(await latest.current.side.close()))
       return false
-    const saved = await write(id, edits)
+    const saved = await write(id, edits, committed)
     if (
       !saved ||
       saved.audio.file !== edits[0].target.audio ||
@@ -128,7 +145,7 @@ export function useTranscriptEditor(
         pending.current
       )
         return report(conflict)
-      void write(id, reverse).catch((e) =>
+      void write(id, reverse, committed).catch((e) =>
         report(providerMessage(String(e), t)),
       )
     }
@@ -170,10 +187,14 @@ export function useTranscriptEditor(
       )
     return true
   }
-  function commit(id: string, edits: TranscriptEdit[]): Promise<boolean> {
+  function commit(
+    id: string,
+    edits: TranscriptEdit[],
+    committed?: OnCorrection,
+  ): Promise<boolean> {
     if (pending.current) return pending.current
     setSaving(true)
-    pending.current = save(id, edits)
+    pending.current = save(id, edits, committed)
       .then((ok) => {
         if (ok === false) return false
         setDraft(undefined)
@@ -227,7 +248,11 @@ export function useTranscriptEditor(
     text.current = original
     setDraft({ id: r.id, target, original, range })
   }
-  function apply(r: RecordingData, changes: { row?: number; body: string }[]) {
+  function apply(
+    r: RecordingData,
+    changes: { row?: number; body: string }[],
+    committed?: OnCorrection,
+  ) {
     if (latest.current.record?.id !== r.id || !changes.length)
       throw new Error(conflict)
     if (latest.current.draft || pending.current)
@@ -240,6 +265,7 @@ export function useTranscriptEditor(
         target: correctionTarget(r, row),
         body,
       })),
+      committed,
     )
   }
   return {

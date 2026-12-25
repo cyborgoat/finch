@@ -53,11 +53,12 @@ struct Undo {
 }
 
 impl Store {
-    fn correct(&self, id: &str, edit: Edit) -> Result<()> {
+    fn correct(&self, id: &str, edit: Edit) -> Result<Option<String>> {
         self.correct_batch(id, vec![edit])
     }
 
-    fn correct_batch(&self, id: &str, edits: Vec<Edit>) -> Result<()> {
+    fn correct_batch(&self, id: &str, edits: Vec<Edit>) -> Result<Option<String>> {
+        let mut revision = None;
         let first = edits.first().ok_or(STALE)?;
         self.change(id, |r| {
             r.idle()?;
@@ -93,6 +94,7 @@ impl Store {
                 }
             }
             if !changed {
+                revision = transcript.correction.clone();
                 return Ok(());
             }
             for note in &mut r.side_notes {
@@ -105,6 +107,7 @@ impl Store {
                 Some(previous) => previous.correction.clone(),
                 None => Some(uid()),
             };
+            revision = transcript.correction.clone();
             // The draft itself stays in Notes. Its old resume action is no longer valid.
             if r.job.as_ref().is_some_and(|j| {
                 j.status == "failed" && !matches!(j.kind.as_str(), "speech" | "speakers")
@@ -112,17 +115,22 @@ impl Store {
                 r.job = None;
             }
             Ok(())
-        })
+        })?;
+        Ok(revision)
     }
 }
 
 #[tauri::command]
-pub fn edit_transcript(db: State<'_, Store>, id: String, edit: Edit) -> Result<()> {
+pub fn edit_transcript(db: State<'_, Store>, id: String, edit: Edit) -> Result<Option<String>> {
     db.correct(&id, edit)
 }
 
 #[tauri::command]
-pub fn edit_transcript_batch(db: State<'_, Store>, id: String, edits: Vec<Edit>) -> Result<()> {
+pub fn edit_transcript_batch(
+    db: State<'_, Store>,
+    id: String,
+    edits: Vec<Edit>,
+) -> Result<Option<String>> {
     db.correct_batch(&id, edits)
 }
 

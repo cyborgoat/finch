@@ -23,6 +23,7 @@ import {
   discardCorrection,
   freezeChoices,
   occurrence,
+  projectCorrections,
   remainingCorrections,
   updateVerdicts,
   validatedCorrections,
@@ -533,4 +534,31 @@ test("a timestamp authorizes only a single plain transcript correction", () => {
   assert.ok(
     !validTargets([...valid, { target: "new", body: "extra note" }], context),
   )
+})
+
+test("late spelling suggestions keep original IDs across Apply and Undo", () => {
+  const first = { id: 1, start: 0, before: "map", after: "🗺️!", certain: true }
+  const second = { ...first, start: 4 }
+  const third = { ...first, start: 8, source: "ai" }
+  const early = {
+    edits: [second, first],
+    verdicts: {},
+    applied: { "1:0": true },
+  }
+  const next = appendConfirmed(early, [third])
+  const projected = projectCorrections(next)
+  assert.equal(projected.get("1:4").start, 5)
+  assert.equal(projected.get("1:8").start, 9)
+  const record = { transcript: { segments: [{ text: "🗺️! map map" }] } }
+  assert.deepEqual(correctionBodies(record, [projected.get("1:8")]), [
+    { row: 0, body: "🗺️! map 🗺️!" },
+  ])
+  const applied = { ...next, applied: { ...early.applied, "1:8": true } }
+  assert.deepEqual([...projectCorrections(applied).keys()], ["1:4"])
+  assert.equal(projectCorrections({ ...next, applied: {} }).get("1:8").start, 8)
+  assert.equal(
+    projectCorrections(appendConfirmed(early, [{ ...third, start: 1 }])),
+    undefined,
+  )
+  assert.equal(next.edits[2].start, 8)
 })

@@ -4,6 +4,7 @@ pub(in crate::providers::chat) struct ToolContext<'a> {
     pub question: &'a str,
     pub history: &'a [Turn],
     pub spelling: bool,
+    pub wants_spelling: bool,
     pub can_correct: bool,
     pub transcript: bool,
     pub notes: bool,
@@ -103,6 +104,7 @@ impl<'a> ToolContext<'a> {
             "your previous answer",
             "你能做什么",
             "你可以做什么",
+            "你可以帮我做什么",
             "刚才的回答",
         ]);
         let source_request = !conversational
@@ -127,13 +129,18 @@ impl<'a> ToolContext<'a> {
                 "查找",
                 "对比",
             ]);
-        let can_correct = can_correct && transcript;
-        let required = if can_correct
-            && (spelling
-                || agent::correction_request(&lower)
-                || targeted::parse(question, false).is_some())
-        {
-            Some("check_spelling")
+        let intent = if spelling {
+            targeted::Intent::Requested
+        } else {
+            targeted::intent(question)
+        };
+        let can_correct = can_correct
+            && transcript
+            && intent != targeted::Intent::Excluded
+            && (intent == targeted::Intent::Requested || (!conversational && !note_task));
+        let wants_spelling = can_correct && intent == targeted::Intent::Requested;
+        let required = if wants_spelling {
+            None
         } else {
             exact(question).filter(|name| *name != "speaker_statistics" || transcript)
         };
@@ -141,19 +148,8 @@ impl<'a> ToolContext<'a> {
             question,
             history,
             spelling,
-            can_correct: can_correct
-                && (required == Some("check_spelling")
-                    || has(&[
-                        "typo",
-                        "misspell",
-                        "misheard",
-                        "spelling",
-                        "actually",
-                        "错别字",
-                        "拼写",
-                        "听错",
-                        "误写",
-                    ])),
+            wants_spelling,
+            can_correct,
             note_task,
             note_lookup,
             time_lookup,

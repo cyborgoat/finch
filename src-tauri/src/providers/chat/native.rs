@@ -48,7 +48,10 @@ impl Native {
                 }
                 Some("content_block_stop") => {
                     if let Some(s) = self.fragments.remove(&index) {
-                        blocks[index]["input"] = serde_json::from_str(&s).map_err(|_| invalid)?;
+                        let block = blocks.get_mut(index).ok_or(invalid)?;
+                        if !s.trim().is_empty() || block["name"] != tools::SPELLING {
+                            block["input"] = serde_json::from_str(&s).map_err(|_| invalid)?;
+                        }
                     }
                 }
                 Some("message_delta") if v["delta"]["stop_reason"] == "tool_use" => {
@@ -83,8 +86,15 @@ impl Native {
                 }
                 let target = &mut list[i];
                 append(&mut target["id"], &item["id"]);
-                for key in ["name", "arguments"] {
-                    append(&mut target["function"][key], &item["function"][key])
+                append(&mut target["function"]["name"], &item["function"]["name"]);
+                let args = &item["function"]["arguments"];
+                let accumulated = &mut target["function"]["arguments"];
+                if args.is_object() && accumulated.is_null() {
+                    *accumulated = args.clone();
+                } else if args.is_string() && !accumulated.is_object() {
+                    append(accumulated, args);
+                } else if !args.is_null() {
+                    return Err(invalid.into());
                 }
             }
             if choice["finish_reason"] == "tool_calls" {

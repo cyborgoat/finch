@@ -144,7 +144,8 @@ export function ChatWorkspace({
                   title={name}
                   aria-label={name}
                   aria-description={
-                    live?.thread === id
+                    (live?.thread === id && !live.settled) ||
+                    chat.starting === id
                       ? t("Answering", "正在回答")
                       : chat.hasDraft(id)
                         ? t("Draft", "草稿")
@@ -226,7 +227,8 @@ export function ChatWorkspace({
                     showDrop(undefined)
                   }}
                 >
-                  {live?.thread === id && (
+                  {((live?.thread === id && !live.settled) ||
+                    chat.starting === id) && (
                     <LoaderCircle
                       className="spin"
                       aria-label={t("Answering", "正在回答")}

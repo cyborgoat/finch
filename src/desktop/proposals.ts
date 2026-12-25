@@ -212,6 +212,8 @@ export type QuickReview = {
   verdicts: Verdicts
   // Keep the original positions intact for model decisions arriving later.
   discarded?: Record<string, true>
+  applied?: Record<string, true>
+  revision?: string
   // Immutable snapshot of automatic choices when the first checkbox changes.
   frozen?: Record<string, true>
   stopped?: boolean
@@ -231,8 +233,13 @@ export function discardCorrection(
 export function remainingCorrections(
   edits: Correction[],
   discarded?: QuickReview["discarded"],
+  applied?: QuickReview["applied"],
 ) {
-  return discarded ? edits.filter((e) => !discarded[occurrence(e)]) : edits
+  return discarded || applied
+    ? edits.filter(
+        (e) => !discarded?.[occurrence(e)] && !applied?.[occurrence(e)],
+      )
+    : edits
 }
 
 // Spelling checks publish only confirmed batches. Keep existing rows in place
@@ -294,6 +301,32 @@ export function correctionChecked(
   if (decisions?.[key]) return decisions[key] === "accepted"
   if (quick?.frozen) return !!quick.frozen[key]
   return e.certain || quick?.verdicts[key] === "correct"
+}
+
+// Positions and model decision IDs always refer to the original snapshot.
+// Project only for display and writes, preserving stable checkbox keys.
+export function projectCorrections(review: QuickReview) {
+  const projected = new Map<string, Correction>()
+  let row = -1,
+    shift = 0,
+    end = 0
+  for (const edit of [...review.edits].sort(
+    (a, b) => a.id - b.id || a.start - b.start,
+  )) {
+    const key = occurrence(edit)
+    if (review.discarded?.[key]) continue
+    if (row !== edit.id) {
+      row = edit.id
+      shift = 0
+      end = 0
+    }
+    if (edit.start < end) return
+    end = edit.start + edit.before.length
+    if (review.applied?.[key]) shift += edit.after.length - edit.before.length
+    else
+      projected.set(key, shift ? { ...edit, start: edit.start + shift } : edit)
+  }
+  return projected
 }
 
 export function originalText(record: RecordingData, id: number) {

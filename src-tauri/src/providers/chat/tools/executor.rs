@@ -71,14 +71,18 @@ where
         &mut self,
         calls: &[Call],
         evidence: &mut Vec<Value>,
+        mut activity: impl FnMut(&'static str),
     ) -> Result<ToolResult> {
         let menu = self.menu(evidence.len() == 1);
         let Some(tools) = menu.resolve(calls) else {
+            if menu.required {
+                return Ok(ToolResult::InvalidRequired);
+            }
+            if self.ctx.wants_spelling || calls.iter().any(|c| c.name == SPELLING) {
+                return Ok(ToolResult::InvalidSpelling);
+            }
             if self.phase == Phase::Conclude {
                 return Err(super::super::INTERRUPTED.into());
-            }
-            if menu.required {
-                return Err("The model did not call the required tool correctly.".into());
             }
             // One scoped fallback for malformed provider calls. It uses the
             // same read policy and budget and can never escalate a review.
@@ -89,18 +93,48 @@ where
                     args: json!({"query":self.ctx.question.chars().take(120).collect::<String>()}),
                 };
                 if let Some(tools) = menu.resolve(std::slice::from_ref(&fallback)) {
+                    activity("search_recording");
                     self.reads(&tools, &[fallback], evidence).await?;
                     return Ok(ToolResult::Fallback);
                 }
             }
             return Ok(ToolResult::Finish);
         };
+        for tool in &tools {
+            if !matches!(
+                tool.policy,
+                ToolPolicy::ConfirmReview | ToolPolicy::Spelling(_)
+            ) {
+                activity(tool.name);
+            }
+        }
         let args = &calls[0].args;
         match tools[0].policy {
-            ToolPolicy::Read(..) | ToolPolicy::Recall(_) => self
-                .reads(&tools, calls, evidence)
-                .await
-                .map(ToolResult::Results),
+            ToolPolicy::Read(..) | ToolPolicy::Recall(_) => {
+                let results = self.reads(&tools, calls, evidence).await?;
+                if menu.required {
+                    for (tool, result) in tools.iter().zip(&results) {
+                        let count = match tool.name {
+                            "speaker_statistics" => &result["total_speakers"],
+                            "count_occurrences" | "find_quotes" => &result["literal_count"],
+                            _ => return Err(super::super::session::LOOKUP_FAILED.into()),
+                        };
+                        let has_evidence =
+                            ["items", "already_read", "sources"].iter().any(|field| {
+                                result[*field]
+                                    .as_array()
+                                    .is_some_and(|items| !items.is_empty())
+                            });
+                        if result.get("error").is_some()
+                            || !count.is_u64()
+                            || (tool.name != "count_occurrences" && count != 0 && !has_evidence)
+                        {
+                            return Err(super::super::session::LOOKUP_FAILED.into());
+                        }
+                    }
+                }
+                Ok(ToolResult::Results(results))
+            }
             ToolPolicy::Proposal(run) => run(evidence, args).map(ToolResult::Answer),
             ToolPolicy::ConfirmReview => {
                 if self.confirm.take().ok_or(INVALID)?.await? {
@@ -110,7 +144,9 @@ where
                 }
             }
             ToolPolicy::Spelling(parse) => {
-                let task = parse(&self.ctx, args)?;
+                let Ok(task) = parse(&self.ctx, args) else {
+                    return Ok(ToolResult::InvalidSpelling);
+                };
                 let lib = self.library().await?;
                 Ok(ToolResult::Spelling(lib, task))
             }

@@ -142,6 +142,7 @@ export function Variants({
             }}
             seek={seek}
             decide={(keys, status) => {
+              if (status === "undone") return setDecisions({})
               if (keys === "batch" && status === "rejected") return close()
               setDecisions((previous) => ({
                 ...previous,

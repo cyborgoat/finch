@@ -95,6 +95,7 @@ fn main() {
             variants::find_transcript_variants,
             variants::search_transcript,
             providers::suggest_title,
+            providers::cancel_title,
             detail,
             rename,
             store::assignment::speaker,

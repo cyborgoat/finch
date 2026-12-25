@@ -79,7 +79,7 @@ impl Tracker {
                 "extract" => asr * 65 / 100,
                 "merge" => job.progress.max(65 + asr / 5),
                 "compose" if job.progress > 0 || asr > 0 => 85 + asr * 14 / 100,
-                "retry_note" | "compact_note" | "rate_limit" => job.progress,
+                "waiting_model" | "retry_note" | "compact_note" | "rate_limit" => job.progress,
                 _ => asr,
             },
         }
@@ -98,7 +98,7 @@ impl Tracker {
             (vec![], false)
         });
     }
-    pub(super) fn note_activity(&self, stage: &str) {
+    pub(super) fn activity(&self, stage: &str) {
         self.update(|s| {
             s.job.stage = stage.into();
             (vec![], false)
@@ -275,7 +275,13 @@ impl Batch<'_> {
             }
             let mut response = self
                 .api
-                .transcribe(bytes, self.language)
+                .transcribe_tracked(bytes, self.language, |stage| {
+                    self.track.activity(stage.unwrap_or(if self.precise {
+                        "turns"
+                    } else {
+                        "chunks"
+                    }))
+                })
                 .await
                 .map_err(|e| format!("Part {}/{} · {e}", index + 1, total))?;
             if c.model.to_ascii_lowercase().contains("qwen3-asr") {
@@ -503,6 +509,8 @@ mod tests {
             notes: vec![],
             transcript: Transcript::default(),
             job: Some(Job {
+                run_id: uid(),
+                result_note: None,
                 recovery: None,
                 kind: "speech".into(),
                 status: "running".into(),
@@ -550,6 +558,32 @@ mod tests {
         let db = Store::open(dir.path().into()).unwrap();
         assert!(db.chunk(&r.id, 0, "part").unwrap().is_none());
         assert_eq!(db.get(&r.id).unwrap().transcript.text, "Saved transcript");
+    }
+
+    #[test]
+    fn completed_note_preserves_failed_transcription_chunks() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        let r = recording(&db, Path::new("check.wav"));
+        db.save_chunk(
+            &r.id,
+            0,
+            "part",
+            &CachedChunk {
+                fragment: Transcript::default(),
+                words: false,
+                padded: false,
+            },
+        )
+        .unwrap();
+        db.change(&r.id, |record| {
+            let job = record.job.as_mut().unwrap();
+            job.kind = "meeting_summary".into();
+            job.status = "completed".into();
+            Ok(())
+        })
+        .unwrap();
+        assert!(db.chunk(&r.id, 0, "part").unwrap().is_some());
     }
 
     #[test]

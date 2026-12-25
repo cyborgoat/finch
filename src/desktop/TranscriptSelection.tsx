@@ -22,6 +22,7 @@ import { toast } from "sonner"
 export type ChatRequest = {
   id: string
   proofread?: boolean
+  showActive?: boolean
   row?: number
   selection?: string
 }

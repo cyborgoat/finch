@@ -69,7 +69,13 @@ pub(super) async fn send(
     mut emit: impl FnMut(ChatDelta),
 ) -> Result<()> {
     let question = ask.question.trim();
-    let token = CancellationToken::new();
+    let token = db
+        .interactive
+        .lock()
+        .unwrap()
+        .get(&(ask.id.clone(), ask.request.clone()))
+        .cloned()
+        .unwrap_or_default();
     db.start_greeting(
         &ask.id,
         Active {

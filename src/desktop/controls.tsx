@@ -327,6 +327,17 @@ export function Rename({
   close: () => void
 }) {
   const [value, set] = useState(initial)
+  const titleRequest = useRef<{ id: string; request: string } | undefined>(
+    undefined,
+  )
+  useEffect(
+    () => () => {
+      const active = titleRequest.current
+      titleRequest.current = undefined
+      if (active) void call("cancel_title", active).catch(() => {})
+    },
+    [],
+  )
   const [pending, setPending] = useState(false)
   const [error, setError] = useState("")
   const t = useText()
@@ -354,19 +365,24 @@ export function Rename({
               disabled={pending}
               onClick={async () => {
                 if (!suggest.profile) return suggest.setup()
+                const task = { id: suggest.id, request: crypto.randomUUID() }
+                titleRequest.current = task
                 setPending(true)
                 setError("")
                 try {
-                  set(
-                    await call("suggest_title", {
-                      id: suggest.id,
-                      profile: suggest.profile,
-                    }),
-                  )
+                  const next = await call("suggest_title", {
+                    ...task,
+                    profile: suggest.profile,
+                  })
+                  if (titleRequest.current === task) set(next)
                 } catch (error) {
-                  setError(providerMessage(String(error), t))
+                  if (titleRequest.current === task)
+                    setError(providerMessage(String(error), t))
                 } finally {
-                  setPending(false)
+                  if (titleRequest.current === task) {
+                    titleRequest.current = undefined
+                    setPending(false)
+                  }
                 }
               }}
             >

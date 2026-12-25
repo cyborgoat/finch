@@ -29,7 +29,6 @@ import {
   correctionBatch,
   validatedCorrections,
   appendConfirmed,
-  discardCorrection,
   updateVerdicts,
   freezeChoices,
   type QuickReview,
@@ -45,7 +44,13 @@ export type Review = {
   decisions: Record<string, "accepted" | "rejected">
 }
 
-type Live = ChatTurn & { thread: string; retry?: string; stopping?: boolean }
+type Live = ChatTurn & {
+  thread: string
+  retry?: string
+  stopping?: boolean
+  confirming?: boolean
+  settled?: boolean
+}
 type Send = {
   question: string
   profile: Config
@@ -57,6 +62,7 @@ type Session = {
   tabs?: TabState
   drafts: Record<string, Draft>
   starting?: string
+  preparing?: { request: string; stopping?: boolean }
   live?: Live
   turns: Record<
     string,
@@ -121,6 +127,10 @@ export function useChats(id: string, updated: number) {
     queryKey: [...key, "turns", thread, updated],
     queryFn: () => call("chat_messages", { id, thread }),
     enabled: !unsaved(thread),
+    placeholderData: (data, previous) =>
+      previous?.queryKey[1] === id && previous.queryKey[3] === thread
+        ? data?.map((turn) => ({ ...turn, stale: true }))
+        : undefined,
   })
   const composer = session.drafts[thread] ?? {}
   function hasDraft(id: string) {
@@ -210,6 +220,35 @@ export function useChats(id: string, updated: number) {
     await refresh()
   }
 
+  function markStopping(
+    s: Session,
+    request: string,
+    stopping: boolean,
+  ): Session {
+    if (s.preparing?.request === request)
+      return { ...s, preparing: { request, stopping } }
+    if (s.live?.id !== request) return s
+    const live = { ...s.live, stopping }
+    const turn = s.turns[request]
+    const review = turn?.review
+    if (!review?.quick) return { ...s, live }
+    const quick = { ...review.quick, stopped: stopping }
+    return {
+      ...s,
+      live,
+      turns: {
+        ...s.turns,
+        [request]: { ...turn, review: { ...review, quick } },
+      },
+    }
+  }
+  function cancelRequest(request: string) {
+    void call("stop_chat", { id, request }).catch((error) => {
+      patch((s) => markStopping(s, request, false))
+      report(error)
+    })
+  }
+
   const ask = useMutation({
     mutationKey: ["ask-chat", id],
     // Let Rust reach loopback models offline or report a network error immediately.
@@ -222,9 +261,9 @@ export function useChats(id: string, updated: number) {
       mentions,
       source,
       submitted,
-    }: Send & { source: string; submitted: Draft }) => {
+      request,
+    }: Send & { request: string; source: string; submitted: Draft }) => {
       const retry = previous?.status === "complete" ? undefined : previous?.id
-      const request = crypto.randomUUID()
       // The backend uses the first request ID as the new thread ID.
       const target = unsaved(source) ? request : source
       const live: Live = {
@@ -273,13 +312,17 @@ export function useChats(id: string, updated: number) {
           }
           return {
             ...s,
+            preparing: undefined,
             tabs: commitTab(s.tabs ?? tabs, source, target),
             starting: undefined,
-            live,
+            live: s.preparing?.stopping ? { ...live, stopping: true } : live,
             drafts,
             turns: { ...s.turns, [request]: { thread: target, context } },
           }
         })
+        // Stop can reach Rust before the request has registered its token.
+        if (client.getQueryData<Session>(sessionKey)?.live?.stopping)
+          cancelRequest(request)
         void refresh()
       }
       // Providers can send several tokens per frame. Commit them together and
@@ -327,6 +370,13 @@ export function useChats(id: string, updated: number) {
             }).catch(() => call("stop_chat", { id, request }))
             return
           }
+          const confirming = (value: boolean) =>
+            patch((s) =>
+              s.live?.id === request
+                ? { ...s, live: { ...s.live, confirming: value } }
+                : s,
+            )
+          confirming(true)
           void confirm(
             t(
               "I couldn’t find enough information in the relevant passages. Check all selected sources? This may take a while.",
@@ -338,12 +388,13 @@ export function useChats(id: string, updated: number) {
             },
           )
             .catch(() => false)
-            .then((approved) =>
-              call("confirm_chat_review", {
+            .then((approved) => {
+              confirming(false)
+              return call("confirm_chat_review", {
                 token: chunk.text,
                 approved: approved && active(),
-              }),
-            )
+              })
+            })
             .catch(() => call("stop_chat", { id, request }))
           return
         }
@@ -397,9 +448,15 @@ export function useChats(id: string, updated: number) {
                 chunk.text.action,
               ) &&
               steps.at(-1)?.action === chunk.text.action
-            )
-              return s
-            steps.push(chunk.text)
+            ) {
+              const previous = steps.at(-1)!
+              if (
+                previous.total === chunk.text.total &&
+                previous.count === chunk.text.count
+              )
+                return s
+              steps[steps.length - 1] = chunk.text
+            } else steps.push(chunk.text)
             return {
               ...s,
               live: retrying ? { ...s.live, thinking: "", answer: "" } : s.live,
@@ -408,7 +465,11 @@ export function useChats(id: string, updated: number) {
           })
           return
         }
-        if (!chunk.text) return
+        if (
+          !chunk.text ||
+          client.getQueryData<Session>(sessionKey)?.live?.stopping
+        )
+          return
         pending[chunk.kind] += chunk.text
         frame ??= requestAnimationFrame(flush)
       })
@@ -466,9 +527,16 @@ export function useChats(id: string, updated: number) {
             },
           }))
         }
+      } catch (error) {
+        if (String(error) !== "Cancelled") throw error
       } finally {
         if (frame !== undefined) cancelAnimationFrame(frame)
         flush()
+        patch((s) =>
+          s.live?.id === request
+            ? { ...s, live: { ...s.live, settled: true } }
+            : s,
+        )
         try {
           await Promise.all([
             refresh(),
@@ -477,7 +545,8 @@ export function useChats(id: string, updated: number) {
         } finally {
           // A failed history refresh must never keep the composer locked.
           patch((s) => {
-            if (!started) return { ...s, starting: undefined }
+            if (!started)
+              return { ...s, starting: undefined, preparing: undefined }
             if (s.live?.id !== request) return s
             return { ...s, live: undefined }
           })
@@ -488,36 +557,6 @@ export function useChats(id: string, updated: number) {
   })
   const recording = id
   const live = session.live
-  function stopRequest(request: string) {
-    // Seal the visible selection synchronously, before any IPC round trip.
-    // Never let an old card cancel a newer request in the same recording.
-    const state = client.getQueryData<Session>(sessionKey)
-    if (state?.live?.id !== request || state.live.stopping) return
-    patch((s) => {
-      if (s.live?.id !== request) return s
-      const live = { ...s.live, stopping: true }
-      const turn = s.turns[request]
-      const review = turn?.review
-      if (!review?.quick) return { ...s, live }
-      const quick = { ...review.quick, stopped: true }
-      return {
-        ...s,
-        live,
-        turns: {
-          ...s.turns,
-          [request]: { ...turn, review: { ...review, quick } },
-        },
-      }
-    })
-    void call("stop_chat", { id, request }).catch((error) => {
-      patch((s) =>
-        s.live?.id === request
-          ? { ...s, live: { ...s.live, stopping: false } }
-          : s,
-      )
-      report(error)
-    })
-  }
   const turns = (history.data ?? []).filter(
     (turn) => turn.id !== live?.id && turn.id !== live?.retry,
   )
@@ -527,6 +566,8 @@ export function useChats(id: string, updated: number) {
     tabs: tabs.ids,
     thread,
     live,
+    preparing: session.starting === thread && !!session.preparing,
+    stopping: session.preparing?.stopping || live?.stopping,
     move,
     close,
     hasDraft,
@@ -552,14 +593,51 @@ export function useChats(id: string, updated: number) {
     mentions: composer.mentions ?? [],
     context: (turn: string) => session.turns[turn]?.context,
     review: (turn: string) => session.turns[turn]?.review,
+    // Merge a committed selection into the latest review. More candidates
+    // may have arrived between pressing Apply and the database commit.
+    applied: (
+      request: string,
+      keys: string[],
+      revision: string | undefined,
+      undone: boolean,
+    ) => {
+      void call("chat_decision", {
+        id: recording,
+        request,
+        keys,
+        decision: undone ? "undone" : "accepted",
+      }).catch(report)
+      patch((s) => {
+        const turn = s.turns[request],
+          review = turn?.review
+        if (!review?.quick) return s
+        const applied = { ...review.quick.applied }
+        for (const key of keys) {
+          if (undone) delete applied[key]
+          else applied[key] = true
+        }
+        const quick = { ...review.quick, revision, applied }
+        return {
+          ...s,
+          turns: {
+            ...s.turns,
+            [request]: { ...turn, review: { ...review, quick } },
+          },
+        }
+      })
+    },
     decide: (
       id: string,
       target: string | string[],
-      decision: "accepted" | "rejected" | "discarded",
+      decision: "accepted" | "rejected" | "discarded" | "undone",
     ) => {
       // Checkbox changes are tentative until Apply selected.
       const keys = Array.isArray(target) ? target : [target]
-      if (decision === "discarded" || keys.some((key) => !key.includes(":"))) {
+      if (
+        decision === "undone" ||
+        decision === "discarded" ||
+        keys.some((key) => !key.includes(":"))
+      ) {
         void call("chat_decision", {
           id: recording,
           request: id,
@@ -570,12 +648,17 @@ export function useChats(id: string, updated: number) {
       patch((s) => {
         const turn = s.turns[id]
         const review = turn?.review
-        if (!review || review.decisions.batch) return s
+        if (!review || (review.decisions.batch && decision !== "undone"))
+          return s
         let { quick, decisions } = review
-        if (decision === "discarded") {
-          if (!quick || typeof target !== "string") return s
-          // Discarding one occurrence should not freeze later automatic selections.
-          quick = discardCorrection(quick, target)
+        if (decision === "undone") {
+          decisions = { ...decisions }
+          for (const key of keys) delete decisions[key]
+        } else if (decision === "discarded") {
+          if (!quick) return s
+          const discarded = { ...quick.discarded }
+          for (const key of keys) discarded[key] = true
+          quick = { ...quick, discarded }
         } else {
           decisions = { ...decisions }
           for (const key of Array.isArray(target) ? target : [target])
@@ -603,15 +686,40 @@ export function useChats(id: string, updated: number) {
     error: list.error || history.error,
     reload: () => void client.invalidateQueries({ queryKey: key }),
     busy: !!live || !!session.starting || ask.isPending,
-    answering: live?.thread === thread,
-    other: live && live.thread !== thread ? live.thread : undefined,
+    answering:
+      (live?.thread === thread && !live.settled) || session.starting === thread,
+    other:
+      live && live.thread !== thread && !live.settled
+        ? live.thread
+        : session.starting !== thread
+          ? session.starting
+          : undefined,
     send: (args: Send) => {
       const current = client.getQueryData<Session>(sessionKey)
       if (current?.starting || current?.live) return
-      patch((s) => ({ ...s, tabs: s.tabs ?? tabs, starting: thread }))
-      ask.mutate({ ...args, source: thread, submitted: composer })
+      const request = crypto.randomUUID()
+      patch((s) => ({
+        ...s,
+        tabs: s.tabs ?? tabs,
+        starting: thread,
+        preparing: { request },
+      }))
+      ask.mutate({ ...args, request, source: thread, submitted: composer })
     },
-    stopRequest,
-    stop: () => live && stopRequest(live.id),
+    stop: () => {
+      const request =
+        live?.thread === thread && !live.settled
+          ? live.id
+          : session.starting === thread
+            ? session.preparing?.request
+            : undefined
+      if (!request) return
+      const state = client.getQueryData<Session>(sessionKey)
+      if (!state || state.live?.stopping || state.preparing?.stopping) return
+      if (state.live?.id !== request && state.preparing?.request !== request)
+        return
+      patch((s) => markStopping(s, request, true))
+      cancelRequest(request)
+    },
   }
 }

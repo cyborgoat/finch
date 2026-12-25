@@ -23,6 +23,8 @@ pub(super) enum Phase {
 }
 const INVALID: &str = "Invalid tool arguments.";
 
+pub(super) const SPELLING: &str = "check_spelling";
+
 pub(super) struct Call {
     pub id: String,
     pub name: String,
@@ -36,6 +38,8 @@ pub(super) enum ToolResult {
     Answer(String),
     FullReview(Arc<Library>),
     Spelling(Arc<Library>, targeted::Task),
+    InvalidSpelling,
+    InvalidRequired,
     Fallback,
     Finish,
 }

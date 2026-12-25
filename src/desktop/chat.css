@@ -484,6 +484,25 @@
   white-space: normal;
   font-size: 12px;
 }
+.chatTools .spellingMode {
+  min-width: 0;
+  border-color: var(--accent);
+  background: var(--tint);
+  color: var(--accent);
+  gap: 5px;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.spellingMode span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.spellingMode svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
 .chatTools .send {
   flex-shrink: 0;
   border-radius: var(--radius);
@@ -909,4 +928,51 @@
   width: 14px;
   height: 14px;
   accent-color: var(--accent);
+}
+
+.chatProgress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  font-size: 13px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.chatDots {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  flex: none;
+}
+.chatDots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chatDots i {
+    animation: chatPulse 1.2s ease-in-out infinite;
+  }
+  .chatDots i:nth-child(2) {
+    animation-delay: 0.14s;
+  }
+  .chatDots i:nth-child(3) {
+    animation-delay: 0.28s;
+  }
+}
+@keyframes chatPulse {
+  0%,
+  65%,
+  100% {
+    opacity: 0.38;
+    transform: translateY(0);
+  }
+  32% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
 }

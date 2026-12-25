@@ -146,8 +146,8 @@ export type NotesPage =
       waiting?: {
         record: string
         kind: string
-        previousStart?: number
-        previousIds: Set<string>
+        runId: string
+        previousRun?: string
       }
     }
   | {
@@ -605,7 +605,12 @@ export function Notes({
             <div className="noteCard pendingNote" role="status">
               <Feather aria-hidden />
               <span className="cardTitle">
-                {t("Writing your note…", "正在撰写笔记…")}
+                {(r.job?.status === "running"
+                  ? r.job.kind
+                  : page.mode === "notes-grid" && page.waiting?.kind) ===
+                "meeting_summary"
+                  ? t("Generating summary…", "正在生成摘要…")
+                  : t("Generating note…", "正在生成笔记…")}
               </span>
               <span className="noteSkeleton" aria-hidden>
                 <span />

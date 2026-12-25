@@ -63,7 +63,7 @@ export function ChangeReview({
   review?: Review
   assistant: Assistant
   model: string
-  decide: (target: string, status: "accepted" | "rejected") => void
+  decide: (target: string, status: "accepted" | "rejected" | "undone") => void
   citation: (code: string) => ReactNode
   resolve: (body: string) => string
 }) {
@@ -79,6 +79,7 @@ export function ChangeReview({
           source,
           c.target === "transcript" ? c : { ...c, body: resolve(c.body) },
           model,
+          () => decide(c.target, "undone"),
         )
       )
         decide(c.target, "accepted")
@@ -161,7 +162,7 @@ export function ChangeReview({
                       ? t("Accepted", "已接受")
                       : t("Rejected", "已拒绝")}
                   </small>
-                ) : correction && stale ? (
+                ) : (correction && stale) || !assistant.canApply(source, c) ? (
                   <small>
                     {t(
                       "Sources changed. Ask again to edit.",

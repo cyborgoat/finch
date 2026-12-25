@@ -35,6 +35,9 @@ impl Dispatch {
                 .get(reqwest::header::RETRY_AFTER)
                 .and_then(|s| s.to_str().ok()),
         );
+        if delay > std::time::Duration::from_secs(60) {
+            return Err("HTTP 429 · Rate limit reached. Resume generation when the gateway allows requests again.".into());
+        }
         let until = Instant::now()
             .checked_add(delay)
             .ok_or("HTTP 429 · Check rate limits or billing")?;
@@ -77,7 +80,7 @@ impl Dispatch {
                     }
                 };
                 if resume {
-                    writer.track.note_activity(stage);
+                    writer.track.activity(stage);
                 }
                 continue;
             }
@@ -88,7 +91,14 @@ impl Dispatch {
                 .map_err(err)?;
             let local = available.split(1).unwrap();
             drop(available);
+            let waiting = writer.api.slots.available_permits() == 0;
+            if waiting {
+                writer.track.activity(self.activity("waiting_model"));
+            }
             let global = writer.api.slots.acquire().await.map_err(err)?;
+            if waiting {
+                writer.track.activity(self.activity(stage));
+            }
             if writer.track.cancel.is_cancelled() {
                 return Err("Cancelled".into());
             }
@@ -158,4 +168,18 @@ impl Writer<'_> {
         }
         Ok(ordered)
     }
+}
+
+#[test]
+fn reject_excessive_retry_after_without_blocking_the_queue() {
+    let dispatch = Dispatch::new(2);
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(reqwest::header::RETRY_AFTER, "61".parse().unwrap());
+    assert!(dispatch.pause(&headers).unwrap_err().contains("429"));
+    assert_eq!(dispatch.activity("compose"), "compose");
+    assert_eq!(dispatch.limit(), 2);
+    headers.insert(reqwest::header::RETRY_AFTER, "60".parse().unwrap());
+    dispatch.pause(&headers).unwrap();
+    assert_eq!(dispatch.activity("compose"), "rate_limit");
+    assert_eq!(dispatch.limit(), 1);
 }

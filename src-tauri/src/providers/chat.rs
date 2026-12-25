@@ -235,7 +235,7 @@ pub(super) fn context_rejection(details: &str) -> bool {
         .any(|s| details.contains(s))
 }
 
-const STALLED: &str = "The model stopped responding. Retry or choose another model.";
+pub(super) const STALLED: &str = "The model stopped responding. Retry or choose another model.";
 const CLOSED: &str = "Connection closed before the reply finished.";
 const INTERRUPTED: &str = "The provider interrupted the reply.";
 pub(super) const LIMIT: &str = "Reply reached the model output limit.";
@@ -674,6 +674,24 @@ pub struct Ask {
 
 #[tauri::command]
 pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>) -> Result<()> {
+    // Install cancellation before source preparation or model discovery.
+    let key = (ask.id.clone(), ask.request.clone());
+    let token = CancellationToken::new();
+    db.interactive
+        .lock()
+        .unwrap()
+        .insert(key.clone(), token.clone());
+    let result = run_chat(db.clone(), ask, delta, token).await;
+    db.interactive.lock().unwrap().remove(&key);
+    result
+}
+
+async fn run_chat(
+    db: State<'_, Store>,
+    ask: Ask,
+    delta: Channel<ChatDelta>,
+    token: CancellationToken,
+) -> Result<()> {
     let prefs = db.settings()?;
     let active = prefs.llm.first().ok_or("Set up a language model first.")?;
     if &ask.profile != active {
@@ -718,27 +736,21 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
             && !recap
             && !agent::needs_other_sources(question));
     let evidence_scope = if direct_focus { Scope::Focus } else { scope };
-    let task = if full_spelling {
-        None
-    } else {
-        targeted::parse(question, proofread)
-    };
+    let spelling_request = proofread || agent::correction_request(question);
     let use_memory = !direct_focus
         && !explicit_focus
-        && !proofread
         && !recap
         && !new_note
-        && !full_spelling
         && timestamp.is_none()
         && mentions.is_empty()
-        && task.is_none()
+        && !spelling_request
         && !matches!(focus, Some(Focus::Draft(_)))
         && agent::use_memory(question);
     let search = !use_memory
         && matches!(evidence_scope, Scope::All | Scope::Transcript)
         && !recap
         && !full_spelling
-        && (task.is_some() || agent::needs_search(question));
+        && (spelling_request || agent::needs_search(question));
     let (record, snapshot) = db.chat_snapshot(&id, search)?;
     let stamp = revision(&record)?;
     let mentions = library::mentions(&record, scope, &mentions)?;
@@ -770,10 +782,13 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
         _ => None,
     };
     let mut api = Api::new(&db.credentials, "llm", active.clone(), None)?;
-    if use_memory {
+    if use_memory || (can_correct && spelling_request && !full_spelling) {
         api.cached_chat_limits(&db).await;
     } else {
-        api.resolve_limits(&db).await;
+        tokio::select! {
+            _ = token.cancelled() => return Err("Cancelled".into()),
+            _ = api.resolve_limits(&db) => {}
+        }
     }
     if db.settings()?.llm.first() != Some(active) {
         return Err("Active profile changed. Review the destination and try again.".into());
@@ -797,7 +812,7 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
     let prepared = if matches!(route, memory::Route::Direct) {
         // Quick spelling uses the cached variants index. Skip chunking and
         // tokenizing every transcript row for a single constrained call.
-        let quick = can_correct && !full_spelling && (proofread || task.is_some());
+        let quick = can_correct && !full_spelling && spelling_request;
         let evidence = if quick {
             json!([])
         } else if let Some(target) = &timestamp {
@@ -830,7 +845,7 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
                 proofread::Mode::Auto
             };
         }
-        if proofread && !full_spelling {
+        if proofread {
             library.metadata["spelling"] = true.into();
         }
         if new_note {
@@ -851,7 +866,9 @@ pub async fn ask_chat(db: State<'_, Store>, ask: Ask, delta: Channel<ChatDelta>)
         &[],
         question,
     )?;
-    let token = CancellationToken::new();
+    if token.is_cancelled() {
+        return Err("Cancelled".into());
+    }
     db.start_turn(
         &id,
         Active {
@@ -975,6 +992,14 @@ pub fn confirm_chat_review(db: State<Store>, token: String, approved: bool) {
 
 #[tauri::command]
 pub fn stop_chat(db: State<Store>, id: String, request: String) {
+    if let Some(token) = db
+        .interactive
+        .lock()
+        .unwrap()
+        .get(&(id.clone(), request.clone()))
+    {
+        token.cancel();
+    }
     if let Some(chat) = db
         .chats
         .lock()

@@ -287,7 +287,9 @@ pub async fn switch_data_folder(app: AppHandle, path: PathBuf, mode: SwitchMode)
         let db = app.try_state::<Store>();
         if app.state::<Recorder>().active()
             || db.as_ref().is_some_and(|db| {
-                !db.tasks.lock().unwrap().is_empty() || !db.chats.lock().unwrap().is_empty()
+                !db.tasks.lock().unwrap().is_empty()
+                    || !db.chats.lock().unwrap().is_empty()
+                    || !db.interactive.lock().unwrap().is_empty()
             })
         {
             return Err("Finish recording and active requests before switching libraries.".into());

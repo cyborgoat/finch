@@ -30,6 +30,8 @@ export type SideNote = {
   replaced: boolean
 }
 export type Job = {
+  run_id: string
+  result_note?: string | null
   kind: string
   status: "running" | "completed" | "cancelled" | "failed"
   error: string | null
@@ -45,6 +47,8 @@ export type Job = {
     | "merge"
     | "compose"
     | "compact_note"
+    | "waiting_model"
+    | "retry_speech"
     | "retry_note"
     | "rate_limit"
     | "align"
@@ -294,7 +298,7 @@ type Commands = {
     Id & {
       request: string
       keys: string[]
-      decision: "accepted" | "rejected" | "discarded"
+      decision: "accepted" | "rejected" | "discarded" | "undone"
     },
     void,
   ]
@@ -312,7 +316,8 @@ type Commands = {
   library: [void, Summary[]]
   pin_recording: [Id & { pinned: boolean }, void]
   search_library: [{ query: string }, Record<string, LibraryHit[]>]
-  suggest_title: [Id & { profile: Config }, string]
+  suggest_title: [Id & { profile: Config; request: string }, string]
+  cancel_title: [Id & { request: string }, void]
   detail: [Id, RecordingData]
   rename: [Id & { title: string }, void]
   speaker: [
@@ -335,8 +340,8 @@ type Commands = {
   waveform_peaks: [{ file: string; start: number; end: number }, number[]]
   delete_recording: [Id, void]
   save_note: [Id & { note: Note }, string]
-  edit_transcript: [Id & { edit: TranscriptEdit }, void]
-  edit_transcript_batch: [Id & { edits: TranscriptEdit[] }, void]
+  edit_transcript: [Id & { edit: TranscriptEdit }, string | null]
+  edit_transcript_batch: [Id & { edits: TranscriptEdit[] }, string | null]
   edit_side_note: [
     Id & {
       edit: {
@@ -394,9 +399,9 @@ type Commands = {
       resume?: boolean
       confirmedCorrection?: string
     },
-    void,
+    string,
   ]
-  cancel: [Id, void]
+  cancel: [Id & { runId: string }, void]
   save_config: [Connection, Settings]
   select_profile: [Id & { kind: Category }, Settings]
   delete_profile: [Id & { kind: Category }, Settings]
@@ -573,6 +578,10 @@ export function providerMessage(
     "The model cited a source it did not read.": "模型引用了未读取的来源。",
     "The model returned a quote that does not match the sources.":
       "模型返回的引文与来源不符。",
+    "The model couldn't start the spelling check. Retry or choose another model.":
+      "模型未能启动拼写检查。请重试或切换模型。",
+    "The model couldn't complete the requested lookup. Retry or choose another model.":
+      "模型未能完成查询，请重试或切换模型。",
     "The model did not call the required tool correctly.":
       "模型未能正确调用所需工具。",
     "Sources or model changed. Ask again.": "来源或模型已更改，请重新提问。",

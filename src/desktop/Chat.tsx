@@ -1,3 +1,4 @@
+import { labels } from "./labels"
 import type { Assistant } from "./Assistant"
 import { CorrectionReview } from "./CorrectionReview"
 import { ChangeReview } from "./ChangeReview"
@@ -43,7 +44,7 @@ import {
 import { Reasoning } from "@/components/ai-elements/reasoning"
 import { Message, MessageContent, MessageFooter } from "@/components/ui/message"
 import { Bubble, BubbleContent } from "@/components/ui/bubble"
-import { ChatPrompt, ToolActivity } from "./ChatPrompt"
+import { ChatPrompt, ToolActivity, ChatProgress } from "./ChatPrompt"
 import { Suggestion } from "@/components/ai-elements/prompt-input"
 import { InlineCitation } from "@/components/ai-elements/inline-citation"
 import {
@@ -165,19 +166,24 @@ function Answer({
   const t = useText()
   const [copied, setCopied] = useState(false)
   const live = turn.status === "running"
+  const current = chat.live?.id === turn.id ? chat.live : undefined
+  const working =
+    !!current && !current.stopping && !current.settled && !current.confirming
   const review = chat.review(turn.id)
   const quick = review?.quick
-  const reviewing = !!quick && live && !quick.stopped
+  const reviewing = !!quick && working && !quick.stopped
   const dismissed = !!quick && review?.decisions.batch === "rejected"
   const thinking =
-    !quick && !!turn.thinking?.trim() && live && !turn.answer.trim()
+    !quick && !!turn.thinking?.trim() && working && !turn.answer.trim()
   const incomplete = turn.status !== "complete" && !live
   const edits = quick?.edits
   const discarded = quick?.discarded
+  const applied = quick?.applied
+  const hasApplied = !!applied && Object.keys(applied).length > 0
   const batch = useMemo(() => {
-    if (edits) return remainingCorrections(edits, discarded)
+    if (edits) return remainingCorrections(edits, discarded, applied)
     if (turn.status === "complete") return correctionBatch(turn.answer)
-  }, [edits, discarded, turn.status, turn.answer])
+  }, [edits, discarded, applied, turn.status, turn.answer])
   const emptyReview = batch?.length === 0
   const editing =
     !!quick ||
@@ -187,13 +193,12 @@ function Answer({
     !batch && editing && turn.status === "complete" && proposals(turn.answer)
   const source = review?.origin.record
   const staleReview =
-    turn.stale ||
-    !!(
-      quick &&
-      source &&
-      (source.audio.file !== r.audio.file ||
-        source.transcript.correction !== r.transcript.correction)
-    )
+    quick && source
+      ? source.audio.file !== r.audio.file ||
+        (applied ? quick.revision : source.transcript.correction) !==
+          r.transcript.correction ||
+        (turn.stale && !hasApplied)
+      : turn.stale
   function answerText(body = turn.answer, source = r) {
     return mapProse(body, (text) =>
       text.replace(/\[\[([TNS])(\d+)\]\]/g, (match, kind, num) => {
@@ -273,13 +278,7 @@ function Answer({
         {!!turn.activity?.length && !dismissed && (
           <ToolActivity
             steps={turn.activity}
-            live={
-              live &&
-              !quick?.stopped &&
-              !thinking &&
-              !turn.answer &&
-              !emptyReview
-            }
+            live={working && !thinking && !turn.answer}
           />
         )}
         {turn.thinking?.trim() && (
@@ -296,19 +295,24 @@ function Answer({
           <div className="chatMarkdown">
             {dismissed ? (
               <small>{t("Discarded", "已放弃")}</small>
-            ) : emptyReview ? (
-              <small role="status">
-                {reviewing
-                  ? t("Checking for more corrections…", "正在继续检查…")
-                  : t("No corrections remaining.", "没有待处理的更正。")}
-              </small>
+            ) : emptyReview && !hasApplied ? (
+              reviewing ? null : (
+                <small role="status">
+                  {t("No corrections remaining.", "没有待处理的更正。")}
+                </small>
+              )
             ) : batch ? (
               <CorrectionReview
                 edits={batch}
                 review={review}
                 stale={staleReview}
-                stopReview={
-                  reviewing ? () => chat.stopRequest(turn.id) : undefined
+                reviewing={reviewing}
+                current={hasApplied && !staleReview ? r : undefined}
+                applied={
+                  quick
+                    ? (keys, revision, undone) =>
+                        chat.applied(turn.id, keys, revision, undone)
+                    : undefined
                 }
                 assistant={assistant}
                 seek={seek}
@@ -346,17 +350,18 @@ function Answer({
                 {turn.answer}
               </MarkdownContent>
             )}
-            {live &&
-              !quick &&
-              (editing || (!turn.activity?.length && !turn.answer)) && (
-                <small role="status">
-                  <LoaderCircle className="spin" />
-                  {editing
-                    ? t("Preparing changes…", "正在准备更改…")
-                    : t("Preparing…", "正在准备…")}
-                </small>
-              )}
           </div>
+        )}
+        {working && !thinking && (
+          <ChatProgress
+            steps={turn.activity}
+            writing={!!turn.answer && !editing}
+            editing={editing && !quick}
+            reviewing={reviewing}
+          />
+        )}
+        {current?.stopping && !current.settled && (
+          <small role="status">{t("Stopping…", "正在停止…")}</small>
         )}
         {incomplete && !review?.decisions.batch && (
           <small role="status" className={turn.error ? "danger" : ""}>
@@ -469,7 +474,10 @@ export default function Chat({
   const begin = useEffectEvent((action: ChatRequest) => {
     const row = action.row
     const segment = row === undefined ? undefined : r.transcript.segments[row]
-    if (action.proofread || action.selection) {
+    if (action.showActive) {
+      const target = chat.live?.thread ?? chat.starting
+      if (target) chat.select(target)
+    } else if (action.proofread || action.selection) {
       const intent = action.proofread
         ? { proofread: true }
         : {
@@ -552,15 +560,13 @@ export default function Chat({
         clock(r.transcript.segments[row]?.start ?? 0)
       : intent?.selection
         ? t("Selected text", "选中文本")
-        : intent?.proofread
-          ? t("Check spelling", "检查拼写")
-          : intent?.recap
-            ? t("Recap side notes", "回顾旁注")
-            : intent?.newNote
-              ? t("Draft a note", "起草笔记")
-              : intent?.note
-                ? t("Current note including draft", "当前笔记及草稿")
-                : undefined
+        : intent?.recap
+          ? t("Recap side notes", "回顾旁注")
+          : intent?.newNote
+            ? t("Draft a note", "起草笔记")
+            : intent?.note
+              ? t("Current note including draft", "当前笔记及草稿")
+              : undefined
   const scopes: Partial<Record<ChatScope, string>> = {
     all: t("All sources", "全部来源"),
   }
@@ -721,11 +727,7 @@ export default function Chat({
     const question =
       previous?.question ??
       (intent?.proofread
-        ? chat.text.trim() ||
-          t(
-            "Check the transcript for misspellings.",
-            "检查转写中的错别字和拼写错误。",
-          )
+        ? chat.text.trim() || t(...labels.checkSpelling)
         : [intent?.prompt, chat.text.trim()].filter(Boolean).join("\n"))
     if (!question.trim() || !ready || chat.busy || chat.loading || chat.error)
       return
@@ -808,7 +810,7 @@ export default function Chat({
   const canReferenceTime =
     transcript && !!r.transcript.segments.length && !timeBlocked
   const hint = intent?.proofread
-    ? t("Leave blank and send to check spelling.", "留空发送即可检查拼写。")
+    ? undefined
     : canReferenceTime && canMention
       ? t(
           "Type @ for notes or @00:14 for a moment.",
@@ -836,6 +838,10 @@ export default function Chat({
           <div className="chatEmpty">
             <LoaderCircle className="spin" />
           </div>
+        ) : !chat.turns.length && chat.preparing ? (
+          <div className="chatEmpty">
+            <ChatProgress stopping={chat.stopping} />
+          </div>
         ) : !chat.turns.length ? (
           <div className="chatEmpty">
             {intent?.proofread ? <SpellCheck /> : <MessageCircle />}
@@ -843,7 +849,7 @@ export default function Chat({
               {!ready
                 ? t("Start with a transcript or note", "先转写或添加笔记")
                 : profile && intent?.proofread
-                  ? t("Which words should I check?", "要检查哪些词？")
+                  ? t(...labels.checkSpelling)
                   : profile
                     ? t(
                         "Ask about this recording",
@@ -918,6 +924,11 @@ export default function Chat({
                       />
                     </MessageScrollerItem>
                   ))}
+                  {chat.preparing && (
+                    <MessageScrollerItem messageId="preparing" scrollAnchor>
+                      <ChatProgress stopping={chat.stopping} />
+                    </MessageScrollerItem>
+                  )}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
               <MessageScrollerButton
@@ -938,7 +949,7 @@ export default function Chat({
             (focused || r.side_notes.length > 1))) && (
           <div className="selectionPrompts">{suggestions}</div>
         )}
-        {(ready || focused) && intent && (
+        {(ready || focused) && intent && !intent.proofread && (
           <div className="contextBar">
             {intent.timestamp && intent.segment && row !== undefined ? (
               <button
@@ -956,11 +967,10 @@ export default function Chat({
             ) : (
               <div>
                 <strong>{contextLabel} </strong>
-                {!intent.proofread &&
-                  (intent.selection ||
-                    intent.prompt ||
-                    target?.title ||
-                    r.transcript.segments[row ?? -1]?.text)}
+                {intent.selection ||
+                  intent.prompt ||
+                  target?.title ||
+                  r.transcript.segments[row ?? -1]?.text}
               </div>
             )}
             <Icon
@@ -997,7 +1007,7 @@ export default function Chat({
             }
             placeholder={
               intent?.proofread
-                ? t("e.g. The product is called MAAP", "例如，产品名是 MAAP")
+                ? t("Add instructions (optional)…", "补充要求（可选）…")
                 : intent?.selection || intent?.timestamp
                   ? t("Ask about this selection…", "针对选中的内容提问…")
                   : intent?.note
@@ -1034,6 +1044,22 @@ export default function Chat({
               )
             }
           >
+            {intent?.proofread && (
+              <button
+                type="button"
+                className="spellingMode"
+                aria-pressed="true"
+                title={t("Turn off spelling check", "取消拼写检查")}
+                onClick={() => {
+                  chat.edit({ intent: undefined })
+                  input.current?.focus()
+                }}
+              >
+                <SpellCheck aria-hidden="true" />
+                <span>{t(...labels.checkSpelling)}</span>
+                <X aria-hidden="true" />
+              </button>
+            )}
             {!intent && (ready || focused) && (
               <Menu label={t("Chat actions", "对话操作")} icon={<Plus />}>
                 {transcript && !chat.mentions.length && (
@@ -1043,7 +1069,7 @@ export default function Chat({
                     onClick={() => attach({ proofread: true })}
                   >
                     <SpellCheck />
-                    {t("Check spelling", "检查拼写")}
+                    {t(...labels.checkSpelling)}
                   </button>
                 )}
                 {focused && (
@@ -1123,6 +1149,7 @@ export default function Chat({
                 type="button"
                 className="primary send"
                 aria-label={t("Stop reply", "停止回答")}
+                disabled={chat.stopping}
                 onClick={chat.stop}
               >
                 <Square fill="currentColor" />
@@ -1140,7 +1167,11 @@ export default function Chat({
                   chat.loading ||
                   !!chat.error
                 }
-                aria-label={t("Send", "发送")}
+                aria-label={
+                  intent?.proofread
+                    ? t("Start spelling check", "开始检查拼写")
+                    : t("Send", "发送")
+                }
               >
                 <ArrowUp />
               </button>

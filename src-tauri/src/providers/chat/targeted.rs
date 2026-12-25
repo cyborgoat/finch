@@ -20,12 +20,12 @@ fn condition_at(s: &str) -> Option<usize> {
     let lower = s.to_ascii_lowercase();
     [
         " only ",
+        " for ",
         " when ",
         " if ",
         " except ",
         " unless ",
         " where ",
-        " for ",
         " but ",
         ",",
         "，",
@@ -54,9 +54,28 @@ fn unambiguous(text: &str) -> bool {
             || (text.trim().starts_with(['"', '“', '「'])
                 && text.trim().ends_with(['"', '”', '」'])))
 }
-pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
-    let mut raw = question.trim().trim_end_matches(['.', '。', '!', '！']);
-    for prefix in ["can you ", "could you ", "please ", "请", "帮我"] {
+// The button authorizes direct execution. For typed requests this assessment
+// only controls tool availability and recovery. The model makes the call.
+#[derive(PartialEq, Eq, Debug, Clone, Copy)]
+pub(super) enum Intent {
+    Excluded,
+    Available,
+    Requested,
+}
+
+fn instruction(question: &str) -> &str {
+    let mut raw = question
+        .trim()
+        .trim_end_matches(['.', '。', '!', '！', '?', '？'])
+        .trim_end();
+    for prefix in [
+        "can you ",
+        "could you ",
+        "would you ",
+        "please ",
+        "请",
+        "帮我",
+    ] {
         if raw
             .get(..prefix.len())
             .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
@@ -64,6 +83,95 @@ pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
             raw = raw[prefix.len()..].trim_start();
         }
     }
+    raw
+}
+
+pub(super) fn intent(question: &str) -> Intent {
+    let lower = question.to_lowercase();
+    let q = instruction(&lower);
+    let starts = |terms: &[&str]| terms.iter().any(|s| q.starts_with(s));
+    let has = |terms: &[&str]| terms.iter().any(|s| q.contains(s));
+    let first = q.split_whitespace().next().unwrap_or("");
+    let mentions_note = q
+        .split(|c: char| !c.is_alphabetic())
+        .any(|w| matches!(w, "note" | "notes" | "recap"))
+        || has(&["笔记", "旁注", "纪要"]);
+    let factual = matches!(
+        first,
+        "what" | "who" | "when" | "where" | "why" | "how" | "explain"
+    ) || starts(&["did we ", "did they ", "is it spelled ", "is that spelled "])
+        || starts(&["为什么", "他们说", "谁说"])
+        || has(&[
+            "怎么读",
+            "怎么写",
+            "怎么拼",
+            "是什么意思",
+            "说了什么",
+            "几点了",
+        ]);
+    let negative = starts(&["don't ", "do not ", "不要", "不用"]);
+    if mentions_note || factual || negative {
+        return Intent::Excluded;
+    }
+    let spelling = has(&[
+        "spell check",
+        "spellcheck",
+        "spell-check",
+        "spelling",
+        "typo",
+        "misheard",
+        "misspell",
+        "proofread",
+    ]) || has(&["错别字", "拼写", "误写", "校对"]);
+    let lookup =
+        matches!(first, "check" | "find" | "search") || starts(&["look up ", "查找", "检查"]);
+    if lookup && !spelling {
+        return Intent::Excluded;
+    }
+    let action = lookup
+        || matches!(
+            first,
+            "fix" | "correct" | "review" | "scan" | "run" | "proofread"
+        )
+        || starts(&[
+            "spell check",
+            "spell-check",
+            "spellcheck",
+            "do a ",
+            "look for ",
+            "i want ",
+            "i'd like ",
+            "i’d like ",
+        ])
+        || starts(&[
+            "校对",
+            "给我",
+            "麻烦",
+            "能不能",
+            "更正",
+            "纠正",
+            "修正",
+            "找出",
+            "看看",
+        ]);
+    if (action && spelling)
+        || parse(question, false).is_some()
+        || starts(&[
+            "correct the transcript",
+            "correct this transcript",
+            "更正转写",
+            "纠正转写",
+        ])
+        || (!lower.contains(['?', '？']) && has(&["name is actually ", "is actually called "]))
+    {
+        Intent::Requested
+    } else {
+        Intent::Available
+    }
+}
+
+pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
+    let mut raw = instruction(question);
     let mut lower = raw.to_ascii_lowercase();
     for suffix in [
         " in the transcript",
@@ -77,17 +185,18 @@ pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
             break;
         }
     }
-    if !shortcut
-        && (lower.contains(['?', '？'])
-            || ["note ", " notes", "recap", "笔记", "旁注", "纪要"]
-                .iter()
-                .any(|k| lower.contains(k)))
-    {
-        return None;
-    }
     if matches!(
         lower.as_str(),
         "check spelling"
+            | "spell check"
+            | "spellcheck"
+            | "spell-check"
+            | "proofread"
+            | "spellcheck this transcript"
+            | "spell check this transcript"
+            | "check for spelling mistakes"
+            | "校对"
+            | "校对一下这段转写"
             | "check the transcript for misspellings"
             | "check for typos"
             | "check the transcript for typos"
@@ -106,6 +215,15 @@ pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
     for prefix in [
         "the product is called ",
         "the correct spelling is ",
+        "it's spelled ",
+        "it’s spelled ",
+        "it is spelled ",
+        "it's spelt ",
+        "it’s spelt ",
+        "应该拼作",
+        "正确拼法是",
+        "应该写作",
+        "应该写成",
         "the name is ",
         "the company is called ",
         "这个产品叫",
@@ -115,7 +233,7 @@ pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
         "正确拼写是",
         "产品名称是",
     ] {
-        if lower.starts_with(prefix) {
+        if lower.starts_with(prefix) && !question.trim_end().ends_with(['?', '？']) {
             let value = &raw[prefix.len()..];
             if let Some(at) = condition_at(value) {
                 let preferred = term(&value[..at]);
@@ -211,11 +329,39 @@ pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
 
 // Accept only verbatim spellings from the instruction. A model may not invent a target.
 pub(super) fn arguments(question: &str, args: &Value) -> Option<Task> {
-    if args == &json!({}) && condition_at(question).is_none() {
-        return Some(Task::Check);
+    if args == &json!({}) {
+        if matches!(parse(question, false), Some(Task::Check)) {
+            return Some(Task::Check);
+        }
+        // "Check for typos" has no restriction. Keep "for" as a condition
+        // when parsing substitutions or a second qualifier.
+        let lower = question.to_ascii_lowercase();
+        let mut check = lower.as_str();
+        if let Some((prefix, object)) = lower.split_once(" for ") {
+            let object = object.trim_start();
+            let noun = object.strip_prefix("any ").unwrap_or(object);
+            if ["typos", "spelling", "misspellings"]
+                .iter()
+                .any(|s| noun.starts_with(s))
+                && condition_at(prefix).is_none()
+            {
+                check = object;
+            }
+        }
+        return condition_at(check).is_none().then_some(Task::Check);
+    }
+    if args
+        .as_object()?
+        .keys()
+        .any(|k| !matches!(k.as_str(), "preferred" | "before"))
+    {
+        return None;
     }
     let preferred = args["preferred"].as_str()?;
-    let before = args["before"].as_str().unwrap_or("");
+    let before = match args.get("before") {
+        Some(value) => value.as_str().filter(|s| !s.is_empty())?,
+        None => "",
+    };
     if !valid(preferred)
         || !question.contains(preferred)
         || !question.contains(before)
@@ -352,7 +498,13 @@ async fn classify(
         }
         api.decode_completion(res).await.map(Response::Answer)
     };
-    (page, retry, send.await)
+    (
+        page,
+        retry,
+        tokio::time::timeout(progress::IDLE, send)
+            .await
+            .unwrap_or_else(|_| Err(STALLED.into())),
+    )
 }
 
 // The futures stay owned by this turn. Dropping it on Stop cancels every
@@ -423,8 +575,9 @@ pub(super) async fn review_matches(
             json!(question)
         );
         let args = if let Some(api) = api {
-            api.complete(&prompt)
+            tokio::time::timeout(progress::IDLE, api.complete_limited(&prompt, Some(512)))
                 .await
+                .map_err(|_| STALLED)?
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
         } else {

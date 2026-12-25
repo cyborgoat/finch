@@ -22,16 +22,16 @@ In **Settings → General → Transcript language**, choose **Auto-detect** (def
 
 ## Find a recording
 
-The library shows a preview, duration, note count and processing status. Filter to recordings with transcripts, recordings with notes or jobs in progress. Open **More actions → Pin recording** to keep a recording at the top.
+The library shows a preview, duration, note count and processing status. Filter to recordings with transcripts, recordings with notes or jobs in progress. **Processing** includes active chats. Select the spinner beside another recording to return to its active conversation. Open **More actions → Pin recording** to keep a recording at the top.
 
 **Search library** searches titles, transcripts, saved notes and side notes locally. Each recording can show a matching excerpt for each type of content. Select an excerpt to open the match. Timed matches show their timestamp.
 
-For a transcribed recording, open **More actions → Rename → Suggest title with AI** to send transcript excerpts to the active language model. Review or edit the suggestion, then choose **Save** to rename the recording.
+For a transcribed recording, open **More actions → Rename → Suggest title with AI** to send transcript excerpts to the active language model. Closing the dialog cancels a pending suggestion. Review or edit the suggestion, then choose **Save** to rename the recording.
 
 ## Review a meeting
 
 1. Select a recording. Hover or drag over the waveform to preview a time. Release to seek without changing the playback state. Click the clock and enter `MM:SS` or `HH:MM:SS` to jump directly. Zoom with **+** and **−**, scroll horizontally or drag the bar beneath the waveform to pan, and choose **Fit** for the full recording. Finch remembers playback position and speed on this device. To trim, open the scissors, seek to each boundary and choose **Set start here** and **Set end here**. Use **Preview selection** before saving. **Save a copy** keeps both recordings. **Replace original** clears the transcript and processing caches but keeps notes that may refer to the old audio.
-2. Choose **Transcribe**. Finch automatically identifies speakers locally when **Settings → Speakers → Separate speakers on this device** is on. Fast mode can show text before speaker labels arrive. Select a running recording for progress and cancellation. See [processing modes and retries](long-audio.md).
+2. Choose **Transcribe**. Finch automatically identifies speakers locally when **Settings → Speakers → Separate speakers on this device** is on. Fast mode can show text before speaker labels arrive. Select a running recording for progress. Finch asks before cancelling and discarding unfinished work. See [processing modes and retries](long-audio.md).
 3. Consecutive segments from one speaker share a heading. A pause of five seconds or more starts a new paragraph. Play beside the timestamp stops at the end of the turn. Choose **⋯ → Play continuously from here** for uninterrupted playback. Select the segment count to listen to individual segments. Scrolling pauses automatic following. Seeking keeps your search and filters in place. **Follow playback** returns to the full transcript.
 4. Use the speaker chips to filter. Select a name beside a timestamp and choose or type a name. By default this updates every segment attributed to that detected speaker in the recording, including segments outside the current filter. For a one-off correction, choose **This turn** or expand a turn and choose **This segment**. Unlabeled segments and turns containing multiple detected voices default to a local correction. Use **Speakers** to rename every instance of a displayed name, even if several detected voices share it. **Undo** is available for ten seconds. These changes leave your [voice profile](voiceprint-profiles.md) unchanged. Individual assignments apply to the current transcript and may be replaced when you transcribe again.
 5. Select the magnifying glass in **Transcript** to find text within the visible turns. Use **Enter** and **Shift+Enter** to move between matches and **Escape** to close. The waveform marks matching segments. Search is literal by default. Turn on **Include variants** to add similar spellings and sounds in spoken text. A dashed underline and a separate count identify similar matches. Side notes always use literal matching. Finding a match leaves playback alone. Expand a merged turn to play the segment containing the match.
@@ -52,7 +52,9 @@ For example, type “At @00:14, the term map is actually called MAAP.” Finch s
 
 To fix a recurring name without sending anything to a model, select the name and choose **Find variants**. Enter the preferred spelling. Finch searches the saved transcript for similar spellings, sounds and spacing, including English names and Mandarin homophones. Turn on **Include weaker matches** to widen the search. You can also choose **Find other occurrences** after saving a short manual substitution.
 
-In Chat, try “The product is called MAAP” or “Replace Finhc with Finch.” For a spelling check without a specific name, choose **Check spelling** on the transcript or **+ → Check spelling** in Chat and send an empty prompt.
+In Chat, ask “Can you check for typos?” or “请帮我校对一下这段转写”. To correct a specific name, try “It’s spelled Acme” or “Replace Finhc with Finch.”
+
+You can also choose **Check spelling** in the transcript toolbar or **+ → Check spelling** in Chat. The highlighted button shows that spelling mode is active. Add optional instructions or leave the input empty, then press **Enter** or **Send**. Select **×** to return to ordinary Chat.
 
 - Finch immediately selects clear typos such as “recieve → receive” for review. Longer repeated phrases at segment boundaries appear unchecked so you can listen before removing them.
 - Chat requires a language model. Finch checks short excerpts around ambiguous matches, including names, vocabulary entries and Mandarin homophones. Only confirmed corrections appear in a general spelling check. Uncertain matches stay hidden even if AI review stops or fails. For a broader search, select a term and choose **Find variants**.
@@ -61,7 +63,7 @@ In Chat, try “The product is called MAAP” or “Replace Finhc with Finch.”
 
 Click a timestamp to listen, then select a whole group or individual occurrences. For example, keep “open the map” unchanged when correcting the product name. During a check, **Discard** removes just that occurrence. The check continues even if the list is empty. **Stop** ends the check and keeps the remaining suggestions available in this session.
 
-Choose **Stop and apply selected** to finish early and apply your selection. Once the check ends, use **Apply selected** or **Discard all**. Only applying corrections changes the transcript. One **Undo** reverses the entire selection.
+Choose **Apply selected** at any time. Finch applies those corrections immediately and continues checking. You can apply later suggestions separately. **Undo** reverses the most recent selection. Once the check ends, **Discard all** clears the remaining suggestions. Use **Stop** in the Chat composer to end a running check.
 
 After accepting a correction, choose **Remember this spelling** beside a corrected term to save the preferred spelling and the misheard form in this library. For a timestamped edit, this option appears for short replacements. Saving a term is optional and independent of transcript Undo.
 
@@ -119,7 +121,7 @@ Finch automatically splits or shortens material during review, consolidation and
 
 If final writing keeps reaching a limit, Finch saves an editable **Condensed summary** assembled locally. Choose **Refine summary** to create a separate note from the saved findings using the active language model. The original and your edits stay intact. Refinement uses the original findings, so edits to the summary do not change the material sent for refinement.
 
-Choose **Cancel** to discard progress and keep your saved notes. If generation fails or Finch closes unexpectedly during review, select **Resume generation**. Finch checks for matching saved steps even after restarting. See [long recordings and recovery](long-audio.md).
+Choose **Cancel**, then **Cancel and discard** to discard generation progress and keep your saved notes. **Keep processing** leaves the job running. If generation fails or Finch closes unexpectedly during review, select **Resume generation**. Finch checks for matching saved steps even after restarting. See [long recordings and recovery](long-audio.md).
 
 If a provider error interrupts writing after a multi-batch review, Finch saves the findings as a **Recovery draft** in Notes. While that job is the latest one for the recording, choose **Retry final summary** or **Retry final note** to continue from the saved findings. The draft stays in Notes. If you change the draft text, transcript, template or model settings, generate a new note instead.
 
@@ -163,6 +165,8 @@ Search can miss related passages that use different words. Complete reviews and 
 
 During a full review, Finch can retry one empty batch or an empty final answer once. This can add one billable request per question. Finch can split a batch that exceeds a provider’s context limit and retry a rate-limited batch once. It never restarts a cancelled request or replays a partially streamed answer.
 
+For exact counts, quotes and speaker statistics, Finch asks the model to select the relevant tool. If the call is missing or invalid, Finch tries once more with a structured request. If the model still fails to select the tool, Finch reports the limitation.
+
 If the model stops responding or keeps repeating itself, Finch ends the request so you can retry or switch models.
 
 When the model sends visible reasoning, **Thinking** opens as it streams and folds when the answer starts. Select it to review the text later. Finch saves it locally with the chat and excludes it from follow-up requests, copied answers and note drafts. Models that only return an answer skip this section.
@@ -196,7 +200,7 @@ A model may return plain text such as `[[T1],[T2],[T3]]`. Each `T` number refers
 - Select **+** to start a separate chat. Each tab keeps its own unsent text, note mentions, attachments and source choice. Finch saves the conversation locally when you send your first question. Double-click its tab to rename it.
 - Drag tabs to reorder them. Each recording remembers its open saved tabs and active conversation across restarts. Unsent drafts stay in memory while Finch runs. A dot marks a draft.
 - Select **×** to close a tab. **History** lists this recording’s saved conversations by recent activity. Search by title and select a result to reopen it. A checkmark identifies open tabs.
-- You can switch tabs while a reply streams. Follow the progress indicator back to that conversation to stop it. Only one reply can run at a time per recording.
+- The message list shows the current step while Finch works. You can switch tabs while a reply streams. Follow the progress indicator back to that conversation to stop it. Only one reply can run at a time per recording.
 - Use **⋯ → Delete chat** to permanently remove a conversation and its messages. Deletion cannot recall information already sent to a provider.
 
 ## Keyboard shortcuts

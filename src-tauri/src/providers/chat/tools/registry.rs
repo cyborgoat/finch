@@ -19,10 +19,15 @@ pub(in crate::providers::chat) struct Menu {
 impl Menu {
     pub(super) fn new(ctx: &ToolContext, phase: Phase, searched: bool, empty: bool) -> Self {
         let required = ctx.required.filter(|_| phase == Phase::Start);
-        let forced = phase == Phase::Start && (required.is_some() || (empty && ctx.source_request));
+        let forced = phase == Phase::Start
+            && !ctx.wants_spelling
+            && (required.is_some() || (empty && ctx.source_request));
         let entries = TOOLS
             .iter()
             .filter(|tool| {
+                if ctx.wants_spelling {
+                    return phase == Phase::Start && matches!(tool.policy, ToolPolicy::Spelling(_));
+                }
                 if required.is_some_and(|name| tool.name != name) {
                     return false;
                 }
@@ -121,6 +126,52 @@ mod tests {
             args,
         }
     }
+    #[test]
+    fn spelling_availability_tracks_the_request_and_source_scope() {
+        let meta = json!({"scope":"all"});
+        for q in [
+            "spell check",
+            "spellcheck this transcript",
+            "Can you proofread this?",
+            "Can you check for typos?",
+            "It’s spelled Acme",
+            "请帮我校对一下这段转写",
+            "检查错别字",
+            "应该写成飞书",
+            "Spell check the entire recording",
+        ] {
+            let ctx = ToolContext::new(q, &[], &meta, true);
+            let menu = Menu::new(&ctx, Phase::Start, false, true);
+            assert!(ctx.wants_spelling && !ctx.spelling && !menu.forced, "{q}");
+            assert_eq!(menu.specs().len(), 1);
+            assert_eq!(menu.specs()[0]["name"], SPELLING);
+            assert!(menu
+                .resolve(&[call(SPELLING, json!({"unexpected":""}))])
+                .is_none());
+        }
+        for q in [
+            "What did they say about spelling?",
+            "Check the transcript for the price",
+            "How do you spell Acme?",
+            "Proofread my note",
+            "Why did you suggest that change?",
+            "帮我校对笔记",
+            "这个词怎么拼？",
+            "Don't check spelling",
+        ] {
+            let ctx = ToolContext::new(q, &[], &meta, true);
+            assert!(!ctx.can_correct, "{q}");
+        }
+        let ctx = ToolContext::new("That name needs fixing", &[], &meta, true);
+        assert!(!ctx.wants_spelling && ctx.can_correct);
+        for (allow, scope) in [(false, "transcript"), (true, "notes")] {
+            let ctx = ToolContext::new("spell check", &[], &json!({"scope":scope}), allow);
+            assert!(Menu::new(&ctx, Phase::Start, false, true)
+                .resolve(&[call(SPELLING, json!({}))])
+                .is_none());
+        }
+    }
+
     #[test]
     fn unique_names_and_scoped_capabilities() {
         let names: std::collections::HashSet<_> = TOOLS.iter().map(|t| t.name).collect();

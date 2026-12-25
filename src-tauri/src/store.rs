@@ -119,6 +119,10 @@ pub struct NoteRecovery {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Job {
+    #[serde(default)]
+    pub run_id: String,
+    #[serde(default)]
+    pub result_note: Option<String>,
     pub kind: String,
     pub status: String,
     pub progress: u32,
@@ -327,7 +331,8 @@ pub struct Store {
     pub credentials: crate::profiles::Credentials,
     pub review_confirmations: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
     pub chats: Mutex<HashMap<String, chat::Active>>,
-    pub tasks: Mutex<HashMap<String, CancellationToken>>,
+    pub tasks: Mutex<HashMap<String, (String, CancellationToken)>>,
+    pub interactive: Mutex<HashMap<(String, String), CancellationToken>>,
 }
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
@@ -387,6 +392,7 @@ impl Store {
             speaker_undo: Mutex::default(),
             _library_lock: library_lock,
             tasks: Mutex::default(),
+            interactive: Mutex::default(),
         })
     }
     // Copy only committed library data. SQLite backup includes uncheckpointed
@@ -826,6 +832,8 @@ mod tests {
             side_notes: vec![],
             notes: vec![],
             job: Some(Job {
+                run_id: uid(),
+                result_note: None,
                 recovery: None,
                 kind: "speech".into(),
                 status: "running".into(),

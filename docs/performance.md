@@ -72,3 +72,18 @@ Timing starts at local source preparation and ends when the answer completes. Th
 On the same six-passage recording, “Hi” used one OpenAI-compatible mock request both before and after the change. Estimated input fell from 2,070 to 44 tokens with the same 21-token mock response. The greeting bypasses digest lookup, history, source tools and model discovery. The separate conversation fixture checks that a capability question can finish in one model request with no source lookup or review confirmation on both supported protocols.
 
 In the loopback “Compare pricing?” fixture the native OpenAI and Anthropic paths each use two requests, down from three with the separate planner. The first requests a search and the next answers from the matching passage. No unrelated transcript or notes appear in either request. A mock gateway that explicitly rejects native tools uses three requests including the rejection and structured fallback.
+
+### Spelling tool selection
+
+The 30-minute bilingual fixture in `spelling_button_skips_selection_and_typed_check_uses_model` has 600 segments and 30 unambiguous dictionary corrections. Both paths returned all 30 suggestions. One local run with a fresh index per path and an OpenAI-compatible loopback mock gave these results.
+
+| Entry point | Requests | Estimated input / output tokens | First suggestion / completion |
+| --- | ---: | ---: | ---: |
+| Typed “Check spelling” | 1 | 248 / 38 | 13.51 / 13.85 ms |
+| Check spelling button | 0 | 0 / 0 | 11.27 / 11.58 ms |
+
+Timing starts with the prepared library and excludes real model latency and UI rendering. Ambiguous corrections require additional model review on both paths.
+
+A repeat run of the same fixture after the progress and retry changes used one request for typed spelling (248 / 38 estimated tokens, 13.46 / 13.80 ms) and zero requests for the button (11.38 / 11.71 ms). These timings measure local overhead with a mock provider.
+
+In the required lookup test, the mock first replies with prose to a required count, speaker or quote lookup. Recovery takes three model requests in total (initial selection, structured retry and answer) and one local lookup. If both selections fail, Finch stops after two requests without reading the recording.

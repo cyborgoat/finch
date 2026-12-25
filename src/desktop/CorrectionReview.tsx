@@ -4,9 +4,10 @@ import { useVirtualizer } from "@tanstack/react-virtual"
 import { RememberSpelling } from "./Vocabulary"
 import type { Review } from "./chatSession"
 import type { Assistant } from "./Assistant"
-import { clock, report, useText } from "./api"
+import { clock, report, useText, type RecordingData } from "./api"
 import {
   correctionBodies,
+  projectCorrections,
   correctionChecked,
   occurrence,
   originalText,
@@ -77,16 +78,27 @@ export function CorrectionReview({
   seek,
   decide,
   discard,
-  stopReview,
+  reviewing = false,
+  current,
+  applied,
 }: {
   edits: Correction[]
-  stopReview?: () => void
+  reviewing?: boolean
+  current?: RecordingData
+  applied?: (
+    keys: string[],
+    revision: string | undefined,
+    undone: boolean,
+  ) => void
   review?: Review
   stale: boolean
   assistant: Pick<Assistant, "correcting" | "applyCorrections" | "reveal">
   seek: (seconds: number) => void
-  decide: (keys: string | string[], status: "accepted" | "rejected") => void
-  discard?: (key: string) => void
+  decide: (
+    keys: string | string[],
+    status: "accepted" | "rejected" | "undone",
+  ) => void
+  discard?: (key: string | string[]) => void
 }) {
   const t = useText()
   const sources = {
@@ -101,9 +113,25 @@ export function CorrectionReview({
     ai: t("AI reviewed", "AI 已核对"),
   }
   const [pending, setPending] = useState(false)
-  const record = review?.origin.record
+  const record = current ?? review?.origin.record
+  const quick = review?.quick
+  const positions = useMemo(
+    () => (quick?.applied ? projectCorrections(quick) : undefined),
+    [quick],
+  )
+  const accepted = useMemo(() => {
+    const groups = new Map<string, Correction>()
+    let count = 0
+    for (const edit of quick?.edits ?? []) {
+      if (!quick?.applied?.[occurrence(edit)]) continue
+      count++
+      groups.set(JSON.stringify([edit.before, edit.after]), edit)
+    }
+    return { count, groups }
+  }, [quick])
+  const invalid = quick?.applied && !positions
   const status = review?.decisions.batch
-  const locked = pending || stale || !!status || !record
+  const locked = pending || stale || invalid || !!status || !record
   const rows = useMemo(() => {
     const groups = new Map<string, Correction[]>()
     for (const e of edits) {
@@ -132,7 +160,7 @@ export function CorrectionReview({
     const local = e.source && sources[e.source]
     if (e.certain || e.source === "repeat") return local
     const status =
-      stopReview && !verdict
+      reviewing && !verdict
         ? t("Reviewing…", "AI 核对中…")
         : t("Check in context", "请核对上下文")
     return [local, status].filter(Boolean).join(" · ")
@@ -140,16 +168,31 @@ export function CorrectionReview({
   const selected = edits.filter(checked)
   async function apply() {
     if (locked || !record || !selected.length) return
-    const bodies = correctionBodies(record, selected)
+    const keys = selected.map(occurrence)
+    const bodies = correctionBodies(
+      record,
+      selected.map((e) => positions?.get(occurrence(e)) ?? e),
+    )
     if (!bodies)
       return report(
         t("The transcript changed. Ask again.", "转写已更改，请重新提问。"),
       )
     setPending(true)
-    stopReview?.()
     try {
-      if (await assistant.applyCorrections(record, bodies))
-        decide(["batch", ...selected.map(occurrence)], "accepted")
+      const batch = ["batch", ...keys]
+      if (
+        (await assistant.applyCorrections(
+          record,
+          bodies,
+          (revision, undone) => {
+            if (applied) applied(keys, revision, undone)
+            else if (undone && review && !status && !discard)
+              decide(batch, "undone")
+          },
+        )) &&
+        !applied
+      )
+        decide(batch, "accepted")
     } catch (e) {
       report(e)
     } finally {
@@ -195,7 +238,10 @@ export function CorrectionReview({
                 {clock(segment.start)}
               </button>
             )}
-            {excerpt(originalText(record, e.id) ?? "", e)}
+            {excerpt(
+              originalText(record, e.id) ?? "",
+              positions?.get(occurrence(e)) ?? e,
+            )}
             <small>
               {confidence(e)}
               {discard && !locked && (
@@ -243,50 +289,71 @@ export function CorrectionReview({
   return (
     <section className="proposal correctionReview">
       <strong>
-        {t("Transcript corrections", "转写更正")} · {edits.length}
+        {t("Transcript corrections", "转写更正")}
+        {edits.length > 0 && " · " + edits.length}
       </strong>
+      {accepted.count > 0 && (
+        <details>
+          <summary>
+            {t("Applied", "已应用")} · {accepted.count}
+          </summary>
+          {[...accepted.groups].map(([key, e]) => (
+            <div key={key} className="correctionGroup">
+              {e.before} → {e.after}
+              {e.source !== "repeat" && (
+                <RememberSpelling before={e.before} after={e.after} />
+              )}
+            </div>
+          ))}
+        </details>
+      )}
       {edits.length > 100 ? (
         <ReviewList rows={rows} render={render} />
       ) : (
         <div className="correctionGroups">{rows.map(render)}</div>
       )}
-      <footer>
-        {status ? (
-          <small>
-            {status === "accepted"
-              ? t("Applied", "已应用") + " · " + selected.length
-              : t("Discarded", "已放弃")}
-          </small>
-        ) : !record || stale ? (
-          <small>
-            {t(
-              "Preview only. Ask again to edit.",
-              "仅供预览。请重新提问以更改转写。",
-            )}
-          </small>
-        ) : (
-          <>
-            {!stopReview && (!discard || edits.length > 1) && (
+      {!!edits.length && (
+        <footer>
+          {status ? (
+            <small>
+              {status === "accepted"
+                ? t("Applied", "已应用") + " · " + selected.length
+                : t("Discarded", "已放弃")}
+            </small>
+          ) : !record || stale || invalid ? (
+            <small>
+              {t(
+                "Preview only. Ask again to edit.",
+                "仅供预览。请重新提问以更改转写。",
+              )}
+            </small>
+          ) : (
+            <>
+              {!reviewing && (!discard || edits.length > 1) && (
+                <button
+                  disabled={pending}
+                  onClick={() =>
+                    discard
+                      ? discard(edits.map(occurrence))
+                      : decide("batch", "rejected")
+                  }
+                >
+                  {discard
+                    ? t("Discard all", "全部放弃")
+                    : t("Discard", "放弃")}
+                </button>
+              )}
               <button
-                disabled={pending}
-                onClick={() => decide("batch", "rejected")}
+                className="primary"
+                disabled={pending || assistant.correcting || !selected.length}
+                onClick={() => void apply()}
               >
-                {discard ? t("Discard all", "全部放弃") : t("Discard", "放弃")}
+                {t("Apply selected", "应用所选更正")} ({selected.length})
               </button>
-            )}
-            <button
-              className="primary"
-              disabled={pending || assistant.correcting || !selected.length}
-              onClick={() => void apply()}
-            >
-              {stopReview
-                ? t("Stop and apply selected", "停止并应用所选更正")
-                : t("Apply selected", "应用所选更正")}{" "}
-              ({selected.length})
-            </button>
-          </>
-        )}
-      </footer>
+            </>
+          )}
+        </footer>
+      )}
     </section>
   )
 }

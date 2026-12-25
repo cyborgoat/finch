@@ -296,17 +296,15 @@ export function ToolActivity({
   live: boolean
 }) {
   const t = useText()
-  if (live && steps.some((step) => step.action === "deep")) {
-    return (
-      <small role="status">
-        {t(
-          "Checking the full sources. This may take a while.",
-          "正在查看完整来源，可能需要一些时间。",
-        )}
-      </small>
-    )
-  }
   const labels: Record<string, string> = {
+    read_passage: t("Read passage", "已读取片段"),
+    read_timeline: t("Checked timeline", "已查看时间线"),
+    read_notes: t("Read notes", "已读取笔记"),
+    find_speaker: t("Found speaker turns", "已查找发言片段"),
+    speaker_statistics: t("Checked speaking time", "已核对发言时长"),
+    count_occurrences: t("Counted occurrences", "已统计次数"),
+    find_quotes: t("Looked up quotes", "已查找原话"),
+    recall_conversation: t("Checked earlier messages", "已查看先前消息"),
     followup: t("Rechecked earlier sources", "已重新核对先前来源"),
     select: t("Choosing sources…", "选择来源中…"),
     retry_answer: t("Retrying empty answer…", "回答为空，正在重试…"),
@@ -348,6 +346,10 @@ export function ToolActivity({
       s !== current &&
       ![
         "answer",
+        "propose_changes",
+        "retry_tool",
+        "waiting_model",
+        "retry_answer",
         "select",
         "local_review",
         "deep",
@@ -358,20 +360,87 @@ export function ToolActivity({
       ].includes(s.action),
   )
   if (!reads.length && !steps.some((s) => s.action === "local_review"))
-    return current ? <small role="status">{label(current)}</small> : null
+    return null
   return (
     <details className="toolActivity">
       <summary>
-        {!live &&
-          steps.some((s) => s.action === "local_review") &&
+        {steps.some((s) => s.action === "local_review") &&
           labels.local_review + " "}
-        {live
-          ? label(steps[steps.length - 1])
-          : t("Source activity", "来源记录")}
+        {t("Source activity", "来源记录")}
       </summary>
       {reads.map((step, i) => (
         <div key={i}>{label(step)}</div>
       ))}
     </details>
+  )
+}
+
+export function ChatProgress({
+  steps,
+  writing,
+  editing,
+  reviewing,
+  stopping,
+}: {
+  steps?: Activity[]
+  writing?: boolean
+  editing?: boolean
+  reviewing?: boolean
+  stopping?: boolean
+}) {
+  const t = useText()
+  if (stopping)
+    return <small role="status">{t("Stopping…", "正在停止…")}</small>
+  const step = steps?.at(-1)
+  const action = step?.action ?? ""
+  const labels: Record<string, string> = {
+    select: t("Choosing sources", "正在选择来源"),
+    search_recording: t("Searching recording", "正在搜索录音"),
+    read_focus: t("Reading selection", "正在阅读选中内容"),
+    read_passage: t("Reading passages", "正在阅读片段"),
+    read_timeline: t("Checking timeline", "正在查看时间线"),
+    read_notes: t("Reading notes", "正在阅读笔记"),
+    find_speaker: t("Finding speaker turns", "正在查找发言片段"),
+    speaker_statistics: t("Checking speaking time", "正在核对发言时长"),
+    count_occurrences: t("Counting occurrences", "正在统计次数"),
+    find_quotes: t("Finding quotes", "正在查找原话"),
+    recall_conversation: t("Checking earlier messages", "正在查看先前消息"),
+    propose_changes: t("Preparing changes", "正在准备更改"),
+    review_recording: t("Reading sources", "正在阅读来源"),
+    waiting_model: t("Waiting for the model", "正在等待模型"),
+    fallback: t("Checking matches", "正在核对匹配项"),
+    answer: t("Preparing answer", "正在整理回答"),
+  }
+  const deep =
+    steps?.some((s) => s.action === "deep") &&
+    ["deep", "review_recording", "proofread"].includes(action)
+  const label = writing
+    ? t("Writing reply", "正在回答")
+    : action.startsWith("retry")
+      ? t("Retrying", "正在重试")
+      : deep
+        ? t(
+            "Checking the full sources. This may take a while.",
+            "正在查看完整来源，可能需要一些时间。",
+          )
+        : reviewing || ["proofread", "matches", "classify"].includes(action)
+          ? t("Checking spelling", "正在检查拼写")
+          : editing
+            ? labels.propose_changes
+            : (labels[action] ?? t("Preparing", "正在准备"))
+  return (
+    <div className="chatProgress" role="status">
+      <span className="chatDots" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className={writing ? "sr-only" : undefined}>{label}</span>
+      {step && step.total > 1 && !writing && (
+        <span aria-hidden="true">
+          {step.count}/{step.total}
+        </span>
+      )}
+    </div>
   )
 }

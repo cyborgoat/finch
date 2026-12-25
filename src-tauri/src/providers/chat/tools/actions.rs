@@ -2,8 +2,8 @@ use super::*;
 
 pub(super) fn register(tools: &mut Vec<AgentTool>) {
     tools.push(AgentTool::new(
-        "check_spelling",
-        "Use alone for requested transcript corrections. Copy preferred spelling and optional before verbatim from the user. Omit both for a quick check.",
+        SPELLING,
+        "Use alone for transcript proofreading or implied corrections, including names. Never direct users to a button. Use {} for a general check. Copy preferred and optional before verbatim from the user. Exclude factual questions and note edits.",
         json!({"preferred":string(),"before":string()}),
         &[],
         ToolPolicy::Spelling(spelling),
@@ -57,11 +57,24 @@ fn recall(history: &[Turn], args: &Value) -> Value {
 }
 
 fn spelling(ctx: &ToolContext, args: &Value) -> Result<targeted::Task> {
-    match targeted::parse(ctx.question, ctx.spelling) {
-        None | Some(targeted::Task::Interpret) => {
-            targeted::arguments(ctx.question, args).ok_or_else(|| INVALID.into())
-        }
+    let parsed = targeted::parse(ctx.question, ctx.spelling);
+    if ctx.spelling {
+        // Explicit mode may ask the model to interpret extra instructions,
+        // but it never needs the model to choose a tool.
+        return parsed.ok_or_else(|| INVALID.into());
+    }
+    let provided = if args == &json!({}) {
+        None
+    } else {
+        Some(targeted::arguments(ctx.question, args).ok_or(INVALID)?)
+    };
+    match parsed {
+        Some(targeted::Task::Check) if provided.is_some() => Err(INVALID.into()),
+        Some(targeted::Task::Interpret) => provided.ok_or_else(|| INVALID.into()),
         Some(task) => Ok(task),
+        None => provided
+            .or_else(|| targeted::arguments(ctx.question, args))
+            .ok_or_else(|| INVALID.into()),
     }
 }
 

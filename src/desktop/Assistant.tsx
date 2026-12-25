@@ -106,7 +106,7 @@ export function useAssistant(
       },
     })
   }
-  function replace(before: Note, body: string) {
+  function replace(before: Note, body: string, undone?: () => void) {
     if (!record || !sameNote(before, current) || editor.saving)
       throw new Error(conflict)
     const after = { ...before, body }
@@ -124,25 +124,54 @@ export function useAssistant(
         throw new Error(conflict)
       e.change({ record: r.id, note: { ...now, body: before.body } })
       bump((v) => v + 1)
+      undone?.()
     })
   }
-  async function apply(origin: Origin, c: Proposal, model: string) {
+  function canApply(origin: Origin, c: Proposal) {
     if (
       !record ||
-      record.id !== origin.record.id ||
-      record.audio.file !== origin.record.audio.file
+      origin.record.id !== record.id ||
+      origin.record.audio.file !== record.audio.file
     )
-      throw new Error(conflict)
-    if (c.target === "transcript") {
-      if (
-        origin.row === undefined ||
-        !origin.timestamp ||
-        origin.record.transcript.correction !== record.transcript.correction
+      return false
+    if (c.target === "new") return true
+    if (c.target === "note")
+      return !editor.saving && sameNote(origin.note, current)
+    const row =
+      c.target === "transcript" ? origin.row : Number(c.target.slice(1)) - 1
+    if (
+      row === undefined ||
+      !record.transcript.segments[row] ||
+      JSON.stringify(origin.record.transcript.segments[row]) !==
+        JSON.stringify(record.transcript.segments[row])
+    )
+      return false
+    if (c.target === "transcript")
+      return (
+        !!origin.timestamp &&
+        origin.record.transcript.correction === record.transcript.correction
       )
-        throw new Error(conflict)
-      return corrections.apply(origin.record, [
-        { row: origin.row, body: c.body },
-      ])
+    return (
+      JSON.stringify(origin.record.side_notes.find((n) => n.row === row)) ===
+        JSON.stringify(record.side_notes.find((n) => n.row === row)) &&
+      !(side.draft?.row === row && (side.dirty || side.saving))
+    )
+  }
+  async function apply(
+    origin: Origin,
+    c: Proposal,
+    model: string,
+    undone: () => void,
+  ) {
+    if (!record || !canApply(origin, c)) throw new Error(conflict)
+    if (c.target === "transcript") {
+      return corrections.apply(
+        origin.record,
+        [{ row: origin.row, body: c.body }],
+        (_, reverted) => {
+          if (reverted) undone()
+        },
+      )
     }
     if (c.target === "new") {
       const initial = {
@@ -165,25 +194,16 @@ export function useAssistant(
       undo(async () => {
         if (state.current.current !== initial || state.current.editor.draft)
           throw new Error(conflict)
-        await open({ mode: "notes-grid" })
+        if (await open({ mode: "notes-grid" })) undone()
       })
     } else if (c.target === "note") {
       const note = origin.note
       if (!note) throw new Error(conflict)
-      replace(note, c.body)
+      replace(note, c.body, undone)
     } else {
       const row = Number(c.target.slice(1)) - 1
       const previous = origin.record.side_notes.find((n) => n.row === row)
       const segment = origin.record.transcript.segments[row]
-      if (
-        !segment ||
-        JSON.stringify(segment) !==
-          JSON.stringify(record.transcript.segments[row]) ||
-        JSON.stringify(previous) !==
-          JSON.stringify(record.side_notes.find((n) => n.row === row)) ||
-        (side.draft?.row === row && (side.dirty || side.saving))
-      )
-        throw new Error(conflict)
       if (side.draft?.row === row) side.change()
       const saved = await writeSideNote(
         { id: record.id, previous, row, segment, body: c.body },
@@ -200,6 +220,7 @@ export function useAssistant(
           { id: record.id, previous: saved, body: saved.body },
           previous?.body,
         )
+        undone()
       })
     }
     return true
@@ -223,6 +244,7 @@ export function useAssistant(
     dock.reveal()
   }
   return {
+    canApply,
     applyCorrections: corrections.apply,
     correcting:
       !!corrections.draft ||

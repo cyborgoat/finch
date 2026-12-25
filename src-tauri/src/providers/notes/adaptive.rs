@@ -112,7 +112,7 @@ impl Writer<'_> {
                 budget.rate_retry = true;
                 budget.calls += 1;
                 self.dispatch.pause(res.headers())?;
-                self.track.note_activity("rate_limit");
+                self.track.activity("rate_limit");
                 // Release both permits before waiting for the shared deadline.
                 continue;
             }
@@ -259,8 +259,7 @@ impl Writer<'_> {
             && !self.retried.swap(true, Ordering::Relaxed);
         if retried {
             self.run.save("empty-retry", "used")?;
-            self.track
-                .note_activity(self.dispatch.activity("retry_note"));
+            self.track.activity(self.dispatch.activity("retry_note"));
             budget.calls += 1;
             reply = self.send_note(stage, prompt, compact, true, budget).await?;
         }
@@ -352,8 +351,7 @@ impl Writer<'_> {
                 answers.push(text);
                 continue;
             }
-            self.track
-                .note_activity(self.dispatch.activity("compact_note"));
+            self.track.activity(self.dispatch.activity("compact_note"));
             let stream = matches!(reply, Reply::Reasoning | Reply::Limited { empty: true });
             let context = matches!(reply, Reply::Context);
             if batch.calls < MAX_CALLS && depth < MAX_DEPTH {

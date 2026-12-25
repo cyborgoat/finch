@@ -72,6 +72,8 @@ export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
   }
   const speaker = job.speaker_stage && phases[job.speaker_stage]
   const labels: Record<string, string> = {
+    waiting_model: t("Waiting for the model", "正在等待模型"),
+    retry_speech: t("Retrying transcription", "正在重试转写"),
     compact_note: t("Compressing content", "正在压缩内容"),
     rate_limit: t(
       "Waiting for the model’s rate limit to reset",
@@ -80,8 +82,14 @@ export function JobProgress({ job, compact }: { job: Job; compact?: boolean }) {
     retry_note: t("Retrying empty response", "正在重试空白回复"),
     extract: t("Reviewing transcript", "分批阅读转写"),
     merge: t("Consolidating findings", "正在整合要点"),
-    compose: t("Writing note", "正在撰写笔记"),
-    note: t("Preparing note", "正在准备笔记"),
+    compose:
+      job.kind === "meeting_summary"
+        ? t("Writing summary", "正在撰写摘要")
+        : t("Writing note", "正在撰写笔记"),
+    note:
+      job.kind === "meeting_summary"
+        ? t("Preparing summary", "正在准备摘要")
+        : t("Preparing note", "正在准备笔记"),
     align: t("Aligning transcript", "正在对齐转写"),
     prepare: t("Preparing audio", "正在准备音频"),
   }

@@ -16,7 +16,7 @@ import {
 import {
   QueryClientProvider,
   useQuery,
-  useIsMutating,
+  useMutationState,
 } from "@tanstack/react-query"
 import { listen } from "@tauri-apps/api/event"
 import { getCurrentWindow } from "@tauri-apps/api/window"
@@ -188,13 +188,47 @@ function Workspace({ prefs }: { prefs: Settings }) {
     const update = live[row.id]
     return update &&
       row.job?.status === "running" &&
-      update.job.started === row.job.started
+      update.job.run_id === row.job.run_id
       ? { ...row, job: update.job }
       : row
   })
-  const answering = useIsMutating({ mutationKey: ["ask-chat"] })
+  const chats = useMutationState({
+    filters: { mutationKey: ["ask-chat"], status: "pending" },
+    select: (m) => String(m.options.mutationKey?.[1]),
+  })
+  const [launches, setLaunches] = useState<Set<string>>(new Set())
+  const launchLock = useRef(new Set<string>())
+  const [cancelling, setCancelling] = useState<string>()
+  async function cancelJob(id: string, job: Job) {
+    if (cancelling) return
+    setCancelling(job.run_id)
+    try {
+      const speech = job.kind === "speech" || job.kind === "speakers"
+      const confirmed = await confirm(
+        speech
+          ? t(
+              "Cancel processing and discard progress? Your recording and previously saved transcript will be kept.",
+              "取消处理并丢弃进度？录音和之前保存的转写将保留。",
+            )
+          : t(
+              "Cancel generation and discard its saved steps? Existing notes will be kept.",
+              "取消生成并丢弃已保存的生成步骤？现有笔记将保留。",
+            ),
+        {
+          kind: "warning",
+          okLabel: t("Cancel and discard", "取消并丢弃"),
+          cancelLabel: t("Keep processing", "继续处理"),
+        },
+      )
+      if (confirmed) await call("cancel", { id, runId: job.run_id })
+    } finally {
+      setCancelling(undefined)
+    }
+  }
   const hasJobs =
-    answering > 0 || rows.some((row) => row.job?.status === "running")
+    chats.length > 0 ||
+    launches.size > 0 ||
+    rows.some((row) => row.job?.status === "running")
   const [selected, select] = useState(""),
     [query, search] = useState("")
   const [filter, setFilter] = useState("all")
@@ -221,7 +255,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
   const current =
     update &&
     data.job?.status === "running" &&
-    update.job.started === data.job.started
+    update.job.run_id === data.job.run_id
       ? update
       : undefined
   const r = data && current ? { ...data, job: current.job } : data
@@ -363,15 +397,15 @@ function Workspace({ prefs }: { prefs: Settings }) {
     page.waiting &&
     r?.job &&
     r.id === page.waiting.record &&
-    r.job.started !== page.waiting.previousStart &&
+    r.job.run_id !== page.waiting.previousRun &&
     r.job.status !== "running"
   ) {
-    const { previousIds, kind } = page.waiting
+    const { kind, runId } = page.waiting
     const result =
-      r.job.kind !== kind
+      r.job.run_id !== runId || r.job.kind !== kind
         ? undefined
         : r.job.status === "completed"
-          ? r.notes.find((n) => n.model && !previousIds.has(n.id))
+          ? r.notes.find((n) => n.id === r.job?.result_note)
           : r.job.status === "failed"
             ? r.notes.find((n) => n.id === r.job?.recovery?.note_id)
             : undefined
@@ -434,8 +468,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
     const progress = listen<LiveUpdate>("job-progress", ({ payload }) => {
       setLive((old) => {
         const prior = old[payload.id]
+        if (prior && prior.job.started > payload.job.started) return old
         const segments =
-          payload.replace || prior?.job.started !== payload.job.started
+          payload.replace || prior?.job.run_id !== payload.job.run_id
             ? payload.segments
             : payload.segments.length
               ? prior.segments.concat(payload.segments)
@@ -443,14 +478,18 @@ function Workspace({ prefs }: { prefs: Settings }) {
         return { ...old, [payload.id]: { ...payload, segments } }
       })
     })
-    const off = listen<string>("job-update", ({ payload: id }) => {
-      setLive((old) => {
-        const next = { ...old }
-        delete next[id]
-        return next
-      })
-      refresh(id)
-    })
+    const off = listen<{ id: string; run_id: string }>(
+      "job-update",
+      ({ payload: { id, run_id } }) => {
+        setLive((old) => {
+          if (old[id]?.job.run_id !== run_id) return old
+          const next = { ...old }
+          delete next[id]
+          return next
+        })
+        refresh(id)
+      },
+    )
     const fail = listen<string>("job-error", (event) => report(event.payload))
     return () => {
       void progress.then((fn) => fn())
@@ -540,7 +579,13 @@ function Workspace({ prefs }: { prefs: Settings }) {
     .filter((row) => {
       if (filter === "transcript" && !row.ready) return false
       if (filter === "notes" && !row.noteCount) return false
-      if (filter === "pending" && row.job?.status !== "running") return false
+      if (
+        filter === "pending" &&
+        row.job?.status !== "running" &&
+        !chats.includes(row.id) &&
+        !launches.has(row.id)
+      )
+        return false
       return (
         row.title.toLowerCase().includes(query.trim().toLowerCase()) ||
         !!results?.[row.id]
@@ -559,6 +604,18 @@ function Workspace({ prefs }: { prefs: Settings }) {
     }
   }
   async function run(kind: string, recovery?: string, resume = false) {
+    if (!r || launchLock.current.has(r.id) || r.job?.status === "running")
+      return
+    launchLock.current.add(r.id)
+    setLaunches(new Set(launchLock.current))
+    try {
+      await launch(kind, recovery, resume)
+    } finally {
+      launchLock.current.delete(r.id)
+      setLaunches(new Set(launchLock.current))
+    }
+  }
+  async function launch(kind: string, recovery?: string, resume = false) {
     if (
       !r ||
       !(await corrections.close()) ||
@@ -589,7 +646,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
       ))
     )
       return
-    await call("process", {
+    const runId = await call("process", {
       confirmedCorrection,
       id: r.id,
       kind,
@@ -601,14 +658,15 @@ function Workspace({ prefs }: { prefs: Settings }) {
       const waiting = {
         record: r.id,
         kind,
-        previousStart: r.job?.started,
-        previousIds: new Set(r.notes.map((n) => n.id)),
+        runId,
+        previousRun: r.job?.run_id,
       }
       setPage((active) =>
         active === page ? { mode: "notes-grid", waiting } : active,
       )
     }
-    refresh(r.id)
+    refresh()
+    await client.invalidateQueries({ queryKey: ["detail", r.id] })
   }
   async function remove(row: Summary | RecordingData) {
     if (row.id === id && !(await corrections.close())) return
@@ -663,7 +721,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
           </button>
         )}
         <button
-          disabled={row.job?.status === "running"}
+          disabled={row.job?.status === "running" || chats.includes(row.id)}
           className="danger"
           onClick={() => void remove(row).catch(report)}
         >
@@ -817,7 +875,9 @@ function Workspace({ prefs }: { prefs: Settings }) {
                       {notePreview(row.preview)}
                     </span>
                   )}
-                  {row.job?.status === "running" ? (
+                  {launches.has(row.id) && row.job?.status !== "running" ? (
+                    <small role="status">{t("Preparing…", "正在准备…")}</small>
+                  ) : row.job?.status === "running" ? (
                     <JobProgress job={row.job} compact />
                   ) : (
                     <small>
@@ -843,6 +903,20 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     </small>
                   )}
                 </button>
+                {row.id !== id && chats.includes(row.id) && (
+                  <Icon
+                    label={t("View active chat", "查看正在运行的对话")}
+                    onClick={async () => {
+                      if (row.id !== id) {
+                        if (!(await guard())) return
+                        change(row.id)
+                      }
+                      ask({ id: row.id, showActive: true })
+                    }}
+                  >
+                    <LoaderCircle className="spin" />
+                  </Icon>
+                )}
                 {actions(row)}
               </div>
               {results?.[row.id]?.map((hit, index) => (
@@ -958,7 +1032,11 @@ function Workspace({ prefs }: { prefs: Settings }) {
                   title={t("Toggle chat", "切换对话") + " · " + mod + "J"}
                   onClick={dock.toggle}
                 >
-                  <MessageCircle />
+                  {!dock.open && chats.includes(r.id) ? (
+                    <LoaderCircle className="spin" />
+                  ) : (
+                    <MessageCircle />
+                  )}
                   {t("Chat", "对话")}
                 </button>
               </div>
@@ -1053,9 +1131,8 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     <>
                       <JobProgress job={job} />
                       <button
-                        onClick={() =>
-                          void call("cancel", { id: r.id }).catch(report)
-                        }
+                        disabled={cancelling === job.run_id}
+                        onClick={() => void cancelJob(r.id, job).catch(report)}
                       >
                         {t("Cancel", "取消")}
                       </button>

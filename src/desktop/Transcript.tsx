@@ -1,3 +1,4 @@
+import { labels } from "./labels"
 import { TranscriptTurn, type TurnPopup } from "./Turn"
 import { TurnMenu } from "./TurnMenu"
 import type { PlaybackRequest } from "./Player"
@@ -557,7 +558,7 @@ export function Transcript({
             </button>
             <button onClick={() => ask({ id: r.id, proofread: true })}>
               <SpellCheck />
-              {t("Check spelling", "检查拼写")}
+              {t(...labels.checkSpelling)}
             </button>
           </div>
         )}
