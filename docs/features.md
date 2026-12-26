@@ -1,5 +1,7 @@
 # Working with recordings
 
+English · [简体中文](zh-CN/features.md)
+
 ## Record or import
 
 Before recording, open **Settings → Sound check**. Include the microphone, system audio, or both and choose **Start check**. Speak normally or play audio in another app. Watch the meters and adjust each source from 0% to 200%. At 100%, Finch keeps the original level. If a source is too loud, lower its volume and try again.
@@ -73,6 +75,50 @@ After accepting a correction, choose **Remember this spelling** beside a correct
 Open **Settings → Vocabulary** to search, add, edit or remove terms. Enter the **Preferred spelling** and list any **Other spellings in transcripts** one per line. Finch uses the entries for local matching and may send relevant terms to your chosen model for AI reviews. You still choose which occurrences to change. Chat also uses matching vocabulary locally to find relevant transcript passages. It sends the original passages to the model. Speech recognition and generated notes do not use your vocabulary.
 
 All editing methods preserve the speaker and timing. **Undo** is available for ten seconds after saving. The updated text appears in search, transcript exports, linked side-note quotations and future model requests. Existing notes and annotations keep their own wording. For new edits, **Edited · Show original** reveals the wording before the first change. If you choose **More actions → Transcribe again**, Finch warns before replacing corrections. Failed or cancelled transcription keeps them.
+
+### Import vocabulary from a file
+
+Open **Settings → Vocabulary → File format guide**. Choose TXT, CSV or TSV and select **Copy example**. Paste into a plain-text editor, replace the sample terms and save as UTF-8 with the matching extension. If you use a spreadsheet, export it as UTF-8 CSV or TSV.
+
+Each file can contain up to 10,000 data rows and must be 5 MiB or smaller. Keep each spelling on one line, up to 100 characters, with no control characters. Finch trims surrounding whitespace and ignores blank lines and empty variant cells.
+
+#### [vocabulary.txt](../src/desktop/examples/vocabulary.txt)
+
+Write one preferred spelling per line without a header. Spaces and commas within a name are preserved.
+
+```text
+Finch
+Acme, Inc.
+飞书
+```
+
+#### [vocabulary.csv](../src/desktop/examples/vocabulary.csv)
+
+The first column must contain the preferred spelling. Each additional column can contain one spelling found in transcripts. Use the example header or omit it. Custom column names may be imported as terms. Separate columns with commas. Put double quotes around fields containing commas or double quotes. Double each internal quote, so `"Project ""Finch"""` imports as `Project "Finch"`.
+
+```csv
+term,variant1,variant2
+Finch,Finhc,Finchh
+"Acme, Inc.",Acme Inc
+飞书,飞叔,非书
+```
+
+#### [vocabulary.tsv](../src/desktop/examples/vocabulary.tsv)
+
+Use the same column order and optional header as CSV. Separate columns with a literal tab. Spaces and commas within a name are preserved. Copy the example below to keep the tabs intact.
+
+```tsv
+term	variant1	variant2
+Finch	Finhc	Finchh
+Acme, Inc.	Acme Inc
+飞书	飞叔	非书
+```
+
+#### Preview and import
+
+Choose **Import from file** and select your saved file. The preview shows new and updated terms, duplicate rows, and the line numbers and reasons for invalid rows. If any spelling in a row is invalid, the whole row is skipped. Choose **Import valid rows** to continue, **Choose another file** to select a corrected file, or **Cancel** to leave the library unchanged.
+
+Finch compares spellings without regard to case. It keeps the saved preferred spelling and existing variants, merging only new variants. For repeated new terms, the first spelling wins. Reimporting the same file adds no duplicates. Import runs locally and leaves your transcripts unchanged.
 
 ## Annotate a recording
 

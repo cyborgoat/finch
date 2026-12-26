@@ -1774,6 +1774,111 @@ dialog:has(> .preferences) {
   flex: 1;
   min-width: 0;
 }
+.vocabularyFormat {
+  margin-top: -4px;
+  font-size: 13px;
+}
+.vocabularyFormat summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  color: var(--accent);
+  font-weight: 500;
+  cursor: pointer;
+}
+.vocabularyFormat summary::-webkit-details-marker {
+  display: none;
+}
+.vocabularyFormat summary span {
+  color: var(--sub);
+  margin-left: 5px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.vocabularyFormat[open] summary svg {
+  transform: rotate(90deg);
+}
+.vocabularyFormat .stack {
+  gap: 10px;
+  margin-top: 10px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.vocabularyFormat [role="group"] {
+  display: flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--side);
+}
+.vocabularyFormat [aria-pressed] {
+  background: transparent;
+  border-color: transparent;
+  min-height: 26px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.vocabularyFormat [aria-pressed="true"] {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.vocabularyFormat pre {
+  padding: 10px 12px;
+  background: var(--side);
+  border-radius: var(--radius);
+  overflow: auto;
+  line-height: 1.6;
+  tab-size: 14;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.vocabularySummary strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.vocabularySummary dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--side);
+  border-radius: 9px;
+}
+.vocabularySummary dt {
+  color: var(--sub);
+  font-size: 12px;
+}
+.vocabularySummary dd {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.vocabularyErrors {
+  border-left: 2px solid var(--red);
+  padding-left: 12px;
+  font-size: 13px;
+  user-select: text;
+}
+.vocabularyErrors ul {
+  margin-top: 4px;
+  color: var(--sub);
+}
+.vocabularyActions {
+  position: sticky;
+  bottom: -22px;
+  margin: 0 0 -12px;
+  padding-block: 12px;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.vocabularyActions .link {
+  margin-right: auto;
+}
 .vocabulary textarea {
   margin-top: 5px;
   resize: vertical;
@@ -1798,6 +1903,9 @@ dialog:has(> .preferences) {
   padding: 8px 12px;
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+.vocabularySample > div {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
 }
 .vocabularyList > div:first-child {
   background: var(--side);

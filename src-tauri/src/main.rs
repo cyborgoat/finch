@@ -85,6 +85,7 @@ fn main() {
             folders::switch_data_folder,
             settings,
             preferences,
+            store::vocabulary::import::preview_vocabulary_import,
             store::vocabulary::update_vocabulary,
             templates::built_in_templates,
             templates::save_template,

@@ -9,6 +9,10 @@ npm --prefix website run dev
 
 Open [localhost:3000](http://localhost:3000). Run `npm --prefix website run build` to export the site to `website/out`. Check the preview at desktop and phone widths, including reduced motion and keyboard navigation.
 
+## Languages
+
+The English homepage at `/` and the Simplified Chinese homepage at `/zh-CN` share `app/home.tsx` and `app/site-layout.tsx`. Each route exports static HTML with its own language and metadata. Keep both strings in each `t(english, chinese)` call up to date, including accessible labels. Check that the language switch preserves the section and that links into `docs/zh-CN/` use explicit anchors matching the corresponding English heading IDs.
+
 ## Content and downloads
 
 Use fictional meetings throughout the walkthrough. Each poster matches its video’s opening frame so the page stays consistent when autoplay is off.

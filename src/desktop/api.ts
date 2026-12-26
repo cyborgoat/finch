@@ -144,7 +144,15 @@ export type Appearance = {
   reading_size: "small" | "default" | "large"
 }
 export type Spelling = { term: string; variants: string[] }
+export type VocabularyPreview = {
+  filename: string
+  items: Spelling[]
+  updated: number
+  unchanged: number
+  errors: { line: number; reason: "missing" | "term" | "variant" | "quotes" }[]
+}
 export type VocabularyChange =
+  | { action: "import"; items: Spelling[] }
   | { action: "remember"; before: string; after: string }
   | { action: "save"; previous?: Spelling; item: Spelling }
   | { action: "delete"; previous: Spelling }
@@ -259,6 +267,7 @@ type Commands = {
         | "license"
         | "ffmpeg"
         | "sherpa"
+      language?: string
     },
     void,
   ]
@@ -319,6 +328,7 @@ type Commands = {
     Pick<Settings, "output" | "style" | "format">,
     Template[],
   ]
+  preview_vocabulary_import: [void, VocabularyPreview | null]
   update_vocabulary: [{ change: VocabularyChange }, Settings]
   save_template: [{ item: Template }, Settings]
   delete_template: [Id, Settings]

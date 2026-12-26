@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useContext, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import {
   ArrowUpRight,
@@ -12,10 +12,11 @@ import {
   RefreshCw,
 } from "lucide-react"
 import { version } from "../../package.json"
-import { call, mac, useText } from "./api"
+import { call, Locale, mac, useText } from "./api"
 
 export function About() {
   const t = useText()
+  const language = useContext(Locale)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState("")
   const update = useQuery({
@@ -52,13 +53,13 @@ export function About() {
   ) {
     setError("")
     try {
-      await call("open_destination", { destination })
+      await call("open_destination", { destination, language })
     } catch {
       setError(
         destination === "downloads"
           ? t(
               "Open https://finch.x21labs.com/#download in your browser.",
-              "请在浏览器中打开 https://finch.x21labs.com/#download。",
+              "请在浏览器中打开 https://finch.x21labs.com/zh-CN#download。",
             )
           : t("Couldn’t open the link. Try again.", "无法打开链接，请重试。"),
       )

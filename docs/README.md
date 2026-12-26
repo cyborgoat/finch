@@ -1,5 +1,7 @@
 # Finch desktop documentation
 
+English · [简体中文](zh-CN/README.md)
+
 Finch runs on macOS and Windows. Recording, playback, editing, manual notes and speaker identification work offline. Transcription uses a speech API. Generated notes and Chat share the language model you choose.
 
 ## Using Finch
@@ -11,6 +13,7 @@ Finch runs on macOS and Windows. Recording, playback, editing, manual notes and 
 | Run the app, connect OpenRouter or Ollama, or fix a failed connection test | [Setup and API profiles](quickstart.md) |
 | Record while working in another app | [Use the floating timer](features.md#record-or-import) |
 | Move a library or start fresh | [Choose a data folder](quickstart.md#choose-a-data-folder) |
+| Import names and alternate spellings in bulk | [Import vocabulary from a file](features.md#import-vocabulary-from-a-file) |
 | Add a note to a transcript segment | [Side notes](features.md#annotate-a-recording) |
 | Review a suggested rewrite or create a recap | [Review AI edits](features.md#review-ai-edits) |
 | Check a speaker’s words or export a note | [Review a meeting](features.md#review-a-meeting) · [Write and export](features.md#write-and-export) |

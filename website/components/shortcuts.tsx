@@ -3,19 +3,22 @@
 import { useState, useSyncExternalStore } from "react"
 import { desktop } from "./downloads"
 
-const commands = [
-  ["Record", "N"],
-  ["Import audio", "O"],
-  ["Find in a transcript or note", "F"],
-  ["Search the library", "Shift", "F"],
-  ["Show or hide Chat", "J"],
-  ["Add a side note", "Shift", "M"],
-  ["Save a correction", "Enter"],
-  ["Switch between Edit and View", "Shift", "E"],
-]
+import { translate, type Localized } from "@/lib/i18n"
+
 const subscribe = () => () => {}
 
-export function Shortcuts() {
+export function Shortcuts({ locale }: Localized) {
+  const t = translate(locale)
+  const commands = [
+    [t("Record", "录音"), "N"],
+    [t("Import audio", "导入音频"), "O"],
+    [t("Find in a transcript or note", "在转写或笔记中查找"), "F"],
+    [t("Search the library", "搜索录音库"), "Shift", "F"],
+    [t("Show or hide Chat", "切换对话侧栏"), "J"],
+    [t("Add a side note", "添加旁注"), "Shift", "M"],
+    [t("Save a correction", "保存更正"), "Enter"],
+    [t("Switch between Edit and View", "切换笔记编辑与阅读"), "Shift", "E"],
+  ]
   const detected = useSyncExternalStore(subscribe, desktop, () => undefined)
   const [choice, setChoice] = useState<string>()
   const current = choice ?? detected ?? "macOS"
@@ -23,10 +26,10 @@ export function Shortcuts() {
   return (
     <>
       <div className="shortcuts-header">
-        <h2 id="keys-title">Keyboard shortcuts</h2>
+        <h2 id="keys-title">{t("Keyboard shortcuts", "键盘快捷键")}</h2>
         <div
           role="group"
-          aria-label="Shortcut platform"
+          aria-label={t("Shortcut platform", "快捷键适用平台")}
           className="platform-toggle"
         >
           {["macOS", "Windows"].map((platform) => (

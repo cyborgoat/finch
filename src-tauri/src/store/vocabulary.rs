@@ -1,5 +1,7 @@
 use super::*;
-use tauri::State;
+use tauri::{AppHandle, Manager};
+
+pub mod import;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Spelling {
@@ -10,6 +12,9 @@ pub struct Spelling {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 pub enum Change {
+    Import {
+        items: Vec<Spelling>,
+    },
     Remember {
         before: String,
         after: String,
@@ -35,6 +40,7 @@ fn update(db: &Store, change: Change) -> Result<Settings> {
     db.update_settings(|prefs| {
         let entries = &mut prefs.vocabulary;
         let (previous, item) = match change {
+            Change::Import { items } => return import::merge(entries, items),
             Change::Remember { before, after } => {
                 let after = term(&after)?;
                 let key = after.to_lowercase();
@@ -91,8 +97,15 @@ fn update(db: &Store, change: Change) -> Result<Settings> {
 }
 
 #[tauri::command]
-pub fn update_vocabulary(db: State<'_, Store>, change: Change) -> Result<Settings> {
-    update(&db, change)
+pub async fn update_vocabulary(app: AppHandle, change: Change) -> Result<Settings> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = app
+            .try_state::<Store>()
+            .ok_or("The current library is unavailable.")?;
+        update(&db, change)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[cfg(test)]

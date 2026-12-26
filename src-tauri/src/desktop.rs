@@ -22,14 +22,23 @@ pub enum Destination {
 
 // Keep file paths and external destinations under native control.
 #[tauri::command]
-pub fn open_destination(db: State<Store>, destination: Destination) -> Result<()> {
+pub fn open_destination(
+    db: State<Store>,
+    destination: Destination,
+    language: Option<String>,
+) -> Result<()> {
+    let chinese = language.as_deref() == Some("zh");
     let target = match destination {
         Destination::Folder => db.root.as_os_str(),
+        Destination::Downloads if chinese => "https://finch.x21labs.com/zh-CN#download".as_ref(),
         Destination::Downloads => "https://finch.x21labs.com/#download".as_ref(),
         Destination::Organization => "https://github.com/x21labs".as_ref(),
         Destination::Author => "https://github.com/cyborgoat".as_ref(),
         Destination::Source => "https://github.com/x21labs/finch".as_ref(),
         Destination::Releases => "https://github.com/x21labs/finch/releases/latest".as_ref(),
+        Destination::Docs if chinese => {
+            "https://github.com/x21labs/finch/tree/main/docs/zh-CN".as_ref()
+        }
         Destination::Docs => "https://github.com/x21labs/finch/tree/main/docs".as_ref(),
         Destination::Issues => "https://github.com/x21labs/finch/issues/new".as_ref(),
         Destination::License => "https://github.com/x21labs/finch/blob/main/LICENSE".as_ref(),

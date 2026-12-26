@@ -107,7 +107,7 @@ footer {
   display: none;
 }
 
-@media (width < 820px), (hover: none) and (pointer: coarse) {
+@media (width < 960px), (hover: none) and (pointer: coarse) {
   .nav-toggle {
     display: grid;
   }
@@ -830,4 +830,15 @@ details a:hover,
   .example-choice {
     padding-block: 0.75rem;
   }
+}
+
+:root:lang(zh-CN) {
+  font-family: "Geist Variable", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+:lang(zh-CN):is(.hero h1, h2, .highlights h2, .highlights h3) {
+  letter-spacing: normal;
+  line-height: 1.25;
+}
+:lang(zh-CN):is(.description, .prose p, .highlights p, details p) {
+  line-height: 1.75;
 }

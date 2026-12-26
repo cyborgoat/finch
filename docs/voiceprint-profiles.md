@@ -1,5 +1,7 @@
 # Personal voiceprint
 
+English · [简体中文](zh-CN/voiceprint-profiles.md)
+
 Finch keeps one optional voiceprint on this computer. It works across speech profiles in both Fast and Precise modes. You can separate speakers without enrolling.
 
 ## Enroll and check a match

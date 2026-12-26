@@ -1,5 +1,7 @@
 # Finch desktop setup
 
+English · [简体中文](zh-CN/quickstart.md)
+
 ## Install a release
 
 - **[Download for Mac](https://github.com/x21labs/finch/releases/latest/download/Finch.dmg)** — Open the DMG and drag Finch to Applications. The same download works on Apple Silicon and Intel Macs running macOS 14.2 or later.

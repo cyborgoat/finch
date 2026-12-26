@@ -1,5 +1,7 @@
 # Run Finch offline with Ollama
 
+English · [简体中文](zh-CN/local-ollama.md)
+
 You can record, transcribe, identify speakers, generate notes and ask questions about recordings on one Mac or Windows PC. After the initial installation and model downloads, the workflow works without internet access.
 
 Finch runs the speaker models itself. Ollama runs the speech and language models locally. A speech model receives WAV audio and returns text. For notes, the language model receives the saved transcript and writing preferences. For [Chat](features.md#ask-about-a-recording), it receives the saved transcript, nonempty notes, your question and relevant history from the selected conversation. You choose each service address and model in Finch. Both profiles can share one running Ollama server.

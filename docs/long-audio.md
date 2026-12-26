@@ -1,5 +1,7 @@
 # Long recordings and retries
 
+English · [简体中文](zh-CN/long-audio.md)
+
 Finch handles up to six hours of audio. Imported files also have an 8 GiB limit. Finch saves a local 16 kHz mono WAV before transcription. Confirm the active speech profile before sending audio.
 
 A five-hour normalized recording takes about 576 MB. Allow additional space for the original capture tracks and processing. Finch writes each selected source in consecutive half-hour WAV files, checks available space during capture and joins the parts when you stop. If processing fails, the error gives the location of the retained files. Keep them until you have recovered your audio.

@@ -3,6 +3,8 @@
 
 # Finch
 
+English · [简体中文](README.zh-CN.md)
+
 Record, transcribe, and write notes on macOS and Windows.
 </div>
 
