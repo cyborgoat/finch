@@ -1216,13 +1216,13 @@ async fn unknown_context_defaults_to_32k_and_preserves_resumed_8k_runs() {
         .unwrap();
     assert_eq!(config.model_context_limit.unwrap().get(), 32_768);
     // An existing run saved with 8,192 keeps that boundary on resume.
-    let mut legacy_config = Config {
+    let mut limited_config = Config {
         url: "http://127.0.0.1:1".into(),
         model: "mock".into(),
         model_context_limit: std::num::NonZeroU32::new(8_192),
         ..Default::default()
     };
-    let _run = note_runs::Run::open(&db, &r.id, "meeting_summary", &[4, 5, 6], &mut legacy_config, false)
+    let _run = note_runs::Run::open(&db, &r.id, "meeting_summary", &[4, 5, 6], &mut limited_config, false)
         .unwrap();
     let mut resumed = Config {
         url: "http://127.0.0.1:1".into(),
@@ -1329,6 +1329,7 @@ async fn short_prompt_overhead_does_not_inflate_token_scale() {
     let plan = NotePlan::new("meeting_summary", &Settings::default());
     let api = gateway.api();
     let writer = Writer {
+        vocabulary: &[],
         plan,
         api: &api,
         run,
@@ -1349,4 +1350,59 @@ async fn short_prompt_overhead_does_not_inflate_token_scale() {
         .await
         .unwrap();
     assert_eq!(writer.scale.load(Ordering::Relaxed), 100);
+}
+
+#[tokio::test]
+async fn notes_only_send_matching_terms_when_enabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Store::open(dir.path().into()).unwrap();
+    let mut gateway = Gateway::new();
+    let mut r = fixture(1);
+    r.transcript.segments[0].text = "Use map today and 林确认".into();
+    db.insert(&r).unwrap();
+    let mut p = Settings {
+        llm: vec![gateway.config.clone()],
+        vocabulary: vec![
+            vocabulary::Spelling {
+                term: "MAAP".into(),
+                variants: vec!["map".into(), "sensitive".into()],
+            },
+            vocabulary::Spelling {
+                term: "林".into(),
+                variants: vec![],
+            },
+            vocabulary::Spelling {
+                term: "Secret".into(),
+                variants: vec![],
+            },
+        ],
+        ..Default::default()
+    };
+    let before = stamp(&r, &p, "meeting_summary", "").unwrap();
+    for enabled in [false, true] {
+        p.llm[0].note_vocabulary = enabled;
+        let tracker = pipeline::Tracker::new(&r, CancellationToken::new(), |_| {});
+        generate(
+            &db,
+            &mut gateway.api(),
+            &r,
+            &p,
+            "meeting_summary",
+            &tracker,
+            false,
+        )
+        .await
+        .unwrap();
+    }
+    assert_ne!(before, stamp(&r, &p, "meeting_summary", "").unwrap());
+    gateway.finish();
+    let calls = gateway.requests.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(!calls[0].contains("MAAP"));
+    assert!(
+        calls[1].contains("MAAP")
+            && !calls[1].contains("sensitive")
+            && !calls[1].contains("Secret")
+    );
+    assert!(context::tokens(&calls[1]) <= context::tokens(&calls[0]) + 256);
 }

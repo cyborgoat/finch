@@ -4,7 +4,7 @@ mod library;
 mod memory;
 mod native;
 mod progress;
-mod proofread;
+pub(super) mod proofread;
 mod session;
 mod targeted;
 pub(super) use targeted::ReviewProgress;

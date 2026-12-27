@@ -8,12 +8,12 @@ A five-hour normalized recording takes about 576 MB. Allow additional space for 
 
 ## Choose a processing mode
 
-Open **Settings → Speech models**, select **Edit** beside a profile and choose **Processing mode**. New profiles and older profiles without a mode use **Fast**. The speaker switch in **Settings → Speakers** applies across profiles.
+Open **Settings → Speech models**, select **Edit** beside a profile and choose **Processing mode**. New profiles use **Fast**. The speaker switch in **Settings → Speakers** applies across profiles.
 
 | Mode | Local speakers on | Local speakers off |
 | --- | --- | --- |
-| **Fast** | Transcribe in roughly 30-second chunks while identifying speakers locally. Add labels to the preview when ready. | Use the same short chunks and keep any provider labels. |
-| **Precise** | Wait for denser speaker analysis, then send one request per detected turn, splitting turns longer than 12 minutes. | Send consecutive chunks of up to 12 minutes and keep any provider labels. |
+| **Fast** | Transcribe in roughly 30-second chunks while identifying speakers locally. Add labels to the preview when ready. | Use the same short chunks and number the voices detected by the provider. |
+| **Precise** | Wait for denser speaker analysis, then send one request per detected turn, splitting turns longer than 12 minutes. | Send consecutive chunks of up to 12 minutes and number the voices detected by the provider. |
 
 Finch can raise the level of quiet speech by up to 12 dB in temporary uploads when speech stands out from background noise and there is enough headroom. Your saved audio, speaker analysis and timeline stay unchanged.
 
@@ -32,7 +32,7 @@ Choose **Fast** for an early preview. Finch looks for sustained pauses in the la
 
 Finch permits one active job per recording. Transcription shares four remote request slots and one loopback slot with Chat and note generation across recordings. For transcription, Finch retries connection failures and HTTP 429, 500, 502, 503 and 504 responses up to twice. Rate limiting reduces concurrency for that job. A numeric `Retry-After` longer than 60 seconds ends the attempt.
 
-**Cancel** asks for confirmation. **Cancel and discard** stops new uploads and discards partial transcription results. Starting again sends the audio from the beginning. Previously saved transcripts and notes stay intact. The provider may still bill received requests, and a native speaker pass already in progress may finish locally. After an interruption or failure, start transcription again with the same profile to reuse matching completed parts. Finch checks the audio, profile ID, model, endpoint, format, mode, transcript language, local labeling and part boundaries. Changing these can require new requests.
+**Cancel** asks for confirmation. **Cancel and discard** stops new uploads and discards partial transcription results. Starting again sends the audio from the beginning. Previously saved transcripts and notes stay intact. The provider may still bill received requests, and a native speaker pass already in progress may finish locally. After an interruption or failure, start transcription again with the same profile to reuse matching completed parts. Finch checks the audio, profile ID, model, endpoint, format, mode, transcript language, vocabulary hints, local labeling and part boundaries. Changing these can require new requests.
 
 A successful transcription clears partial results. Transcribing again after success sends audio again, even if Finch can reuse local speaker analysis. Replacing the audio or deleting the recording clears both caches.
 

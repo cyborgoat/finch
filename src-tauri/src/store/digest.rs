@@ -188,8 +188,7 @@ impl Store {
         if let Some(digest) = raw.and_then(|raw| serde_json::from_str(&raw).ok()) {
             return Ok(digest);
         }
-        // Older libraries are populated on first use. Never overwrite a newer
-        // revision when the recording changed while Chat was preparing.
+        // Rebuild a missing or stale cache only while its source revision is current.
         let current = Self::read(&db, &r.id)?;
         if chat::revision(&current)? != stamp {
             return Err(corrections::STALE.into());

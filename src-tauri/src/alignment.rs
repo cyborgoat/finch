@@ -73,18 +73,20 @@ fn timed(
         if let Some(last) = out.last_mut() {
             last.text.push_str(&text[cursor..index]);
         }
-        let speaker = item["speaker"].as_str().map(|name| {
-            if part > 0 {
-                format!("{part} · {name}")
-            } else {
-                name.into()
-            }
-        });
+        let speaker = match &item["speaker"] {
+            Value::String(name) if !name.trim().is_empty() => Some(name.trim().to_owned()),
+            Value::Number(id) => Some(id.to_string()),
+            _ => None,
+        };
+        let speaker_id = speaker
+            .as_ref()
+            .map(|name| format!("provider:{part}:{name}"));
         cursor = index + token.len();
         out.push(Segment {
             start,
             end,
             speaker,
+            speaker_id,
             text: text[if out.is_empty() { 0 } else { index }..cursor].into(),
             ..Default::default()
         });

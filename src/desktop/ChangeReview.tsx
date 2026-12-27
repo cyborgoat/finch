@@ -8,7 +8,7 @@ import type { Proposal } from "./proposals"
 import { clock, report, useText } from "./api"
 
 // Highlight the smallest changed span on word boundaries in both languages.
-function difference(before: string, after: string) {
+export function difference(before: string, after: string) {
   const words = new Intl.Segmenter(undefined, { granularity: "word" })
   const parts = (s: string) =>
     Array.from(words.segment(s), (entry) => entry.segment)

@@ -24,7 +24,7 @@ Finch runs on macOS and Windows. Recording, playback, editing, manual notes and 
 | Reopen a closed conversation | [Chat tabs and History](features.md#manage-chat-tabs) |
 | Choose Fast or Precise, interpret progress or retry a job | [Long recordings](long-audio.md) |
 | Identify speakers during transcription or understand estimated turn boundaries | [Speaker separation](diarization.md) |
-| Label my own turns or remove my enrollment | [Personal voiceprint](voiceprint-profiles.md) |
+| Recognize speakers or manage voiceprints | [Saved voices](voiceprint-profiles.md) |
 
 ## Developing Finch
 

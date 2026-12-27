@@ -1,5 +1,4 @@
 use crate::store::*;
-use serde::{Deserialize, Deserializer};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -32,32 +31,6 @@ fn validate(c: &Config) -> Result<()> {
 }
 
 // Most recently selected first. The first entry is the only active connection.
-pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Vec<Config>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Stored {
-        Profiles(Vec<Config>),
-        Legacy(Config),
-    }
-    Ok(match Stored::deserialize(d)? {
-        Stored::Profiles(list) => list,
-        Stored::Legacy(c) if c.model.is_empty() => vec![],
-        Stored::Legacy(mut c) => {
-            c.id = "legacy".into();
-            c.name = match c.protocol.as_str() {
-                "openai" => "OpenAI".into(),
-                "openrouter" => "OpenRouter".into(),
-                "anthropic" => "Anthropic".into(),
-                _ => c.model.clone(),
-            };
-            if c.protocol != "anthropic" {
-                c.protocol = "openai".into();
-            }
-            vec![c]
-        }
-    })
-}
-
 fn list<'a>(prefs: &'a mut Settings, kind: &str) -> Result<&'a mut Vec<Config>> {
     match kind {
         "speech" => Ok(&mut prefs.speech),
@@ -75,6 +48,24 @@ fn find(profiles: &[Config], id: &str) -> Result<usize> {
 
 // Derive credential access from the saved profile, never from client-supplied metadata.
 pub fn prepare(prefs: &mut Settings, kind: &str, draft: &mut Config) -> Result<Option<Config>> {
+    if kind == "speech" {
+        draft.note_vocabulary = false;
+        if draft.speech_hints.len() > 20
+            || (!draft.speech_hints.is_empty()
+                && crate::providers::hint_cost(&draft.speech_hints) > 200)
+        {
+            return Err("Select up to 20 terms and 200 tokens.".into());
+        }
+        if draft
+            .speech_hints
+            .iter()
+            .any(|t| !prefs.vocabulary.iter().any(|e| &e.term == t))
+        {
+            return Err("Vocabulary changed. Reopen the entry and try again.".into());
+        }
+    } else {
+        draft.speech_hints.clear();
+    }
     let profiles = list(prefs, kind)?;
     draft.url = draft.url.trim().trim_end_matches('/').into();
     draft.model = draft.model.trim().into();
@@ -101,8 +92,11 @@ pub fn prepare(prefs: &mut Settings, kind: &str, draft: &mut Config) -> Result<O
 }
 
 fn vault(kind: &str, c: &Config) -> Result<keyring::Entry> {
-    // Older installs used the endpoint as the account until the first key rotation.
-    let account = c.credential.as_deref().unwrap_or(&c.url);
+    let account = c
+        .credential
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .ok_or("Missing credential ID. Save a new API key in Settings.")?;
     keyring::Entry::new("com.cyborgoat.finch", &format!("{kind}:{account}")).map_err(err)
 }
 
@@ -198,7 +192,7 @@ fn save(db: &Store, kind: &str, mut config: Config, key: Option<String>) -> Resu
                 db.credentials.store(kind, &config, value)?;
                 created = true;
             }
-            retired = old.filter(|p| p.keyed);
+            retired = old.filter(|p| p.credential.is_some());
         }
         if let Some(saved) = profiles.iter_mut().find(|p| p.id == config.id) {
             *saved = config.clone();
@@ -235,7 +229,7 @@ fn change_profile(db: &Store, kind: &str, id: &str, delete: bool) -> Result<Sett
         let selected = profiles.remove(find(profiles, id)?);
         if !delete {
             profiles.insert(0, selected);
-        } else if selected.keyed {
+        } else if selected.credential.is_some() {
             retired = Some(selected);
         }
         Ok(())
@@ -259,7 +253,6 @@ pub async fn delete_profile(db: State<'_, Store>, kind: String, id: String) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn profile(name: &str) -> Config {
         Config {
@@ -277,6 +270,7 @@ mod tests {
         let mut c = profile("work");
         c.keyed = true;
         c.id = "one".into();
+        c.credential = Some("saved".into());
         let id = || KeyId::new("llm", &c);
         assert!(keys.load(id(), || Err("denied".into())).is_err());
         let first = keys.load(id(), || Ok("stored".into())).unwrap();
@@ -309,27 +303,27 @@ mod tests {
     }
 
     #[test]
-    fn legacy_connections_keep_their_credential_address_and_format() {
-        let mut raw = serde_json::to_value(Settings::default()).unwrap();
-        raw["speech"] = json!({"provider":"custom","url":"https://example.com/v1",
-            "model":"speech","keyed":true,"format":"verbose_json"});
-        raw["llm"] = json!({"provider":"anthropic","url":"https://api.anthropic.com",
-            "model":"claude","keyed":true});
-        let p: Settings = serde_json::from_value(raw.clone()).unwrap();
-        assert_eq!(p.speech[0].protocol, "openai");
-        assert_eq!(p.speech[0].format, "verbose_json");
-        assert_eq!(p.llm[0].protocol, "anthropic");
-        assert_eq!(p.llm[0].context_window, ContextWindow::Auto);
-        assert_eq!(p.llm[0].thinking_effort, ThinkingEffort::Auto);
-        assert_eq!(p.llm[0].max_output_tokens, None);
-        assert_eq!(p.llm[0].spelling_timeout_minutes, None);
-        assert!(!p.llm[0].legacy_max_tokens);
-        assert!(p.llm[0].keyed && p.llm[0].credential.is_none());
-        raw["speech"] = json!({"provider":"","model":"","url":"","keyed":false});
-        assert!(serde_json::from_value::<Settings>(raw)
-            .unwrap()
-            .speech
-            .is_empty());
+    fn credentials_require_a_saved_id() {
+        let mut c = profile("Work");
+        c.keyed = true;
+        assert!(vault("llm", &c).is_err());
+    }
+
+    #[test]
+    fn hint_selection_is_bounded_and_checked_against_the_library() {
+        let mut prefs = Settings::default();
+        let mut draft = profile("Speech");
+        assert!(draft.speech_hints.is_empty() && !draft.note_vocabulary);
+        draft.speech_hints = vec!["MAAP".into()];
+        assert!(prepare(&mut prefs, "speech", &mut draft).is_err());
+        prefs.vocabulary.push(vocabulary::Spelling {
+            term: "MAAP".into(),
+            variants: vec!["map".into()],
+        });
+        draft.speech_hints = vec!["MAAP".into(); 21];
+        assert!(prepare(&mut prefs, "speech", &mut draft).is_err());
+        draft.speech_hints.truncate(1);
+        prepare(&mut prefs, "speech", &mut draft).unwrap();
     }
 
     #[test]
@@ -352,7 +346,6 @@ mod tests {
         inactive.thinking_effort = ThinkingEffort::Medium;
         inactive.max_output_tokens = std::num::NonZeroU32::new(8192);
         inactive.spelling_timeout_minutes = std::num::NonZeroU16::new(5);
-        inactive.legacy_max_tokens = true;
         let updated = save(&db, "llm", inactive, None).unwrap();
         assert_eq!(updated.llm[0].max_output_tokens, None);
         assert_eq!(updated.llm[0].id, second.id);
@@ -364,7 +357,6 @@ mod tests {
         assert_eq!(edited.thinking_effort, ThinkingEffort::Medium);
         assert_eq!(edited.max_output_tokens.unwrap().get(), 8192);
         assert_eq!(edited.spelling_timeout_minutes.unwrap().get(), 5);
-        assert!(edited.legacy_max_tokens);
         assert_eq!(edited.id, first.id);
         edited.name = "Personal".into();
         let saved = save(&db, "llm", edited, None).unwrap();

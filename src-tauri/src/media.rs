@@ -101,8 +101,7 @@ pub async fn join_parts(parts: Vec<PathBuf>) -> Result<PathBuf> {
     Ok(output)
 }
 
-// Called with the library lock held. Leave legacy previews untouched because
-// older Finch versions can still be using them without holding that lock.
+// Only clean files owned by the preview recorder while holding the library lock.
 pub(crate) fn clean_previews(dir: &Path) -> std::io::Result<()> {
     for file in fs::read_dir(dir)?.flatten() {
         if file.file_type().is_ok_and(|ty| ty.is_file()) && preview_name(&file.path()) {
@@ -493,9 +492,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path().into()).unwrap();
         let wav = store.staging.join(format!("finch-preview-{}.wav", uid()));
-        let legacy = store.staging.join(format!("{}.wav", uid()));
+        let unprefixed = store.staging.join(format!("{}.wav", uid()));
         let unrelated = store.staging.join("other.wav");
-        for path in [&wav, &legacy, &unrelated] {
+        for path in [&wav, &unprefixed, &unrelated] {
             fs::write(path, b"fixture").unwrap();
         }
         assert!(stage(&store, wav.to_str().unwrap()).is_ok());
@@ -504,6 +503,6 @@ mod tests {
         drop(store);
         let _next = Store::open(root.path().into()).unwrap();
         assert!(!wav.exists());
-        assert!(legacy.exists() && unrelated.exists());
+        assert!(unprefixed.exists() && unrelated.exists());
     }
 }

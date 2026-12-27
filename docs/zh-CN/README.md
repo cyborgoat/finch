@@ -22,7 +22,7 @@
 | 找回关闭的对话 | [标签页与历史](features.md#manage-chat-tabs) |
 | 调整主题、间距或字号 | [自定义工作区](features.md#customize-the-workspace) · [键盘快捷键](features.md#keyboard-shortcuts) |
 | 选择 Fast 或 Precise，恢复中断的任务 | [长录音与重试](long-audio.md) |
-| 区分不同人的发言，自动标记自己的声音 | [本机区分说话人](diarization.md) · [个人声纹](voiceprint-profiles.md) |
+| 区分不同人的发言，自动识别已保存的声音 | [本机区分说话人](diarization.md) · [已保存的声音](voiceprint-profiles.md) |
 
 ## 参与开发
 

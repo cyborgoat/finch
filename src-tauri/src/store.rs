@@ -34,7 +34,7 @@ pub struct Segment {
     pub start: f64,
     pub end: f64,
     pub speaker: Option<String>,
-    // Missing on legacy/provider rows until renamed. An empty ID is a manual exception.
+    // The detected voice stays stable when displayed names merge.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker_id: Option<String>,
     #[serde(default)]
@@ -43,7 +43,6 @@ pub struct Segment {
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Transcript {
-    // Absent on unedited transcripts so existing chat revision hashes stay valid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correction: Option<String>,
     // Zero is the untimed transcript, timed rows are one-based.
@@ -181,7 +180,6 @@ pub enum ContextWindow {
 pub struct Config {
     pub id: String,
     pub name: String,
-    #[serde(alias = "provider")]
     pub protocol: String,
     pub mode: Mode,
     pub credential: Option<String>,
@@ -194,9 +192,12 @@ pub struct Config {
     pub model_output_limit: Option<std::num::NonZeroU32>,
     pub max_output_tokens: Option<std::num::NonZeroU32>,
     pub spelling_timeout_minutes: Option<std::num::NonZeroU16>,
-    pub legacy_max_tokens: bool,
     pub keyed: bool,
     pub format: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub speech_hints: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub note_vocabulary: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Copy, Default)]
 #[serde(rename_all = "lowercase")]
@@ -278,6 +279,8 @@ pub struct Settings {
     pub diarization: bool,
     #[serde(default)]
     pub match_voice: bool,
+    #[serde(default)]
+    pub voices: Vec<crate::speakers::registry::Voice>,
     pub language: String,
     #[serde(default)]
     pub transcript_language: TranscriptLanguage,
@@ -286,9 +289,7 @@ pub struct Settings {
     pub format: String,
     pub name: String,
     pub autosave: bool,
-    #[serde(deserialize_with = "crate::profiles::deserialize")]
     pub speech: Vec<Config>,
-    #[serde(deserialize_with = "crate::profiles::deserialize")]
     pub llm: Vec<Config>,
 }
 fn enabled() -> bool {
@@ -303,6 +304,7 @@ impl Default for Settings {
             vocabulary: vec![],
             diarization: true,
             match_voice: false,
+            voices: vec![],
             language: "en".into(),
             transcript_language: TranscriptLanguage::Auto,
             output: "en".into(),
@@ -327,7 +329,7 @@ pub struct Store {
     pub root: PathBuf,
     pub staging: PathBuf,
     db: Mutex<Connection>,
-    speaker_undo: Mutex<Option<assignment::Undo>>,
+    speaker_undo: Mutex<Option<Vec<assignment::Undo>>>,
     _library_lock: std::fs::File,
     pub credentials: crate::profiles::Credentials,
     pub review_confirmations: Mutex<HashMap<String, tokio::sync::oneshot::Sender<bool>>>,
@@ -380,7 +382,7 @@ impl Store {
  CREATE TABLE IF NOT EXISTS chunks(recording TEXT,part INTEGER,stamp TEXT NOT NULL,fragment TEXT NOT NULL,PRIMARY KEY(recording,part));
  CREATE TABLE IF NOT EXISTS history(recording TEXT,completed INTEGER,job TEXT);
  UPDATE library SET data=json_set(data,'$.job.status','failed','$.job.error','Interrupted') WHERE json_extract(data,'$.job.status')='running';").map_err(err)?;
-        chat::migrate(&conn)?;
+        chat::initialize(&conn)?;
         Ok(Self {
             staging,
             credentials: Default::default(),
@@ -618,9 +620,6 @@ impl Store {
         let tx = db.transaction().map_err(err)?;
         let mut r = Self::read(&tx, id)?;
         let running = r.busy();
-        // Older releases kept checkpoints after cancellation. Discard them before
-        // another job can replace the marker and silently reuse the old work.
-        let prior_cancel = r.job.take_if(|j| j.status == "cancelled");
         let old_audio = r.audio.file.clone();
         let correction = r.transcript.correction.clone();
         let previous = r
@@ -630,9 +629,10 @@ impl Store {
             .map(|n| n.id.clone())
             .collect::<Vec<_>>();
         edit(&mut r, &tx)?;
-        if let Some(job) = prior_cancel
+        if let Some(job) = r
+            .job
             .as_ref()
-            .or_else(|| r.job.as_ref().filter(|j| j.status == "cancelled"))
+            .filter(|j| running && j.status == "cancelled")
         {
             match job.kind.as_str() {
                 "speech" => tx.execute("DELETE FROM chunks WHERE recording=?", [id]),
@@ -769,9 +769,7 @@ mod tests {
     use super::*;
     #[test]
     fn appearance_defaults_and_persists() {
-        let mut legacy = serde_json::to_value(Settings::default()).unwrap();
-        legacy.as_object_mut().unwrap().remove("appearance");
-        let prefs: Settings = serde_json::from_value(legacy).unwrap();
+        let prefs = Settings::default();
         assert!(matches!(prefs.appearance.theme, Theme::System));
         assert!(matches!(prefs.appearance.density, Density::Compact));
         assert!(matches!(
@@ -796,9 +794,7 @@ mod tests {
 
     #[test]
     fn transcript_language_defaults_and_persists() {
-        let mut old = serde_json::to_value(Settings::default()).unwrap();
-        old.as_object_mut().unwrap().remove("transcript_language");
-        let prefs: Settings = serde_json::from_value(old).unwrap();
+        let prefs = Settings::default();
         assert_eq!(prefs.transcript_language.code(), None);
 
         let dir = tempfile::tempdir().unwrap();

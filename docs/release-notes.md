@@ -1,26 +1,27 @@
-Finch 0.0.10 lets you apply corrections while spelling checks continue and makes it easier to follow work across recordings.
+Finch 0.0.11 adds local speaker recognition for multiple people, vocabulary hints and a way to retry one transcript segment. The desktop now uses black and white in both themes, with green for the Finch logo and audio waveform.
 
-**Updated installers.** If you installed the original 0.0.10 build, download and install it again to get the new spelling timeout controls. The version number is unchanged.
+## Name and recognize speakers
 
-## Check spelling in Chat
+- Select **Speaker 1** beside a timestamp, enter a name and choose **Save**. Give another speaker the same name to group their turns automatically. **Undo** reverses the last change for ten seconds. Numbered labels stay in English in both interface languages.
+- Open **Settings → Speakers → Add voice** to record a sample, or choose **Save voiceprint** from the waveform editor or a transcript turn. Preview and adjust a 4–30 second selection containing one person speaking clearly. Enroll other people only with their permission.
+- Voiceprints stay in the current library on this device. Finch automatically names confident matches in future transcriptions. For an existing transcript, choose **Speakers → Identify saved voices** and review the suggestions before applying them.
 
-- Choose **Check spelling**, add optional instructions, then send. You can also ask in English or Chinese, including corrections like “It’s spelled Acme.”
-- **Apply selected** updates the transcript immediately. Keep reviewing new suggestions as they arrive. Use **Stop** in Chat to end a running check.
-- Finch checks smaller groups of ambiguous matches and gives slow models time to finish while they’re making progress. If a reply skips matches, Finch keeps valid decisions and retries the unresolved ones.
-- Active model output keeps the check running. After 3 minutes without progress, Finch asks whether to continue or stop and keep the results so far. Change the interval under **Settings → Language models → Edit → Advanced settings → Spelling check idle timeout**.
-- If checking still falls short, Chat shows how many matches remain unchecked and why. **Retry spelling check** starts a fresh check against the current transcript.
+## Improve a transcript
 
-## Follow work across recordings
+- Import a TXT, CSV or TSV file in **Settings → Vocabulary**. Each speech profile can send up to 20 selected terms within a 200-token budget. Language models can use matching terms for notes and summaries. Both options are off by default.
+- Choose **⋯ → Transcribe this segment** to send just that clip to a saved speech model. Compare the result, edit it if needed, then apply or discard it. Your active model stays the same.
 
-- Chat shows its current step in the message list. Use the **Processing** filter and the spinner beside another recording to return to its active chat.
-- Finch asks before cancelling transcription, summaries or note generation and discarding progress. A failed job keeps matching completed steps for recovery.
-- Chat retries a missing tool call once for exact counts, quotations and speaker statistics. If the model still can’t run the lookup, Finch explains the problem.
+[Saved voices](https://github.com/x21labs/finch/blob/v0.0.11/docs/voiceprint-profiles.md) · [Transcript corrections](https://github.com/x21labs/finch/blob/v0.0.11/docs/features.md#correct-a-transcript) · [简体中文指南](https://github.com/x21labs/finch/blob/v0.0.11/docs/zh-CN/README.md)
 
-[Transcript corrections](https://github.com/x21labs/finch/blob/v0.0.10/docs/features.md#correct-a-transcript) · [Chat](https://github.com/x21labs/finch/blob/v0.0.10/docs/features.md#ask-about-a-recording) · [Long recordings and recovery](https://github.com/x21labs/finch/blob/v0.0.10/docs/long-audio.md)
+## Before updating
+
+**Back up your library and finish pending work first.** Finch no longer upgrades older chat databases or imports single-model settings. You may need to start a fresh library, recreate model profiles or re-enter API keys. If you used a shared personal voiceprint, enroll your voice again in each library. Earlier Chat citations may become unavailable, and unfinished jobs may need to restart.
+
+OpenAI endpoints must accept `max_completion_tokens` for requests with an output limit. Anthropic continues to use `max_tokens`.
 
 ## Downloads
 
-- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.10/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
-- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.10/Finch-0.0.10-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
+- **[Download for Mac](https://github.com/x21labs/finch/releases/download/v0.0.11/Finch.dmg)** — Open the DMG and drag Finch to Applications. Works on Apple Silicon and Intel Macs with macOS 14.2 or later.
+- **[Download for Windows](https://github.com/x21labs/finch/releases/download/v0.0.11/Finch-0.0.11-x64-setup.exe)** — Run the installer on Windows 10 or 11 (x64).
 
 You may see a security warning. The Mac app is unnotarized and the Windows installer is unsigned.

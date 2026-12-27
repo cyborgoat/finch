@@ -106,7 +106,7 @@ fn validate(edits: &mut [Correction]) -> Result<()> {
 
 // Match locally, so unrelated names and unused aliases stay in the library.
 // Unicode word boundaries also handle unspaced Chinese text.
-pub(super) fn hints<'a>(
+pub(in crate::providers) fn hints<'a>(
     vocabulary: &[vocabulary::Spelling],
     texts: impl Iterator<Item = &'a str>,
     mut budget: usize,

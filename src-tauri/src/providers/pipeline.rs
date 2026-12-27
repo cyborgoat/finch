@@ -130,16 +130,22 @@ impl Tracker {
     }
 }
 fn analysis_stamp(r: &Recording, p: &Settings, shift: f32) -> String {
-    json!([
-        "windowed-v1",
+    use sha2::{Digest, Sha256};
+    let voices: Vec<_> = p
+        .voices
+        .iter()
+        .filter(|v| p.match_voice && v.enabled)
+        .map(|v| (&v.id, &v.model, v.label(p)))
+        .collect();
+    // Only the effective names matter. A replacement rotates the voice ID.
+    let inputs = json!([
+        "speakers-v2",
         r.audio.file,
         include_str!("../../models/manifest.json"),
         shift,
-        p.match_voice,
-        p.name,
-        p.language
-    ])
-    .to_string()
+        voices
+    ]);
+    format!("{:02x?}", Sha256::digest(inputs.to_string()).as_slice())
 }
 async fn analyze(
     db: &Store,
@@ -155,11 +161,16 @@ async fn analyze(
         return Ok(turns);
     }
     let report = track.clone();
+    let references = if p.match_voice {
+        speakers::registry::references(db, p)?
+    } else {
+        vec![]
+    };
     let turns = speakers::analyze(
+        references,
         dir.into(),
         shift,
         db.path(&r.audio),
-        p,
         track.cancel.clone(),
         move |stage, n| report.speakers(stage, n),
     )
@@ -228,8 +239,9 @@ impl Batch<'_> {
     ) -> Result<(usize, CachedChunk, bool)> {
         let id = &self.recording.id;
         let c = &self.api.config;
-        let mut stamp = json!([
-            "v4-verified-overlap",
+        use sha2::{Digest, Sha256};
+        let inputs = json!([
+            "verified-overlap-v5",
             pad,
             self.recording.audio.file,
             c.id,
@@ -240,13 +252,11 @@ impl Batch<'_> {
             self.local_labels,
             span.start,
             span.end,
-            total
-        ])
-        .to_string();
-        // Auto-detection can still resume uploads made before the language setting.
-        if let Some(language) = self.language {
-            stamp.push_str(language);
-        }
+            total,
+            c.speech_hints,
+            self.language
+        ]);
+        let stamp = format!("{:02x?}", Sha256::digest(inputs.to_string()).as_slice());
         if let Some(mut saved) = self.db.chunk(id, index, &stamp)? {
             if self.precise {
                 for s in &mut saved.fragment.segments {
@@ -333,6 +343,7 @@ impl Batch<'_> {
         let mut language = None;
         let mut next = 0;
         let mut cached = 0;
+        let mut provider_speakers = speakers::ProviderSpeakers::default();
         // Keep the initial wave parallel and contiguous. Enable overlap only
         // after the provider has demonstrated usable word timestamps.
         let mut timed = vec![false; total];
@@ -373,6 +384,9 @@ impl Batch<'_> {
                 while let Some(Some(_)) = complete.get(next) {
                     let chunk = complete[next].take().unwrap();
                     let mut fragment = chunk.fragment;
+                    if !self.precise {
+                        provider_speakers.label(&mut fragment.segments);
+                    }
                     if chunk.padded {
                         if let Some(left) = s.fragments.last_mut() {
                             replace |= asr_audio::restore_preroll(

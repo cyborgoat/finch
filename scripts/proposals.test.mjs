@@ -5,7 +5,7 @@ import {
   nearestTurn,
   activeSegment,
   displayTurns,
-  detectedSpeaker,
+  isSpeakerLabel,
   segmentSeparator,
   timestampLookup,
   speakerGroups,
@@ -65,30 +65,38 @@ test("merged turns retain source rows, break on hidden or unknown speakers and r
   assert.equal(displayTurns(rows).length, 5)
 })
 
-test("the speaker picker defaults to the detected voice across the recording", () => {
-  const rows = ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 1", null].map(
-    (speaker, i) => ({ speaker, start: i, end: i + 1 }),
+test("a shared name combines all turns while numbered labels remain separate", () => {
+  const rows = ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 3", null].map(
+    (speaker, i) => ({ speaker, start: i, end: i + 1, speaker_id: String(i) }),
   )
-  assert.deepEqual(detectedSpeaker(rows, 2, 3), {
-    source: "Speaker 1",
-    count: 3,
-    start: 0,
-    end: 4,
-    wholeName: true,
-  })
-  assert.equal(detectedSpeaker(rows, 4, 4), undefined)
-  rows[0].speaker_id = ""
-  rows[1].speaker_id = "Speaker 2"
-  rows[1].speaker = "Speaker 1"
-  assert.equal(detectedSpeaker(rows, 0, 0), undefined)
-  assert.equal(detectedSpeaker(rows, 1, 3), undefined)
-  assert.deepEqual(detectedSpeaker(rows, 3, 3), {
-    source: "Speaker 1",
+  const first = speakerGroups(rows).get("Speaker 1")
+  assert.deepEqual(first, {
+    color: 0,
+    seconds: 2,
+    named: false,
     count: 2,
-    start: 2,
-    end: 4,
-    wholeName: false,
+    start: 0,
+    end: 3,
   })
+  for (const row of rows) {
+    if (row.speaker === "Speaker 1" || row.speaker === "Speaker 3")
+      row.speaker = "林"
+  }
+  const groups = speakerGroups(rows)
+  assert.deepEqual([...groups.keys()], ["林", "Speaker 2"])
+  assert.equal(groups.get("林").count, 3)
+  assert.equal(groups.get("林").end, 4)
+  for (const label of [
+    "Speaker 1",
+    " speaker 2 ",
+    "Speaker A",
+    "spk_3",
+    "说话人 2",
+  ]) {
+    assert.equal(isSpeakerLabel(label), true)
+  }
+  for (const person of ["林", "Alex", "J"])
+    assert.equal(isSpeakerLabel(person), false)
 })
 
 test("paragraph breaks and bilingual spacing preserve text anchors", () => {
@@ -137,14 +145,14 @@ test("speaker filters prioritize names, total duration, then first appearance", 
   const groups = speakerGroups([
     { speaker: "Speaker 1", start: 0, end: 10 },
     { speaker: "June", start: 10, end: 11 },
-    { speaker: "说话人 2", start: 11, end: 23 },
+    { speaker: "Speaker 2", start: 11, end: 23 },
     { speaker: "Me", start: 23, end: 25 },
-    { speaker: "2 · A", start: 25, end: 35 },
+    { speaker: "Speaker 3", start: 25, end: 35 },
     { speaker: "June", start: 35, end: 37 },
   ])
   assert.deepEqual(
     [...groups.keys()],
-    ["June", "Me", "说话人 2", "Speaker 1", "2 · A"],
+    ["June", "Me", "Speaker 2", "Speaker 1", "Speaker 3"],
   )
   assert.equal(groups.get("June").color, 1)
 })

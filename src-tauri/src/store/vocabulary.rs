@@ -68,6 +68,14 @@ fn update(db: &Store, change: Change) -> Result<Settings> {
                 .iter()
                 .position(|e| *e == previous)
                 .ok_or("Vocabulary changed. Reopen the entry and try again.")?;
+            if item
+                .as_ref()
+                .is_none_or(|new| new.term.trim() != previous.term)
+            {
+                for p in &mut prefs.speech {
+                    p.speech_hints.retain(|s| s != &previous.term);
+                }
+            }
             entries.remove(i);
         }
         if let Some(item) = item {

@@ -76,7 +76,7 @@ impl Budget {
             // Let the OpenAI-compatible server choose the final reply limit.
             return;
         };
-        let field = if anthropic || config.legacy_max_tokens {
+        let field = if anthropic {
             "max_tokens"
         } else {
             "max_completion_tokens"

@@ -5,7 +5,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 // One row per question/answer pair. Citations are stored inline and resolve only
 // against the exact source revision used to answer the question.
-pub fn migrate(db: &Connection) -> Result<()> {
+pub fn initialize(db: &Connection) -> Result<()> {
     db.execute_batch(
         "PRAGMA foreign_keys=ON;
          CREATE TABLE IF NOT EXISTS chat_threads(
@@ -15,44 +15,13 @@ pub fn migrate(db: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS chat_messages(
            id TEXT PRIMARY KEY, thread TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
            created INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '',
-           model TEXT NOT NULL, revision BLOB NOT NULL, status TEXT NOT NULL, error TEXT);
+           model TEXT NOT NULL, revision BLOB NOT NULL, status TEXT NOT NULL, error TEXT,
+           mentions TEXT NOT NULL DEFAULT '[]', thinking TEXT NOT NULL DEFAULT '',
+           context TEXT, decisions TEXT);
          CREATE INDEX IF NOT EXISTS chat_by_thread ON chat_messages(thread);
          UPDATE chat_messages SET status='interrupted' WHERE status='running';",
     )
-    .map_err(err)?;
-    if !db
-        .column_exists(None, "chat_messages", "mentions")
-        .map_err(err)?
-    {
-        db.execute(
-            "ALTER TABLE chat_messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '[]'",
-            [],
-        )
-        .map_err(err)?;
-    }
-    if !db
-        .column_exists(None, "chat_messages", "thinking")
-        .map_err(err)?
-    {
-        db.execute(
-            "ALTER TABLE chat_messages ADD COLUMN thinking TEXT NOT NULL DEFAULT ''",
-            [],
-        )
-        .map_err(err)?;
-    }
-    for column in ["context", "decisions"] {
-        if !db
-            .column_exists(None, "chat_messages", column)
-            .map_err(err)?
-        {
-            db.execute(
-                &format!("ALTER TABLE chat_messages ADD COLUMN {column} TEXT"),
-                [],
-            )
-            .map_err(err)?;
-        }
-    }
-    Ok(())
+    .map_err(err)
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -102,15 +71,13 @@ pub struct Turn {
 }
 
 pub fn revision(record: &Recording) -> Result<Vec<u8>> {
-    let data = serde_json::to_vec(&(&record.audio.file, &record.transcript, &record.notes))
-        .map_err(err)?;
-    let mut hash = Sha256::new();
-    hash.update(data);
-    // Keep existing chat links valid in libraries without side notes.
-    if !record.side_notes.is_empty() {
-        hash.update(serde_json::to_vec(&record.side_notes).map_err(err)?);
-    }
-    Ok(hash.finalize().to_vec())
+    let sources = (
+        &record.audio.file,
+        &record.transcript,
+        &record.notes,
+        &record.side_notes,
+    );
+    Ok(Sha256::digest(serde_json::to_vec(&sources).map_err(err)?).to_vec())
 }
 
 impl Store {
@@ -208,20 +175,13 @@ impl Store {
             }
             current
         } else {
-            // A greeting references no evidence. Reuse the saved revision without
-            // decoding the recording. Older libraries may have no digest yet.
-            let saved: Option<Vec<u8>> = tx
-                .query_row(
-                    "SELECT revision FROM recording_memory WHERE recording=?",
-                    [id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(err)?;
-            match saved {
-                Some(stamp) => stamp,
-                None => revision(&Self::read(&tx, id)?)?,
-            }
+            // A greeting needs no evidence. Read only the stored revision.
+            tx.query_row(
+                "SELECT revision FROM recording_memory WHERE recording=?",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(err)?
         };
         let title: String = question
             .split_whitespace()

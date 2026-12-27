@@ -12,9 +12,19 @@ use std::sync::atomic::AtomicBool;
 
 const STALE: &str =
     "The transcript, template or recovery draft changed. Generate a new note from Notes.";
-// Keep existing recovery drafts usable. This includes the selected style,
-// format, language and user name. Step keys hash the actual rendered prompt.
+fn vocabulary(p: &Settings) -> &[vocabulary::Spelling] {
+    if p.llm.first().is_some_and(|c| c.note_vocabulary) {
+        &p.vocabulary
+    } else {
+        &[]
+    }
+}
 fn task_identity(kind: &str, prefs: &Settings) -> Result<String> {
+    let template = template_identity(kind, prefs)?;
+    let input = serde_json::to_vec(&(template, vocabulary(prefs))).map_err(err)?;
+    Ok(format!("{:02x?}", Sha256::digest(input).as_slice()))
+}
+fn template_identity(kind: &str, prefs: &Settings) -> Result<String> {
     if kind == "meeting_summary" {
         return Ok(writing_prompt(
             kind,
@@ -151,6 +161,7 @@ impl NotePlan {
 }
 
 struct Writer<'a> {
+    vocabulary: &'a [vocabulary::Spelling],
     plan: NotePlan,
     api: &'a Api,
     run: note_runs::Run<'a>,
@@ -531,6 +542,7 @@ pub(super) async fn generate(
     let plan = NotePlan::new(kind, prefs);
     let template = prompt(kind, prefs, SOURCE)?;
     let mut writer = Writer {
+        vocabulary: vocabulary(prefs),
         plan,
         api,
         retried: AtomicBool::new(run.read("empty-retry")?.is_some()),

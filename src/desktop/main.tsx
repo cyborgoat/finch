@@ -1272,6 +1272,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
                     seek={playTurn}
                     run={() => void run("speech").catch(report)}
                     setup={() => void run("speech").catch(report)}
+                    speechSettings={() => setup("speech")}
                     speakers={() => setup("speakers")}
                   />
                 ) : (
@@ -1353,7 +1354,7 @@ function Workspace({ prefs }: { prefs: Settings }) {
         />
       )}
       {editing && r && (
-        <EditAudio r={r} close={() => edit(false)} done={saved} />
+        <EditAudio prefs={prefs} r={r} close={() => edit(false)} done={saved} />
       )}
       {renaming && !settings && (
         <Rename

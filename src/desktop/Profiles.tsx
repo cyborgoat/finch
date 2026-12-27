@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query"
 import { labels } from "./labels"
 import { Icon, Menu, Picker } from "./controls"
 import { ModelGuide } from "./ModelGuide"
@@ -240,7 +241,6 @@ const blank: Config = {
   model_context_limit: null,
   max_output_tokens: null,
   spelling_timeout_minutes: null,
-  legacy_max_tokens: false,
   format: "auto",
   mode: "fast",
   keyed: false,
@@ -409,9 +409,11 @@ function httpWarning(base: string, t: ReturnType<typeof useText>) {
 export function Connection({
   kind,
   profiles,
+  vocabulary,
   ref,
   lock,
 }: Profiles & {
+  vocabulary: { term: string }[]
   ref: Ref<ProfileEditor>
   lock: (locked: boolean) => void
 }) {
@@ -479,6 +481,11 @@ export function Connection({
     set({
       ...draft,
       ...patch,
+      ...(patch.url !== undefined &&
+        normalizedBaseUrl(patch.url) !== baseUrl && {
+          speech_hints: [],
+          note_vocabulary: false,
+        }),
       ...(changedModel && {
         model_context_limit: null,
         model_output_limit: null,
@@ -501,7 +508,9 @@ export function Connection({
     draft.model_output_limit !== saved.model_output_limit ||
     draft.max_output_tokens !== saved.max_output_tokens ||
     draft.spelling_timeout_minutes !== saved.spelling_timeout_minutes ||
-    draft.legacy_max_tokens !== saved.legacy_max_tokens ||
+    JSON.stringify(draft.speech_hints ?? []) !==
+      JSON.stringify(saved.speech_hints ?? []) ||
+    !!draft.note_vocabulary !== !!saved.note_vocabulary ||
     draft.name !== saved.name ||
     draft.url !== saved.url ||
     draft.unverified_tls_url !== saved.unverified_tls_url ||
@@ -750,6 +759,8 @@ export function Connection({
                       name = profile.name.slice(0, 70) + suffix + " " + n++
                     navigate({
                       ...profile,
+                      speech_hints: [],
+                      note_vocabulary: false,
                       name,
                       id: "",
                       keyed: false,
@@ -868,6 +879,25 @@ export function Connection({
                 )}
           </p>
         </>
+      )}
+      {speech ? (
+        <SpeechHints
+          vocabulary={vocabulary}
+          selected={draft.speech_hints ?? []}
+          change={(speech_hints) => update({ speech_hints })}
+        />
+      ) : (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={!!draft.note_vocabulary}
+            onChange={(e) => update({ note_vocabulary: e.target.checked })}
+          />
+          {t(
+            "Send matching vocabulary when generating notes",
+            "生成笔记时发送匹配的词汇",
+          )}
+        </label>
       )}
       <h3>{t("Connection", "连接")}</h3>
       <label>
@@ -1225,5 +1255,101 @@ export function Connection({
         </footer>
       </div>
     </fieldset>
+  )
+}
+
+function SpeechHints({
+  vocabulary,
+  selected,
+  change,
+}: {
+  vocabulary: { term: string }[]
+  selected: string[]
+  change: (terms: string[]) => void
+}) {
+  const t = useText()
+  const [query, search] = useState("")
+  const count = useQuery({
+    queryKey: ["hint-count", selected],
+    queryFn: () => call("hint_tokens", { terms: selected }),
+    enabled: selected.length > 0,
+    staleTime: Infinity,
+  })
+  const results = vocabulary
+    .filter(
+      ({ term }) =>
+        !selected.includes(term) &&
+        term.toLowerCase().includes(query.trim().toLowerCase()),
+    )
+    .slice(0, 30)
+  return (
+    <details className="hintList">
+      <summary>
+        {t(...labels.hints)} · {selected.length}/20{" "}
+        {selected.length > 0 && count.data !== undefined && (
+          <span className={count.data > 200 ? "danger" : ""}>
+            {" "}
+            · {count.data}/200 tokens
+          </span>
+        )}
+      </summary>
+      <small>
+        {t(
+          "Send selected spellings with each audio request. Choose up to 200 tokens for models that support prompts.",
+          "将选中的拼写随每次音频请求发送。仅适用于支持提示的模型，最多 200 个 token。",
+        )}
+      </small>
+      <div className="hintTerms">
+        {selected.map((s) => (
+          <button
+            key={s}
+            onClick={() => change(selected.filter((v) => v !== s))}
+          >
+            {s} ×
+          </button>
+        ))}
+      </div>
+      {vocabulary.length ? (
+        <>
+          <label>
+            {t("Search vocabulary", "搜索词汇表")}
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          <div className="hintTerms">
+            {results.map(({ term }) => (
+              <button
+                key={term}
+                disabled={selected.length >= 20}
+                onClick={() => {
+                  change([...selected, term])
+                  search("")
+                }}
+              >
+                + {term}
+              </button>
+            ))}
+          </div>
+        </>
+      ) : (
+        <small>
+          {t(
+            "Add terms in Settings → Vocabulary.",
+            "请前往设置 → 词汇表添加词条。",
+          )}
+        </small>
+      )}
+      {selected.length > 0 && (count.data ?? 0) > 200 && (
+        <p className="danger">
+          {t(
+            "Over 200 tokens. Remove a term first.",
+            "超过 200 个 token，请先移除词条。",
+          )}
+        </p>
+      )}
+    </details>
   )
 }

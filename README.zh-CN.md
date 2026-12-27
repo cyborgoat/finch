@@ -28,7 +28,7 @@ Finch 是一款基于 Tauri 2 的开源桌面应用。录音库保存在你的�
 
 **转写会把音频发送到你选择的语音 API。** AI 笔记和对话共用当前语言模型。生成笔记时，模型会收到转写、模板和相关写作偏好。对话会发送问题、来源信息、相关历史消息及允许范围内的片段。输入 `@` 可引用已保存的笔记，指定草稿时也会发送草稿正文。全文审阅可能分批发送所有允许的内容。一次操作可能产生多次 API 请求和费用。
 
-两类服务都可以按需配置。Finch 自带在本机 CPU 上运行的说话人区分模型，也支持录入个人声纹。要完全离线使用，请按 [Ollama 本地配置指南](docs/zh-CN/local-ollama.md)下载语音和语言模型。也可以查看 [OpenRouter 等服务的配置示例](docs/zh-CN/quickstart.md#connect-a-speech-api)。
+两类服务都可以按需配置。Finch 自带在本机 CPU 上运行的说话人区分模型，也支持[保存多位说话人的声纹](docs/zh-CN/voiceprint-profiles.md)。要完全离线使用，请按 [Ollama 本地配置指南](docs/zh-CN/local-ollama.md)下载语音和语言模型。也可以查看 [OpenRouter 等服务的配置示例](docs/zh-CN/quickstart.md#connect-a-speech-api)。
 
 ## 处理长会议
 

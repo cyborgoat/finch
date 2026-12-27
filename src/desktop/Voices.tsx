@@ -1,82 +1,159 @@
-import { Progress } from "./Progress"
 import { useEffect, useEffectEvent, useRef, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { confirm } from "@tauri-apps/plugin-dialog"
-import { Mic, Square, Trash2, Fingerprint, ShieldCheck } from "lucide-react"
-import { pausePlayback } from "./Player"
-import { type Settings, call, useText, clock } from "./api"
+import { Ellipsis, Fingerprint, Mic, Plus, Square } from "lucide-react"
+import { toast } from "sonner"
+import { AudioRange, pausePlayback } from "./Player"
+import { Menu, Modal, Picker } from "./controls"
+import { Progress } from "./Progress"
+import { labels } from "./labels"
+import { isSpeakerLabel } from "./transcriptTimeline"
+import {
+  type Settings,
+  type Voice,
+  type SampleSource,
+  type RecordingData,
+  call,
+  client,
+  clock,
+  providerMessage,
+  useText,
+} from "./api"
 
-export function Voices({
+function saved(prefs: Settings) {
+  client.setQueryData(["settings"], prefs)
+  void client.invalidateQueries({ queryKey: ["voice"] })
+}
+type Clip = { record: RecordingData; start: number; end: number; name?: string }
+type FormOptions = {
+  clip?: Clip
+  replace?: Voice
+  rename?: Voice
+}
+export function VoiceForm({
   prefs,
-  lock,
-  save,
-}: {
-  prefs: Settings
-  save: (patch: Partial<Settings>) => Promise<void>
-  lock: (value: boolean) => void
-}) {
+  close,
+  clip,
+  replace,
+  rename,
+}: FormOptions & { prefs: Settings; close: (saved?: boolean) => void }) {
   const t = useText()
-  const status = useQuery({
-    queryKey: ["voice"],
-    queryFn: () => call("voice_status"),
-  })
-  const profile = status.data
-  const [busy, setBusy] = useState(false),
-    [recording, setRecording] = useState(false)
-  const [seconds, setSeconds] = useState(0),
-    [level, setLevel] = useState(0)
-  const [enrolling, setEnrolling] = useState(false)
+  const people = prefs.voices ?? []
+  const me = people.find((v) => v.personal)
+  const display = (v: Voice) =>
+    v.personal ? prefs.name.trim() || t("Me", "我") : v.name
+  const existing =
+    replace ?? rename ?? people.find((v) => display(v) === clip?.name)
+  const [choice, select] = useState(existing?.id ?? "new")
+  const person = people.find((v) => v.id === choice)
+  const personal = choice === "me" || !!person?.personal
+  const [name, setName] = useState(
+    rename ? display(rename) : (clip?.name ?? ""),
+  )
+  const [consent, agree] = useState(false)
+  const [start, left] = useState(clip?.start ?? 0)
+  const [end, right] = useState(clip?.end ?? 0)
+  const [recording, record] = useState(false)
+  const [seconds, time] = useState(0)
+  const [level, meter] = useState(0)
+  const [busy, working] = useState(false)
   const [error, fail] = useState("")
   const stopping = useRef(false)
-  async function work(task: () => Promise<void>) {
-    setBusy(true)
-    lock(true)
-    fail("")
-    try {
-      await task()
-    } catch (e) {
-      fail(String(e))
-    } finally {
-      setBusy(false)
-      lock(false)
-    }
+  const invalidRange =
+    clip &&
+    (!(end - start >= 4 && end - start <= 30) ||
+      start < 0 ||
+      end > clip.record.audio.duration)
+  const reserved = (rename || choice === "new") && isSpeakerLabel(name)
+  const disabled =
+    !!reserved ||
+    busy ||
+    !!invalidRange ||
+    (!personal && !person && !name.trim()) ||
+    (!personal && !consent && !rename) ||
+    (!!rename && !name.trim())
+  function problem(e: unknown) {
+    fail(providerMessage(String(e), t))
+  }
+  async function enroll(source: SampleSource) {
+    saved(
+      await call("enroll_voice", {
+        enrollment: {
+          source,
+          personal,
+          consent,
+          name: person?.name ?? name,
+          replace: person?.id,
+        },
+      }),
+    )
+    toast.success(t("Voiceprint saved", "声纹已保存"))
+    close(true)
   }
   async function begin() {
-    pausePlayback()
-    setBusy(true)
-    lock(true)
+    if (disabled) return
+    working(true)
     fail("")
     try {
-      await call("start_capture", { microphone: true, system: false })
-      setSeconds(0)
-      setLevel(0)
-      setRecording(true)
+      if (rename) {
+        saved(
+          await call("update_voice", { id: rename.id, name, remove: false }),
+        )
+        close(true)
+        return
+      }
+      if (
+        person &&
+        !(await confirm(
+          t(
+            "Replace the voiceprint for " + display(person) + "?",
+            "替换 " + display(person) + " 的声纹？",
+          ),
+          { kind: "warning" },
+        ))
+      )
+        return
+      pausePlayback()
+      if (clip)
+        await enroll({
+          kind: "recording",
+          id: clip.record.id,
+          audio: clip.record.audio.file,
+          start,
+          end,
+        })
+      else {
+        await call("start_capture", { microphone: true, system: false })
+        time(0)
+        meter(0)
+        record(true)
+      }
     } catch (e) {
-      fail(String(e))
-      lock(false)
+      problem(e)
     } finally {
-      setBusy(false)
+      working(false)
     }
   }
   async function finish(keep: boolean) {
     if (stopping.current) return
     stopping.current = true
-    setRecording(false)
-    setEnrolling(keep)
-    await work(async () => {
-      const clip = await call("stop_capture")
-      if (!keep) {
-        await call("discard_audio", { file: clip.file })
-        return
+    working(true)
+    record(false)
+    try {
+      const sample = await call("stop_capture")
+      if (keep) await enroll({ kind: "microphone", file: sample.file })
+      else {
+        await call("discard_audio", { file: sample.file })
+        close()
       }
-      await call("enroll_voice", { file: clip.file })
-      await status.refetch()
-      await save({ diarization: true, match_voice: true })
-    })
-    setEnrolling(false)
-    stopping.current = false
+    } catch (e) {
+      problem(e)
+    } finally {
+      working(false)
+      stopping.current = false
+    }
   }
-  const end = useEffectEvent((save: boolean) => void finish(save))
+  const stop = useEffectEvent((keep: boolean) => void finish(keep))
   useEffect(() => {
     if (!recording) return
     let active = true
@@ -85,12 +162,12 @@ export function Voices({
         void call("meter")
           .then(({ microphone, elapsed }) => {
             if (!active) return
-            setSeconds(elapsed)
-            setLevel(microphone?.peak ?? 0)
-            if (elapsed >= 15) end(true)
+            time(elapsed)
+            meter(microphone?.peak ?? 0)
+            if (elapsed >= 15) stop(true)
           })
           .catch(() => {
-            if (active) end(false)
+            if (active) stop(false)
           }),
       100,
     )
@@ -99,22 +176,216 @@ export function Voices({
       clearInterval(timer)
     }
   }, [recording])
-  async function remove() {
+  function dismiss() {
+    if (!busy) {
+      if (recording) void finish(false)
+      else close()
+    }
+  }
+  return (
+    <Modal
+      wide={!!clip}
+      close={dismiss}
+      title={
+        rename ? t("Rename speaker", "重命名说话人") : t(...labels.saveVoice)
+      }
+    >
+      <div className="stack">
+        {recording ? (
+          <>
+            <p>
+              {t(
+                "Speak naturally, one person at a time. The sample saves at 15 seconds.",
+                "请单独自然说话，录满 15 秒后自动保存。",
+              )}
+            </p>
+            <div className="row">
+              <b>{clock(seconds)} / 00:15</b>
+              <meter min="0" max="1" value={Math.sqrt(level)} />
+            </div>
+          </>
+        ) : (
+          <>
+            {!rename && !replace && (
+              <Picker
+                showLabel
+                label={t("Speaker", "说话人")}
+                value={choice}
+                onChange={(v) => {
+                  select(v)
+                  agree(false)
+                }}
+                options={[
+                  ["new", t("New speaker", "新说话人")],
+                  ...(!me ? [["me", t("My voice", "我的声音")] as const] : []),
+                  ...people.map(
+                    (v) =>
+                      [
+                        v.id,
+                        display(v),
+                        t("Replace voiceprint", "替换声纹"),
+                      ] as const,
+                  ),
+                ]}
+              />
+            )}
+            {(rename || choice === "new") && (
+              <label>
+                {t("Name", "姓名")}
+                <input
+                  value={name}
+                  disabled={busy}
+                  aria-invalid={!!reserved}
+                  maxLength={100}
+                  onChange={(e) => setName(e.target.value)}
+                />
+                {reserved && (
+                  <small className="danger">
+                    {t(...labels.speakerNameRequired)}
+                  </small>
+                )}
+              </label>
+            )}
+            {replace && <strong>{display(replace)}</strong>}
+            {!rename && (
+              <small>
+                {t(
+                  "Use 10–15 seconds of clear speech from one person. Voiceprints stay on this device.",
+                  "建议选用 10 至 15 秒单人清晰语音。声纹仅保存在本机。",
+                )}
+              </small>
+            )}
+            {clip && (
+              <>
+                <AudioRange
+                  r={clip.record}
+                  start={start}
+                  end={end}
+                  left={left}
+                  right={right}
+                />
+                <small className={invalidRange ? "danger" : ""}>
+                  {invalidRange
+                    ? t(
+                        "Select 4–30 seconds of audio.",
+                        "请选择 4 到 30 秒的音频。",
+                      )
+                    : t("Selection", "选区") +
+                      " · " +
+                      (end - start).toFixed(2) +
+                      " s"}
+                </small>
+              </>
+            )}
+            {!personal && !rename && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  onChange={(e) => agree(e.target.checked)}
+                />
+                {t(
+                  "This person agreed to save their voiceprint.",
+                  "此人已同意保存其声纹。",
+                )}
+              </label>
+            )}
+          </>
+        )}
+        {error && (
+          <p role="alert" className="danger">
+            {error}
+          </p>
+        )}
+        {busy && <Progress label={t("Working…", "处理中…")} />}
+        <footer>
+          <button disabled={busy} onClick={dismiss}>
+            {t("Cancel", "取消")}
+          </button>
+          {recording ? (
+            <button
+              className="primary"
+              disabled={seconds < 6}
+              onClick={() => void finish(true)}
+            >
+              <Square />
+              {t("Use sample", "使用样本")}
+            </button>
+          ) : (
+            <button
+              className="primary"
+              disabled={disabled}
+              onClick={() => void begin()}
+            >
+              {rename ? (
+                t("Save", "保存")
+              ) : clip ? (
+                t(...labels.saveVoice)
+              ) : (
+                <>
+                  <Mic />
+                  {t("Record a sample", "录制样本")}
+                </>
+              )}
+            </button>
+          )}
+        </footer>
+      </div>
+    </Modal>
+  )
+}
+
+export function Voices({
+  prefs,
+  lock,
+  save,
+  blocked,
+}: {
+  prefs: Settings
+  lock: (v: boolean) => void
+  save: (patch: Partial<Settings>) => Promise<void>
+  blocked: boolean
+}) {
+  const t = useText()
+  const status = useQuery({
+    queryKey: ["voice"],
+    refetchOnWindowFocus: false,
+    retry: false,
+    queryFn: () => call("voice_status"),
+  })
+  const [form, show] = useState<FormOptions>()
+  const [busy, set] = useState(false)
+  const [error, fail] = useState("")
+  function open(opts: FormOptions) {
+    lock(true)
+    show(opts)
+  }
+  async function work(task: () => Promise<void>) {
+    lock(true)
+    set(true)
+    fail("")
+    try {
+      await task()
+    } catch (e) {
+      fail(providerMessage(String(e), t))
+    } finally {
+      set(false)
+      lock(false)
+    }
+  }
+  const people = prefs.voices ?? []
+  const remove = async (v: Voice) => {
     if (
       !(await confirm(
         t(
-          "Delete your voiceprint? Existing transcript names stay in place.",
-          "删除个人声纹？现有转写文本中的姓名会保留。",
+          "Remove this voiceprint? Existing transcript names stay in place.",
+          "删除此声纹？已有转写中的姓名会保留。",
         ),
         { kind: "warning" },
       ))
     )
       return
-    await work(async () => {
-      await call("remove_voice")
-      await status.refetch()
-      await save({ match_voice: false })
-    })
+    saved(await call("update_voice", { id: v.id, remove: true }))
   }
   return (
     <div className="stack">
@@ -122,121 +393,119 @@ export function Voices({
         <input
           type="checkbox"
           checked={prefs.diarization}
-          disabled={busy || recording}
+          disabled={busy}
           onChange={(e) =>
             void work(() => save({ diarization: e.target.checked }))
           }
         />
         {t("Separate speakers on this device", "在本机区分说话人")}
       </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={prefs.match_voice}
+          disabled={busy || !prefs.diarization || !people.length}
+          onChange={(e) =>
+            void work(() => save({ match_voice: e.target.checked }))
+          }
+        />
+        {t("Recognize saved voices", "识别已保存的声音")}
+      </label>
       <p>
         {t(
-          "Finch identifies speakers locally. Choose Fast or Precise in your speech model profile.",
-          "Finch 在本机区分说话人。可在语音识别模型配置中选择 Fast 或 Precise 模式。",
+          "Finch labels confident matches during local speaker separation. Voiceprints stay in system credentials for this library. Microphone samples are deleted after processing.",
+          "Finch 在本机区分说话人时标注高置信度的匹配。声纹存放在系统凭据中，仅供此录音库使用。录制的样本在处理后删除。",
         )}
       </p>
-      <div className="voiceCard stack">
+      <div className="stack voiceCard">
         <header>
-          <h2 className="row">
-            <Fingerprint />
-            {t("My voiceprint", "我的声纹")}
-          </h2>
-          {profile?.enrolled && (
-            <small>
-              {profile.stale
-                ? t("Re-record required", "请重新录制")
-                : t("Enrolled", "已录入")}
-            </small>
-          )}
+          <h3>{t("Saved voices", "已保存的声音")}</h3>
+          <button
+            className="primary"
+            disabled={busy || blocked}
+            onClick={() => open({})}
+          >
+            <Plus />
+            {t("Add voice", "添加声音")}
+          </button>
         </header>
-        <p>
-          {t(
-            "Read aloud for 10–15 seconds in a quiet room. Finch stores your voiceprint in system credentials to label you in future recordings. The sample is deleted after processing.",
-            "在安静的环境中朗读 10–15 秒。Finch 将声纹存入系统凭据，用于在之后的录音中标注你。录制样本会在处理后删除。",
-          )}
-        </p>
-        {recording ? (
-          <>
-            <p className="prompt">
-              {t(
-                "Today I’m recording a short sample of my voice. I want to remember the details of each conversation, from the first idea to the final decision.",
-                "今天我在录制自己的声音。我希望记下每次对话中的细节，从最初的灵感到最后的决定，让重要的想法随时都能找到。",
+        {people.map((v) => {
+          const name = v.personal ? prefs.name.trim() || t("Me", "我") : v.name
+          return (
+            <div key={v.id} className="voiceItem">
+              <Fingerprint />
+              <strong>{name}</strong>
+              {v.personal && <small>{t("You", "你")}</small>}
+              {status.data?.stale.includes(v.id) ? (
+                <small>{t("Re-record required", "请重新录制")}</small>
+              ) : (
+                !v.enabled && <small>{t("Disabled", "已停用")}</small>
               )}
-            </p>
-            <div className="row">
-              <b>{clock(seconds)} / 00:15</b>
-              <meter min="0" max="1" value={Math.sqrt(level)} />
-            </div>
-            <footer>
-              <button onClick={() => void finish(false)}>
-                {t("Cancel", "取消")}
-              </button>
-              <button
-                className="primary"
-                disabled={seconds < 6}
-                onClick={() => void finish(true)}
+              <Menu
+                icon={<Ellipsis />}
+                label={t("Manage voice", "管理声音") + " · " + name}
               >
-                <Square />
-                {t("Use sample", "使用样本")}
-              </button>
-            </footer>
-          </>
-        ) : (
-          <>
-            {profile?.enrolled && !profile.stale && (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  disabled={busy || !prefs.diarization}
-                  checked={prefs.match_voice}
-                  onChange={(e) =>
-                    void work(() => save({ match_voice: e.target.checked }))
+                <button disabled={busy} onClick={() => open({ rename: v })}>
+                  {t("Rename", "重命名")}
+                </button>
+                <button
+                  disabled={busy || blocked}
+                  onClick={() => open({ replace: v })}
+                >
+                  {t("Replace voiceprint", "替换声纹")}
+                </button>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void work(async () =>
+                      saved(
+                        await call("update_voice", {
+                          id: v.id,
+                          enabled: !v.enabled,
+                          remove: false,
+                        }),
+                      ),
+                    )
                   }
-                />
-                {t("Label matching turns as ", "将匹配的发言标记为 ")}
-                {prefs.name.trim() || t("Me", "我")}
-              </label>
-            )}
-            <div className="row">
-              <button disabled={busy} onClick={() => void begin()}>
-                <Mic />
-                {busy
-                  ? t("Working…", "处理中…")
-                  : profile?.enrolled
-                    ? t("Replace voiceprint", "重新录制")
-                    : t("Record my voice", "录制我的声音")}
-              </button>
-              {profile?.enrolled && (
+                >
+                  {v.enabled ? t("Disable", "停用") : t("Enable", "启用")}
+                </button>
                 <button
                   className="danger"
                   disabled={busy}
-                  onClick={() => void remove()}
+                  onClick={() => void work(() => remove(v))}
                 >
-                  <Trash2 />
                   {t("Remove", "移除")}
                 </button>
-              )}
+              </Menu>
             </div>
-          </>
-        )}
-        {enrolling && (
-          <Progress label={t("Creating voiceprint", "正在创建声纹")} />
-        )}
+          )
+        })}
         <small>
-          <ShieldCheck />
           {t(
-            "Your voiceprint and sample never go to an API.",
-            "声纹和录制样本不会发送到 API。",
+            "To use an existing recording, choose Save voiceprint from its transcript menu or audio editor.",
+            "也可以在转写片段菜单或音频编辑器中选择“保存声纹”。",
           )}
         </small>
+        {(error || status.error) && (
+          <p className="danger">{error || String(status.error)}</p>
+        )}
+        {status.data && (
+          <small>
+            v{status.data.version} · {status.data.segmentation} +{" "}
+            {status.data.embedding}
+          </small>
+        )}
       </div>
-      {(error || status.error) && (
-        <p className="danger">{error || String(status.error)}</p>
-      )}
-      {profile && (
-        <small>
-          v{profile.version} · {profile.segmentation} + {profile.embedding}
-        </small>
+      {form && (
+        <VoiceForm
+          prefs={prefs}
+          {...form}
+          close={() => {
+            show(undefined)
+            lock(false)
+          }}
+        />
       )}
     </div>
   )

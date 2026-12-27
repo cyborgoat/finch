@@ -4,7 +4,9 @@ English · [简体中文](zh-CN/diarization.md)
 
 Choose **Transcribe** or **Save & transcribe** to get text and speaker labels together. **Settings → Speakers → Separate speakers on this device** is enabled by default. Finch groups voices locally while your selected speech service handles transcription. To keep both steps offline, [configure a local speech model](local-ollama.md).
 
-Finch displays consecutive segments from one speaker as a single turn. Use the play button to hear the turn, or select the segment count to listen to individual segments. Click a speaker name to assign a name to all segments from that detected speaker in the recording. Choose **This turn** or **This segment** to correct an exception. **Speakers** renames the displayed name across the recording. For older recordings, Finch uses the existing labels to identify speakers. [Enroll a personal voiceprint](voiceprint-profiles.md) to label your own turns in future recordings.
+Finch labels unnamed voices **Speaker 1**, **Speaker 2** and so on in every interface language. Click a label beside a timestamp, enter a name and choose **Save** or press Enter. If **Speaker 1** and **Speaker 3** are both Alex, enter **Alex** for each. Finch groups their turns under Alex automatically. You can undo the last change for ten seconds.
+
+A name applies to every turn with that label in the recording. You can edit it in the transcript or under **Speakers**. If a segment has no speaker label, naming it affects only that segment. Naming a speaker leaves the audio and saved voices unchanged. [Save a voiceprint](voiceprint-profiles.md) to recognize that person in other recordings.
 
 On long recordings, Finch analyzes 15 minutes at a time. It uses overlapping audio at the boundaries and compares voice samples across windows. A short or ambiguous sample can receive a new speaker number. Review names before relying on attributions.
 
@@ -20,7 +22,7 @@ On long recordings, Finch analyzes 15 minutes at a time. It uses overlapping aud
 
 ## Reusing local analysis
 
-Finch reuses matching speaker turns and manual renames for the same recording. Changes to the audio, model manifest, processing mode, voiceprint, matching preferences, display name or interface language can trigger a fresh analysis. A fresh analysis can assign different speaker numbers.
+Finch reuses matching speaker turns and manual renames for the same recording. Changes to the audio, model manifest, processing mode, voiceprint, matching preferences or displayed speaker names can trigger a fresh analysis. A fresh analysis can assign different speaker numbers.
 
 Speaker models load on demand. Initial speech detection can process the whole recording before the first measured progress update. See [performance measurements and regression tests](performance.md).
 

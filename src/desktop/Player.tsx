@@ -1,3 +1,6 @@
+import { VoiceForm } from "./Voices"
+import { labels } from "./labels"
+import type { Settings } from "./api"
 import { Waveform, PlayerClock } from "./Waveform"
 import { Progress } from "./Progress"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -8,6 +11,7 @@ import {
   RotateCcw,
   RotateCw,
   Scissors,
+  Fingerprint,
   AudioLines,
   ChevronDown,
   ChevronUp,
@@ -59,6 +63,7 @@ export function Player({
   compact = false,
   toggleCompact,
   markers,
+  selection,
   disabled = false,
 }: {
   audio: AudioData
@@ -72,6 +77,7 @@ export function Player({
   compact?: boolean
   toggleCompact?: () => void
   markers?: number[]
+  selection?: [number, number]
   disabled?: boolean
 }) {
   const player = useRef<HTMLAudioElement>(null)
@@ -81,6 +87,7 @@ export function Player({
   // Managed filenames change when audio is replaced. Ignore import and trim previews.
   const key = update ? "finch.player.at." + audio.file.split(/[\\/]/).pop() : ""
   const [resume] = useState(() => {
+    if (selection) return selection[0]
     const saved = key ? readNumber(key) : 0
     return saved > 0 && saved < audio.duration - 1 ? saved : 0
   })
@@ -252,6 +259,7 @@ export function Player({
         time={time}
         compact={compact}
         markers={markers}
+        selection={selection}
         seek={seekTo}
         positionRequest={positionRequest}
       />
@@ -339,11 +347,87 @@ export function Player({
     </div>
   )
 }
+export function AudioRange({
+  r,
+  start,
+  end,
+  left,
+  right,
+}: {
+  r: RecordingData
+  start: number
+  end: number
+  left: (n: number) => void
+  right: (n: number) => void
+}) {
+  const [now, setNow] = useState(0)
+  const [seek, jump] = useState<PlaybackRequest>()
+  const t = useText()
+  return (
+    <>
+      <Player
+        audio={r.audio}
+        selection={[start, end]}
+        seek={seek}
+        onTime={setNow}
+      />
+      <div className="row">
+        <label>
+          {t("Start (seconds)", "开始（秒）")}
+          <input
+            type="number"
+            min={0}
+            max={end - 0.5}
+            step=".01"
+            value={start}
+            onChange={(e) => left(Number(e.target.value))}
+          />
+        </label>
+        <label>
+          {t("End (seconds)", "结束（秒）")}
+          <input
+            type="number"
+            max={r.audio.duration}
+            min={start + 0.5}
+            step=".01"
+            value={end}
+            onChange={(e) => right(Number(e.target.value))}
+          />
+        </label>
+      </div>
+      <div className="row trimActions">
+        <button
+          disabled={now > end - 0.5}
+          onClick={() => left(Math.floor(now * 100) / 100)}
+        >
+          {t("Set start here", "设为起点")}
+        </button>
+        <button
+          disabled={now < start + 0.5}
+          onClick={() =>
+            right(Math.min(r.audio.duration, Math.ceil(now * 100) / 100))
+          }
+        >
+          {t("Set end here", "设为终点")}
+        </button>
+        <button
+          disabled={end - start < 0.5}
+          onClick={() => jump({ at: start, end, toggle: "trim" })}
+        >
+          <AudioLines />
+          {t("Preview selection", "试听选区")}
+        </button>
+      </div>
+    </>
+  )
+}
 export function EditAudio({
   r,
+  prefs,
   close,
   done,
 }: {
+  prefs: Settings
   r: RecordingData
   close: () => void
   done: (id: string) => void
@@ -351,9 +435,8 @@ export function EditAudio({
   const [start, left] = useState(0),
     [end, right] = useState(r.audio.duration),
     [silence, toggle] = useState(false)
-  const [now, setNow] = useState(0)
-  const [seek, jump] = useState<PlaybackRequest>(),
-    [busy, set] = useState(false),
+  const [enroll, setEnroll] = useState(false)
+  const [busy, set] = useState(false),
     [error, fail] = useState("")
   const t = useText()
   async function submit(replace: boolean) {
@@ -390,54 +473,27 @@ export function EditAudio({
       }}
     >
       <div className="stack">
-        <Player audio={r.audio} seek={seek} onTime={setNow} />
-        <div className="row">
-          <label>
-            {t("Start (seconds)", "开始（秒）")}
-            <input
-              type="number"
-              min={0}
-              max={end - 0.5}
-              step=".01"
-              value={start}
-              onChange={(e) => left(Number(e.target.value))}
-            />
-          </label>
-          <label>
-            {t("End (seconds)", "结束（秒）")}
-            <input
-              type="number"
-              max={r.audio.duration}
-              min={start + 0.5}
-              step=".01"
-              value={end}
-              onChange={(e) => right(Number(e.target.value))}
-            />
-          </label>
-        </div>
-        <div className="row trimActions">
-          <button
-            disabled={now > end - 0.5}
-            onClick={() => left(Math.floor(now * 100) / 100)}
-          >
-            {t("Set start here", "设为起点")}
-          </button>
-          <button
-            disabled={now < start + 0.5}
-            onClick={() =>
-              right(Math.min(r.audio.duration, Math.ceil(now * 100) / 100))
-            }
-          >
-            {t("Set end here", "设为终点")}
-          </button>
-          <button
-            disabled={end - start < 0.5}
-            onClick={() => jump({ at: start, end, toggle: "trim" })}
-          >
-            <AudioLines />
-            {t("Preview selection", "试听选区")}
-          </button>
-        </div>
+        <AudioRange r={r} start={start} end={end} left={left} right={right} />
+        <button
+          disabled={busy}
+          onClick={() => {
+            pausePlayback()
+            setEnroll(true)
+          }}
+        >
+          <Fingerprint />
+          {t(...labels.saveVoice)}
+        </button>
+        {enroll && (
+          <VoiceForm
+            prefs={prefs}
+            clip={{ record: r, start, end }}
+            close={(saved) => {
+              setEnroll(false)
+              if (saved) close()
+            }}
+          />
+        )}
         <label className="check">
           <input
             type="checkbox"

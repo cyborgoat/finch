@@ -1,5 +1,6 @@
-//! CPU-only speaker segmentation, clustering and private self-recognition.
+//! CPU-only speaker segmentation, clustering and private speaker recognition.
 //! Model-specific values live in models/manifest.json. No network client here.
+pub mod registry;
 use crate::store::*;
 use serde::{Deserialize, Serialize};
 use sherpa_onnx::{
@@ -14,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, State};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Deserialize)]
 struct Model {
@@ -44,16 +46,6 @@ fn model_file(dir: &Path, model: &Model) -> Result<String> {
     }
     Ok(path.to_string_lossy().into_owned())
 }
-fn credential() -> Result<keyring::Entry> {
-    keyring::Entry::new("com.cyborgoat.finch", "personal-voiceprint").map_err(err)
-}
-fn load_profile() -> Result<Option<Vec<u8>>> {
-    match credential()?.get_secret() {
-        Ok(data) => Ok(Some(data)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(err(e)),
-    }
-}
 fn profile(data: &[u8], model: &Model) -> Option<Vec<f32>> {
     let values = data.strip_prefix(model.sha256.as_bytes())?;
     if values.is_empty() || values.len() % 4 != 0 {
@@ -66,36 +58,7 @@ fn profile(data: &[u8], model: &Model) -> Option<Vec<f32>> {
             .collect(),
     )
 }
-#[derive(Serialize)]
-pub struct Status {
-    version: String,
-    segmentation: String,
-    embedding: String,
-    enrolled: bool,
-    stale: bool,
-}
-#[tauri::command]
-pub async fn voice_status() -> Result<Status> {
-    let m = bundle();
-    let saved = load_profile()?;
-    let stale = saved
-        .as_deref()
-        .is_some_and(|data| profile(data, &m.embedding).is_none());
-    Ok(Status {
-        version: m.version,
-        segmentation: m.segmentation.name,
-        embedding: m.embedding.name,
-        enrolled: saved.is_some(),
-        stale,
-    })
-}
-#[tauri::command]
-pub fn remove_voice(db: State<Store>) -> Result<()> {
-    match credential()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => db.invalidate_voice(),
-        Err(e) => Err(err(e)),
-    }
-}
+#[cfg(test)]
 fn read_wave(path: &Path, rate: i32) -> Result<Vec<f32>> {
     read_window(path, rate, 0, u32::MAX)
 }
@@ -230,32 +193,59 @@ fn voice_sample(turns: &[Turn], id: i32, wave: &[f32], rate: usize) -> Vec<f32> 
     }
     sample
 }
-fn identify(
+// Require both sides to agree on a unique best match.
+fn recognize(
+    m: &Bundle,
+    centers: &BTreeMap<i32, Vec<f32>>,
+    refs: &[(String, Vec<f32>)],
+) -> BTreeMap<i32, String> {
+    let mut by_voice = vec![vec![]; refs.len()];
+    let mut candidates = vec![];
+    for (&id, center) in centers {
+        let mut scores = vec![];
+        for (i, (_, v)) in refs.iter().enumerate() {
+            if v.len() != center.len() {
+                continue;
+            }
+            let score = center.iter().zip(v).map(|(x, y)| x * y).sum::<f32>();
+            if score.is_finite() {
+                scores.push((i as i32, score));
+                by_voice[i].push((id, score));
+            }
+        }
+        if let Some((i, _)) = confident_match(m, scores) {
+            candidates.push((id, i as usize));
+        }
+    }
+    let best: Vec<_> = by_voice
+        .into_iter()
+        .map(|s| confident_match(m, s).map(|p| p.0))
+        .collect();
+    candidates
+        .into_iter()
+        .filter(|(id, i)| best[*i] == Some(*id))
+        .map(|(id, i)| (id, refs[i].0.clone()))
+        .collect()
+}
+
+fn speaker_samples(
     extractor: &SpeakerEmbeddingExtractor,
     m: &Bundle,
-    wave: &[f32],
-    turns: &[Turn],
-    reference: &[f32],
-) -> Result<Option<i32>> {
-    if reference.len() != extractor.dim() as usize {
-        return Ok(None);
+    audio: &[f32],
+    local: &[Turn],
+) -> BTreeMap<i32, Option<Vec<f32>>> {
+    let mut samples = BTreeMap::new();
+    for t in local {
+        samples.entry(t.id).or_insert_with(|| {
+            let sample = voice_sample(local, t.id, audio, m.sample_rate as usize);
+            if sample.len() < 2 * m.sample_rate as usize {
+                None
+            } else {
+                embed(extractor, m.sample_rate, &sample)
+            }
+        });
     }
-    let mut scores = BTreeMap::new();
-    for t in turns {
-        if scores.contains_key(&t.id) {
-            continue;
-        }
-        let sample = voice_sample(turns, t.id, wave, m.sample_rate as usize);
-        let score = if sample.len() < 2 * m.sample_rate as usize {
-            -1.
-        } else {
-            embed(extractor, m.sample_rate, &sample)
-                .map(|v| v.iter().zip(reference).map(|(a, b)| a * b).sum::<f32>())
-                .unwrap_or(-1.)
-        };
-        scores.insert(t.id, score);
-    }
-    Ok(confident_match(m, scores.into_iter().collect()).map(|(id, _)| id))
+    samples
 }
 
 fn confident_match(m: &Bundle, mut scores: Vec<(i32, f32)>) -> Option<(i32, f32)> {
@@ -358,6 +348,51 @@ fn thread_count() -> i32 {
     // Four workers were within 4% of six on M5 Pro. Leave capacity for local ASR.
     std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4) as i32)
 }
+fn speaker_id_token(token: &str) -> bool {
+    !token.is_empty()
+        && (token.bytes().all(|b| b.is_ascii_digit())
+            || (token.len() == 1 && token.as_bytes()[0].is_ascii_alphabetic()))
+}
+
+pub const NAME_REQUIRED: &str = "Enter a person’s name instead of a speaker label.";
+
+// Reserve generated labels for unnamed voices. A person's initial is a valid name.
+pub fn is_speaker_label(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    let label = name
+        .split_once('·')
+        .filter(|(part, _)| part.trim().parse::<usize>().is_ok())
+        .map_or(name.as_str(), |(_, label)| label.trim_start());
+    ["speaker", "spk", "说话人"].iter().any(|prefix| {
+        label
+            .strip_prefix(prefix)
+            .is_some_and(|s| speaker_id_token(s.trim_start_matches([' ', '_', '-'])))
+    })
+}
+
+// Provider IDs are scoped to each request. Number them in playback order.
+#[derive(Default)]
+pub struct ProviderSpeakers(std::collections::HashMap<String, String>);
+
+impl ProviderSpeakers {
+    pub fn label(&mut self, segments: &mut [Segment]) {
+        for s in segments {
+            let (Some(label), Some(id)) = (&s.speaker, &s.speaker_id) else {
+                continue;
+            };
+            if speaker_id_token(label) || is_speaker_label(label) {
+                let n = self.0.len() + 1;
+                s.speaker = Some(
+                    self.0
+                        .entry(id.clone())
+                        .or_insert_with(|| format!("Speaker {n}"))
+                        .clone(),
+                );
+            }
+        }
+    }
+}
+
 pub const FAST_SHIFT: f32 = 0.3;
 const IDLE: Duration = Duration::from_secs(900);
 static INFERENCE: std::sync::LazyLock<Mutex<Engines>> =
@@ -379,49 +414,14 @@ fn with_engines<T>(run: impl FnOnce(&mut Engines) -> Result<T>) -> Result<T> {
     cache.last_used = Some(Instant::now());
     result
 }
-#[tauri::command]
-pub async fn enroll_voice(app: AppHandle, db: State<'_, Store>, file: String) -> Result<()> {
-    let path = crate::media::stage(&db, &file)?;
-    let dir = root(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let m = bundle();
-        let samples = read_wave(&path, m.sample_rate);
-        std::fs::remove_file(path).map_err(err)?;
-        let samples = samples?;
-        with_engines(|engines| {
-            let turns = detect(engines.diarizer(&dir, &m, 0.1)?, &m, &samples, |_, _| {})?;
-            let speaker = turns
-                .first()
-                .ok_or("No voice detected. Record at least four seconds of clear speech.")?
-                .id;
-            if turns.iter().any(|s| s.id != speaker) {
-                return Err("More than one voice detected. Record just your own voice.".into());
-            }
-            let sample = voice_sample(&turns, speaker, &samples, m.sample_rate as usize);
-            if sample.len() < 4 * m.sample_rate as usize {
-                return Err("Record at least four seconds of clear speech.".into());
-            }
-            let extractor = engines.extractor(&dir, &m)?;
-            let vector = embed(extractor, m.sample_rate, &sample)
-                .ok_or("Could not extract a voiceprint.")?;
-            let mut data = m.embedding.sha256.into_bytes();
-            data.extend(vector.into_iter().flat_map(f32::to_le_bytes));
-            credential()?.set_secret(&data).map_err(err)
-        })
-    })
-    .await
-    .map_err(err)??;
-    db.invalidate_voice()
-}
 pub async fn analyze(
+    references: Vec<(String, Vec<f32>)>,
     dir: PathBuf,
     shift: f32,
     path: PathBuf,
-    prefs: &Settings,
     token: tokio_util::sync::CancellationToken,
     update: impl Fn(&'static str, u32) + Send + 'static,
 ) -> Result<Vec<Segment>> {
-    let prefs = prefs.clone();
     tauri::async_runtime::spawn_blocking(move || {
         with_engines(|engines| {
             if token.is_cancelled() {
@@ -435,13 +435,7 @@ pub async fn analyze(
             let overlap = 10 * rate;
             let mut voices = Voices::default();
             let mut turns = vec![];
-            let mut mine = None;
             let mut previous = 0;
-            let reference = if prefs.match_voice {
-                load_profile()?.and_then(|v| profile(&v, &m.embedding))
-            } else {
-                None
-            };
             for start in (0..duration).step_by(window as usize) {
                 if token.is_cancelled() {
                     return Err("Cancelled".into());
@@ -481,27 +475,12 @@ pub async fn analyze(
                 if local.is_empty() {
                     continue;
                 }
-                if duration <= window {
-                    if let Some(reference) = &reference {
-                        update("matching", 97);
-                        mine =
-                            identify(engines.extractor(&dir, &m)?, &m, &audio, &local, reference)?;
-                    }
+                if duration <= window && references.is_empty() {
                     turns = local;
                     break;
                 }
                 let extractor = engines.extractor(&dir, &m)?;
-                let mut samples = BTreeMap::new();
-                for t in &local {
-                    samples.entry(t.id).or_insert_with(|| {
-                        let sample = voice_sample(&local, t.id, &audio, rate as usize);
-                        if sample.len() < 2 * rate as usize {
-                            None
-                        } else {
-                            embed(extractor, m.sample_rate, &sample)
-                        }
-                    });
-                }
+                let samples = speaker_samples(extractor, &m, &audio, &local);
                 let mapping = voices.assign(&m, samples);
                 // Overlap is inference context only. Each time belongs to one window.
                 for t in local {
@@ -529,32 +508,20 @@ pub async fn analyze(
                     "No voices detected. Check the audio or turn off speaker separation.".into(),
                 );
             }
-            if duration > window {
-                if let Some(reference) = reference {
-                    update("matching", 97);
-                    mine = voices.matches(&m, &reference).map(|(id, _)| id);
-                }
+            if !references.is_empty() {
+                update("matching", 97);
             }
-            let zh = prefs.language == "zh";
+            let recognized = recognize(&m, &voices.centers, &references);
             let mut labels = BTreeMap::new();
             let analysis_id = crate::store::uid();
             let mut segments = vec![];
             for t in turns {
                 let n = labels.len() + 1;
                 let label = labels.entry(t.id).or_insert_with(|| {
-                    if Some(t.id) == mine {
-                        if !prefs.name.trim().is_empty() {
-                            prefs.name.trim().to_owned()
-                        } else if zh {
-                            "我".into()
-                        } else {
-                            "Me".into()
-                        }
-                    } else if zh {
-                        format!("说话人 {n}")
-                    } else {
-                        format!("Speaker {n}")
-                    }
+                    recognized
+                        .get(&t.id)
+                        .cloned()
+                        .unwrap_or_else(|| format!("Speaker {n}"))
                 });
                 let mut start = t.start;
                 while start < t.end {
@@ -605,6 +572,42 @@ pub fn clip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn speaker_numbers_are_english_and_unique_across_provider_chunks() {
+        let mut speakers = ProviderSpeakers::default();
+        let mut rows =
+            [(1, "A"), (1, "说话人 2"), (1, "A"), (2, "A"), (2, "Lin")].map(|(part, label)| {
+                Segment {
+                    speaker: Some(label.into()),
+                    speaker_id: Some(format!("provider:{part}:{label}")),
+                    ..Default::default()
+                }
+            });
+        speakers.label(&mut rows[..2]);
+        speakers.label(&mut rows[2..]);
+        assert_eq!(rows[0].speaker_id, rows[2].speaker_id);
+        assert_ne!(rows[0].speaker_id, rows[3].speaker_id);
+        assert_eq!(
+            rows.map(|s| s.speaker.unwrap()),
+            ["Speaker 1", "Speaker 2", "Speaker 1", "Speaker 3", "Lin"]
+        );
+        assert!(!is_speaker_label("林") && !is_speaker_label("J"));
+    }
+
+    #[test]
+    fn mutual_voice_matches_reject_ties() {
+        let m = bundle();
+        let a = vec![1., 0.];
+        let b = vec![0., 1.];
+        let refs = vec![("Ada".into(), a.clone()), ("林".into(), b.clone())];
+        let mut centers = BTreeMap::from([(3, a.clone()), (5, b), (7, vec![0.7, 0.7])]);
+        assert_eq!(
+            recognize(&m, &centers, &refs),
+            BTreeMap::from([(3, "Ada".into()), (5, "林".into())])
+        );
+        centers.insert(8, a);
+        assert_eq!(recognize(&m, &centers, &refs).len(), 1);
+    }
     #[test]
     fn voices_survive_window_number_changes() {
         let m = bundle();
@@ -691,9 +694,130 @@ mod tests {
             &voice_sample(&turns[..1], first.id, &audio, 16000),
         )
         .unwrap();
+        let centers = speaker_samples(&extractor, &m, &audio, &turns[1..])
+            .into_iter()
+            .filter_map(|(id, v)| Some((id, v?)))
+            .collect();
         assert_eq!(
-            identify(&extractor, &m, &audio, &turns[1..], &reference).unwrap(),
-            Some(first.id)
+            recognize(&m, &centers, &[("Me".into(), reference)])
+                .get(&first.id)
+                .map(String::as_str),
+            Some("Me")
         );
     }
+}
+
+#[derive(Serialize)]
+pub struct Suggestion {
+    source: String,
+    old: String,
+    name: String,
+    count: usize,
+    start: f64,
+    end: f64,
+    preview: [f64; 2],
+}
+
+// Sample bounded portions of the saved speaker groups. No transcription or
+// full-file decoding is necessary, even if the analysis cache has expired.
+#[tauri::command]
+pub async fn identify_saved(
+    app: AppHandle,
+    db: State<'_, Store>,
+    id: String,
+    audio: String,
+    correction: Option<String>,
+    request: String,
+) -> Result<Vec<Suggestion>> {
+    let key = (id.clone(), request);
+    let token = CancellationToken::new();
+    db.interactive
+        .lock()
+        .unwrap()
+        .insert(key.clone(), token.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let db = app.state::<Store>();
+        let r = db.get(&id)?;
+        r.idle()?;
+        let path = db.path(&r.audio);
+        if r.transcript.correction != correction || path.to_string_lossy() != audio {
+            return Err(corrections::STALE.into());
+        }
+        let p = db.settings()?;
+        let m = bundle();
+        let refs = registry::references(&db, &p)?;
+        if refs.is_empty() {
+            return Err("No available voiceprints.".into());
+        }
+        let dir = root(&app)?;
+        let mut groups: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for s in &r.transcript.segments {
+            let Some(label) = s.speaker.as_deref() else {
+                continue;
+            };
+            let Some(source) = s.speaker_id.as_deref() else {
+                continue;
+            };
+            if !source.is_empty() {
+                groups.entry((source, label)).or_default().push(s);
+            }
+        }
+        let mut previews = vec![];
+        let centers = with_engines(|engines| {
+            let extractor = engines.extractor(&dir, &m)?;
+            let mut centers = BTreeMap::new();
+            for ((source, label), mut rows) in groups {
+                if token.is_cancelled() {
+                    return Err("Cancelled".into());
+                }
+                let count = rows.len();
+                let start = rows[0].start;
+                let end = rows[count - 1].end;
+                rows.sort_by(|a, b| (b.end - b.start).total_cmp(&(a.end - a.start)));
+                let preview = [rows[0].start, rows[0].end.min(rows[0].start + 12.)];
+                let mut samples = vec![];
+                let rate = m.sample_rate as f64;
+                for s in rows.iter().take(5) {
+                    samples.extend(read_window(
+                        &path,
+                        m.sample_rate,
+                        (s.start * rate) as u32,
+                        (s.end.min(s.start + 6.) * rate) as u32,
+                    )?);
+                    if samples.len() >= 12 * m.sample_rate as usize {
+                        break;
+                    }
+                }
+                if samples.len() < 2 * m.sample_rate as usize {
+                    continue;
+                }
+                if let Some(v) = embed(extractor, m.sample_rate, &samples) {
+                    centers.insert(previews.len() as i32, v);
+                    previews.push(Suggestion {
+                        source: source.into(),
+                        old: label.into(),
+                        name: String::new(),
+                        count,
+                        start,
+                        end,
+                        preview,
+                    });
+                }
+            }
+            Ok(centers)
+        })?;
+        let mut out = vec![];
+        for (i, name) in recognize(&m, &centers, &refs) {
+            let item = &mut previews[i as usize];
+            if item.old != name {
+                item.name = name;
+            }
+        }
+        out.extend(previews.into_iter().filter(|s| !s.name.is_empty()));
+        out.sort_by(|a, b| a.start.total_cmp(&b.start));
+        Ok(out)
+    })
+    .await;
+    db.interactive.lock().unwrap().remove(&key);
+    result.map_err(err)?
 }

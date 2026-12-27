@@ -1,3 +1,6 @@
+import { VoiceForm } from "./Voices"
+import { Identify, RetrySegment } from "./SegmentActions"
+import { pausePlayback } from "./Player"
 import { labels } from "./labels"
 import { TranscriptTurn, type TurnPopup } from "./Turn"
 import { TurnMenu } from "./TurnMenu"
@@ -146,6 +149,7 @@ export function Transcript({
   run,
   setup,
   speakers,
+  speechSettings,
 }: {
   ask: (request: ChatRequest) => void
   summary: () => void
@@ -163,7 +167,18 @@ export function Transcript({
   run: () => void
   setup: () => void
   speakers: () => void
+  speechSettings: () => void
 }) {
+  const [action, showAction] = useState<{
+    record: RecordingData
+    first: number
+    last: number
+    mode: "voice" | "identify" | "retry"
+  }>()
+  const dismiss = () => {
+    pausePlayback()
+    showAction(undefined)
+  }
   const editing = corrections.draft
   const partial = !!preview?.length
   const { text, language } = r.transcript
@@ -519,6 +534,36 @@ export function Transcript({
   )
   return (
     <section className="transcript">
+      {action?.mode === "voice" && (
+        <VoiceForm
+          prefs={prefs}
+          close={dismiss}
+          clip={{
+            record: action.record,
+            start: action.record.transcript.segments[action.first].start,
+            end: action.record.transcript.segments[action.last].end,
+            name: groups.get(
+              action.record.transcript.segments[action.first].speaker ?? "",
+            )?.named
+              ? (action.record.transcript.segments[action.first].speaker ??
+                undefined)
+              : undefined,
+          }}
+        />
+      )}
+      {action?.mode === "identify" && (
+        <Identify record={action.record} close={dismiss} seek={seek} />
+      )}
+      {action?.mode === "retry" && (
+        <RetrySegment
+          record={action.record}
+          row={action.first}
+          prefs={prefs}
+          editor={corrections}
+          close={dismiss}
+          seek={seek}
+        />
+      )}
       {popup && (
         <TurnMenu
           popup={popup}
@@ -541,6 +586,23 @@ export function Transcript({
               return next
             })
             if (all && current === old) only(name)
+          }}
+          voice={(first, last) => {
+            pausePlayback()
+            showAction({ record: r, first, last, mode: "voice" })
+          }}
+          identify={
+            prefs.voices?.some((v) => v.enabled)
+              ? () =>
+                  showAction({ record: r, first: 0, last: 0, mode: "identify" })
+              : undefined
+          }
+          retry={(first) => {
+            if (!speech) {
+              speechSettings()
+              return
+            }
+            showAction({ record: r, first, last: first, mode: "retry" })
           }}
           edit={startEdit}
           annotate={editRow}

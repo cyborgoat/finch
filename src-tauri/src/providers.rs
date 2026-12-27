@@ -81,10 +81,8 @@ pub(super) fn helper_effort(configured: ThinkingEffort) -> ThinkingEffort {
     }
 }
 
-fn unsupported_param(lower: &str, names: &[&str], allow_invalid: bool) -> bool {
+fn unsupported_param(lower: &str, names: &[&str]) -> bool {
     let mentions_name = names.iter().any(|name| lower.contains(name));
-    let generic_extra =
-        lower.contains("extra inputs are not permitted") || lower.contains("extra_forbidden");
     let mentions_reason = [
         "unsupported",
         "not supported",
@@ -98,12 +96,11 @@ fn unsupported_param(lower: &str, names: &[&str], allow_invalid: bool) -> bool {
         "extra inputs are not permitted",
         "not allowed",
         "not permitted",
-        "invalid parameter",
+        "invalid",
     ]
     .iter()
-    .any(|term| lower.contains(term))
-        || (allow_invalid && lower.contains("invalid"));
-    (mentions_name && mentions_reason) || (generic_extra && mentions_name)
+    .any(|term| lower.contains(term));
+    mentions_name && mentions_reason
 }
 
 pub(super) enum LlmOutcome {
@@ -119,7 +116,6 @@ struct Api {
     key: profiles::Secret,
     parallelism: AtomicUsize,
     skip_auto_effort: AtomicBool,
-    use_legacy_max_tokens: AtomicBool,
     slots: &'static Semaphore,
     spelling_progress: Option<tokio::sync::watch::Sender<chat::ReviewProgress>>,
 }
@@ -131,7 +127,6 @@ impl Api {
         key: Option<String>,
     ) -> Result<Self> {
         let key = credentials.secret(kind, &config, key)?;
-        let legacy_max_tokens = config.legacy_max_tokens;
         let mut builder = Client::builder();
         let endpoint = reqwest::Url::parse(&config.url).map_err(err)?;
         // This client serves one profile and never follows redirects.
@@ -157,7 +152,6 @@ impl Api {
             key,
             parallelism: AtomicUsize::new(if local { 1 } else { 4 }),
             skip_auto_effort: AtomicBool::new(false),
-            use_legacy_max_tokens: AtomicBool::new(legacy_max_tokens),
             slots: if local { &LOCAL } else { &REMOTE },
             spelling_progress: None,
         })
@@ -236,6 +230,28 @@ impl Api {
             match self.request(request).await {
                 Ok(res) => {
                     let status = res.status().as_u16();
+                    if matches!(status, 400 | 422) && !self.config.speech_hints.is_empty() {
+                        let reason = res.text().await.unwrap_or_default().to_lowercase();
+                        if reason.contains("prompt")
+                            && [
+                                "unsupported",
+                                "not supported",
+                                "unknown",
+                                "not permitted",
+                                "unexpected",
+                                "not allowed",
+                                "unrecognized",
+                                "does not support",
+                            ]
+                            .iter()
+                            .any(|w| reason.contains(w))
+                        {
+                            return Err("This model rejected vocabulary hints. Clear the hints in the speech profile.".into());
+                        }
+                        return Err(format!(
+                            "HTTP {status} · Check the model and response format"
+                        ));
+                    }
                     if attempt == 2 || !matches!(status, 429 | 500 | 502 | 503 | 504) {
                         return self.decode(res).await;
                     }
@@ -278,6 +294,9 @@ impl Api {
                 .mime_str("audio/wav")
                 .map_err(err)?,
         );
+        if !self.config.speech_hints.is_empty() {
+            form = form.text("prompt", self.config.speech_hints.join(", "));
+        }
         if let Some(code) = language {
             form = form.text("language", code);
         }
@@ -347,16 +366,8 @@ impl Api {
         &self,
         mut payload: Value,
         effort_override: Option<ThinkingEffort>,
-    ) -> (Value, bool, bool) {
+    ) -> (Value, bool) {
         let anthropic = self.config.protocol == "anthropic";
-        if !anthropic && self.use_legacy_max_tokens.load(Ordering::Relaxed) {
-            if let Some(value) = payload
-                .as_object_mut()
-                .and_then(|obj| obj.remove("max_completion_tokens"))
-            {
-                payload["max_tokens"] = value;
-            }
-        }
         let auto_effort =
             effort_override.is_some() && self.config.thinking_effort == ThinkingEffort::Auto;
         let effort = if auto_effort && self.skip_auto_effort.load(Ordering::Relaxed) {
@@ -372,7 +383,7 @@ impl Api {
                 payload["reasoning_effort"] = json!(effort);
             }
         }
-        (payload, auto_effort, has_effort)
+        (payload, auto_effort && has_effort)
     }
     fn post_llm(&self, payload: &Value) -> reqwest::RequestBuilder {
         let path = if self.config.protocol == "anthropic" {
@@ -401,10 +412,7 @@ impl Api {
         effort_override: Option<ThinkingEffort>,
         limit: Option<Duration>,
     ) -> Result<LlmOutcome> {
-        let (mut current, auto_effort, mut has_effort) =
-            self.prepare_llm_payload(payload, effort_override);
-        let mut tried_effort = false;
-        let mut tried_legacy = false;
+        let (mut current, mut auto_effort) = self.prepare_llm_payload(payload, effort_override);
         loop {
             let mut request = self.post_llm(&current);
             if let Some(limit) = limit {
@@ -420,12 +428,9 @@ impl Api {
                 return Ok(LlmOutcome::Rejected(status, lower));
             }
             if auto_effort
-                && has_effort
-                && !tried_effort
                 && unsupported_param(
                     &lower,
                     &["reasoning_effort", "output_config", "effort", "thinking"],
-                    true,
                 )
             {
                 self.skip_auto_effort.store(true, Ordering::Relaxed);
@@ -433,23 +438,7 @@ impl Api {
                     obj.remove("reasoning_effort");
                     obj.remove("output_config");
                 }
-                has_effort = false;
-                tried_effort = true;
-                continue;
-            }
-            if !tried_legacy
-                && self.config.protocol != "anthropic"
-                && current.get("max_completion_tokens").is_some()
-                && unsupported_param(&lower, &["max_completion_tokens"], false)
-            {
-                self.use_legacy_max_tokens.store(true, Ordering::Relaxed);
-                if let Some(value) = current
-                    .as_object_mut()
-                    .and_then(|obj| obj.remove("max_completion_tokens"))
-                {
-                    current["max_tokens"] = value;
-                }
-                tried_legacy = true;
+                auto_effort = false;
                 continue;
             }
             return Ok(LlmOutcome::Rejected(status, lower));
@@ -457,7 +446,7 @@ impl Api {
     }
     #[cfg(test)]
     fn llm_request(&self, payload: Value) -> reqwest::RequestBuilder {
-        let (prepared, _, _) = self.prepare_llm_payload(payload, None);
+        let (prepared, _) = self.prepare_llm_payload(payload, None);
         self.post_llm(&prepared)
     }
 }
@@ -550,6 +539,10 @@ pub async fn test_config(
     key: Option<String>,
 ) -> Result<ConnectionTest> {
     profiles::prepare(&mut db.settings()?, &kind, &mut config)?;
+    // A connection probe must never include private spellings.
+    if !config.speech_hints.is_empty() {
+        config.speech_hints = vec!["Finch".into()];
+    }
     let api = Api::new(&db.credentials, &kind, config, key)?;
     let warning = connection_result(test_connection(&api, &kind).await)?;
     let limits = if kind == "llm" && warning.is_none() {
@@ -623,6 +616,85 @@ fn writing_prompt(kind: &str, p: &Settings, template: &str) -> String {
     format!("{language} {rules} {style}\n\n{template}")
 }
 #[tauri::command]
+pub async fn hint_tokens(terms: Vec<String>) -> usize {
+    hint_cost(&terms)
+}
+pub(crate) fn hint_cost(terms: &[String]) -> usize {
+    context::tokens(&terms.join(", "))
+}
+
+#[tauri::command]
+pub async fn retranscribe_segment(
+    db: State<'_, Store>,
+    id: String,
+    request: String,
+    profile: Config,
+    target: corrections::Target,
+) -> Result<String> {
+    let key = (id.clone(), request);
+    let token = CancellationToken::new();
+    {
+        let mut active = db.interactive.lock().unwrap();
+        if active.keys().any(|(r, _)| r == &id) {
+            return Err("A request is already running.".into());
+        }
+        active.insert(key.clone(), token.clone());
+    }
+    let result = tokio::select! {
+        biased;
+        _=token.cancelled()=>Err("Cancelled".into()),
+        result=segment(&db,&id,&profile,&target)=>result,
+    };
+    db.interactive.lock().unwrap().remove(&key);
+    result
+}
+
+async fn segment(
+    db: &Store,
+    id: &str,
+    profile: &Config,
+    target: &corrections::Target,
+) -> Result<String> {
+    let check = || -> Result<(Recording, Settings)> {
+        let p = db.settings()?;
+        if !p.speech.contains(profile) {
+            return Err("The speech profile changed. Reopen the segment.".into());
+        }
+        let r = db.get(id)?;
+        r.idle()?;
+        target.check(db, &r)?;
+        Ok((r, p))
+    };
+    let (r, p) = check()?;
+    let span = r
+        .transcript
+        .segments
+        .get(target.row.ok_or(corrections::STALE)?)
+        .ok_or(corrections::STALE)?
+        .clone();
+    if !(span.start >= 0. && span.end > span.start && span.end - span.start <= 720.) {
+        return Err("Invalid audio range.".into());
+    }
+    let path = db.path(&r.audio);
+    let clip = span.clone();
+    let bytes = tokio::task::spawn_blocking(move || {
+        crate::speakers::clip(hound::WavReader::open(path).map_err(err)?, &clip)
+    })
+    .await
+    .map_err(err)??;
+    let api = Api::new(&db.credentials, "speech", profile.clone(), None)?;
+    let mut response = api.transcribe(bytes, p.transcript_language.code()).await?;
+    if profile.model.to_lowercase().contains("qwen3-asr") {
+        crate::alignment::clean_qwen(&mut response);
+    }
+    let text = crate::alignment::parse(&response, &span, 0, false)?.text;
+    check()?;
+    if text.trim().is_empty() {
+        return Err("No speech detected.".into());
+    }
+    Ok(text)
+}
+#[tauri::command]
 pub async fn suggest_title(
     db: State<'_, Store>,
     id: String,
@@ -647,6 +719,16 @@ pub async fn suggest_title(
 
 #[tauri::command]
 pub fn cancel_title(db: State<Store>, id: String, request: String) {
+    cancel_interactive(db, id, request)
+}
+
+#[tauri::command]
+pub fn cancel_retranscription(db: State<Store>, id: String, request: String) {
+    cancel_interactive(db, id, request)
+}
+
+#[tauri::command]
+pub fn cancel_interactive(db: State<Store>, id: String, request: String) {
     if let Some(token) = db.interactive.lock().unwrap().get(&(id, request)) {
         token.cancel();
     }
@@ -790,6 +872,9 @@ pub async fn process(
     resume: Option<bool>,
     confirmed_correction: Option<String>,
 ) -> Result<String> {
+    if db.interactive.lock().unwrap().keys().any(|(r, _)| r == &id) {
+        return Err("A request is already running.".into());
+    }
     let p = db.settings()?;
     let speech = kind == "speech";
     let local_only = kind == "speakers";
@@ -939,32 +1024,23 @@ mod tests {
     use super::*;
     #[test]
     fn output_limits_follow_the_profile_and_api_format() {
-        for (protocol, legacy, limit, expected) in [
-            ("openai", false, None, json!({})),
+        for (protocol, limit, expected) in [
+            ("openai", None, json!({})),
+            ("openai", Some(8192), json!({"max_completion_tokens":8192})),
+            ("anthropic", None, json!({"max_tokens":8192})),
+            ("anthropic", Some(16384), json!({"max_tokens":16384})),
             (
                 "openai",
-                false,
-                Some(8192),
-                json!({"max_completion_tokens":8192}),
-            ),
-            ("openai", true, Some(12345), json!({"max_tokens":12345})),
-            ("anthropic", false, None, json!({"max_tokens":8192})),
-            ("anthropic", false, Some(16384), json!({"max_tokens":16384})),
-            (
-                "openai",
-                false,
                 Some(32768),
                 json!({"max_completion_tokens":32735}),
             ),
-            ("openai", true, Some(32768), json!({"max_tokens":32735})),
-            ("anthropic", false, Some(32768), json!({"max_tokens":32735})),
+            ("anthropic", Some(32768), json!({"max_tokens":32735})),
         ] {
             let config = Config {
                 protocol: protocol.into(),
                 model: "test".into(),
                 url: "http://localhost".into(),
                 max_output_tokens: limit.and_then(std::num::NonZeroU32::new),
-                legacy_max_tokens: legacy,
                 context_window: ContextWindow::K32,
                 ..Default::default()
             };
@@ -1063,7 +1139,11 @@ mod tests {
         )
         .unwrap();
         assert_eq!(parsed.segments[0].start, 720.5);
-        assert_eq!(parsed.segments[0].speaker.as_deref(), Some("2 · A"));
+        assert_eq!(parsed.segments[0].speaker.as_deref(), Some("A"));
+        assert_eq!(
+            parsed.segments[0].speaker_id.as_deref(),
+            Some("provider:2:A")
+        );
         assert_eq!(
             parse_note("TITLE: Finch\n# Notes", "example", "en")
                 .unwrap()
@@ -1114,6 +1194,84 @@ mod workflow {
         assert!(!message.contains("127.0.0.1"));
     }
 
+    #[tokio::test]
+    async fn selective_retry_sends_only_the_requested_clip_and_preferred_terms() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = Config {
+            url: format!("http://{}/v1", listener.local_addr().unwrap()),
+            model: "test".into(),
+            speech_hints: vec!["MAAP".into(), "林".into()],
+            ..Default::default()
+        };
+        db.update_settings(|p| {
+            p.speech = vec![Config::default(), config.clone()];
+            Ok(())
+        })
+        .unwrap();
+        let r:Recording=serde_json::from_value(json!({
+            "id":"x","title":"demo","created":0,"audio":{"file":"test.wav","duration":0.5,"peaks":[]},"notes":[],
+            "transcript":{"text":"A: map","segments":[{"start":0.1,"end":0.3,"speaker":"A","text":"map"}]}
+        })).unwrap();
+        std::fs::write(db.path(&r.audio), include_bytes!("../check.wav")).unwrap();
+        db.insert(&r).unwrap();
+        let target = serde_json::from_value(
+            json!({"audio":db.path(&r.audio),"row":0,"segment":r.transcript.segments[0]}),
+        )
+        .unwrap();
+        let server = std::thread::spawn(move || {
+            for status in [200, 422] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut head = String::new();
+                while !head.ends_with("\r\n\r\n") {
+                    assert!(reader.read_line(&mut head).unwrap() > 0)
+                }
+                let len: usize = head
+                    .to_lowercase()
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length: ")?.parse().ok())
+                    .unwrap();
+                let mut bytes = vec![0; len];
+                reader.read_exact(&mut bytes).unwrap();
+                let data = String::from_utf8_lossy(&bytes);
+                assert!(data.contains("name=\"prompt\"\r\n\r\nMAAP, 林\r\n"));
+                let start = bytes.windows(4).position(|b| b == b"RIFF").unwrap();
+                assert_eq!(
+                    hound::WavReader::new(&bytes[start..]).unwrap().duration(),
+                    3200
+                );
+                let body = if status == 200 {
+                    json!({"text":"MAAP"})
+                } else {
+                    json!({"error":"unsupported prompt"})
+                }
+                .to_string();
+                write!(stream,"HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        assert_eq!(segment(&db, "x", &config, &target).await.unwrap(), "MAAP");
+        assert!(segment(&db, "x", &config, &target)
+            .await
+            .unwrap_err()
+            .contains("rejected vocabulary"));
+        server.join().unwrap();
+        assert_eq!(
+            db.get("x").unwrap().transcript.segments,
+            r.transcript.segments
+        );
+        db.change("x", |r| {
+            r.transcript.correction = Some(uid());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            segment(&db, "x", &config, &target).await.unwrap_err(),
+            corrections::STALE
+        );
+    }
+
     // Exercise real multipart and chat requests without using a personal recording or key.
     #[tokio::test]
     async fn audio_to_saved_note() {
@@ -1142,6 +1300,7 @@ mod workflow {
                 let response = if speech {
                     assert!(headers.starts_with("POST /v1/audio/transcriptions "));
                     assert!(payload.contains("RIFF"));
+                    assert!(!payload.contains("name=\"prompt\""));
                     assert!(!payload.contains("name=\"language\""));
                     json!({"text":"Project review","segments":[{"speaker":"A","start":0,"end":0.5,"text":"Project review"}]})
                 } else {

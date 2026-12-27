@@ -81,11 +81,7 @@ export const TranscriptTurn = memo(function TranscriptTurn({
         <button
           className="speaker"
           disabled={disabled}
-          title={
-            child
-              ? t("Assign this segment", "指定此片段的说话人")
-              : t("Assign this turn", "指定本次发言的说话人")
-          }
+          title={t("Edit speaker name", "编辑说话人姓名")}
           onClick={(e) =>
             open({ anchor: e.currentTarget, mode: "assign", ...range })
           }

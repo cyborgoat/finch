@@ -191,12 +191,15 @@ fn new_library(path: &Path, source: Option<&Store>) -> Result<Store> {
         // Each copy owns its own credentials. Removing a copied profile must
         // never delete the original library's Keychain entry.
         copy.update_settings(|prefs| {
+            prefs.voices.clear();
+            prefs.match_voice = false;
             for profile in prefs.speech.iter_mut().chain(&mut prefs.llm) {
                 profile.keyed = false;
                 profile.credential = None;
             }
             Ok(())
         })?;
+        copy.invalidate_voice()?;
         drop(copy);
         let database =
             tempfile::TempPath::try_from_path(stage.path().join("library.sqlite")).map_err(err)?;
@@ -396,6 +399,14 @@ mod tests {
         original
             .update_settings(|s| {
                 s.name = "Work".into();
+                s.match_voice = true;
+                s.voices.push(crate::speakers::registry::Voice {
+                    id: uid(),
+                    name: "Alex".into(),
+                    personal: false,
+                    enabled: true,
+                    model: "test".into(),
+                });
                 s.llm.push(Config {
                     keyed: true,
                     credential: Some("private".into()),
@@ -456,6 +467,8 @@ mod tests {
         let copy = new_library(&dest, Some(&original)).unwrap();
         let prefs = copy.settings().unwrap();
         assert_eq!(prefs.name, "Work");
+        assert!(prefs.voices.is_empty() && !prefs.match_voice);
+        assert_eq!(original.settings().unwrap().voices.len(), 1);
         assert!(!prefs.llm[0].keyed && prefs.llm[0].credential.is_none());
         assert!(original.settings().unwrap().llm[0].keyed);
         let migrated = copy.get(&item.id).unwrap();

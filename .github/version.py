@@ -28,9 +28,6 @@ if os.environ["GITHUB_REF"] == "refs/heads/main":
     if event == "push":
         before = os.environ["BEFORE"]
         baseline = json.loads(subprocess.check_output(["git", "show", f"{before}:{manifest}"]))
-        # Before the desktop move, the root manifest only forwarded npm scripts.
-        if "version" not in baseline:
-            baseline = json.loads(subprocess.check_output(["git", "show", f"{before}:frontend/package.json"]))
         publish = baseline["version"] != version
     elif event == "workflow_dispatch":
         publish = os.environ.get("RETRY") == "true"

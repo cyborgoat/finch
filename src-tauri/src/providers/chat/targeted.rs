@@ -595,7 +595,7 @@ async fn classify(
             return Err(CONTEXT_ERROR.into())
         }
         LlmOutcome::Rejected(_, reason)
-            if stream && unsupported_param(&reason, &["stream"], true) =>
+            if stream && unsupported_param(&reason, &["stream"]) =>
         {
             streaming.store(false, Ordering::Relaxed);
             return Err(STREAM_UNSUPPORTED.into());

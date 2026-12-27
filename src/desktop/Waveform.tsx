@@ -131,6 +131,7 @@ export function Waveform({
   time,
   compact,
   markers,
+  selection,
   seek,
   positionRequest,
 }: {
@@ -138,13 +139,25 @@ export function Waveform({
   time: number
   compact: boolean
   markers?: number[]
+  selection?: [number, number]
   seek: (at: number) => void
   positionRequest?: { at: number }
 }) {
   const t = useText()
   const { duration } = audio
   const track = useRef<HTMLDivElement>(null)
-  const [view, setView] = useState({ start: 0, span: duration, follow: true })
+  const [view, setView] = useState(() => {
+    const span = selection
+      ? Math.min(duration, Math.max(20, (selection[1] - selection[0]) * 1.5))
+      : duration
+    return {
+      start: selection
+        ? windowStart((selection[0] + selection[1] - span) / 2, span, duration)
+        : 0,
+      span,
+      follow: true,
+    }
+  })
   const span = compact ? duration : view.span
   const start = compact ? 0 : view.start
   const end = start + span
@@ -296,6 +309,20 @@ export function Waveform({
           seek(at)
         }}
       >
+        {selection &&
+          span > 0 &&
+          selection[0] < end &&
+          selection[1] > start &&
+          selection[1] > selection[0] && (
+            <span
+              className="waveSelection"
+              aria-hidden
+              style={{
+                left: Math.max(0, (100 * (selection[0] - start)) / span) + "%",
+                right: Math.max(0, (100 * (end - selection[1])) / span) + "%",
+              }}
+            />
+          )}
         {compact ? (
           <span style={{ width: 100 * fraction + "%" }} />
         ) : (

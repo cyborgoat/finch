@@ -1,22 +1,35 @@
 import type { Segment } from "./api"
 
-// Recognize Finch's default labels and
-// common provider IDs, including the part prefix on multi-request recordings.
-const automaticLabel =
-  /^(?:\d+\s*·\s*)?(?:(?:speaker|spk|说话人)[ _-]*)?(?:\d+|[a-z])$/i
+export function isSpeakerLabel(name: string) {
+  return /^(?:\d+\s*·\s*)?(?:speaker|spk|说话人)[ _-]*(?:\d+|[a-z])$/i.test(
+    name.trim(),
+  )
+}
 
 export function speakerGroups(segments: Segment[]) {
   const groups = new Map<
     string,
-    { color: number; seconds: number; named: boolean }
+    {
+      color: number
+      seconds: number
+      named: boolean
+      count: number
+      start: number
+      end: number
+    }
   >()
   for (const { speaker, start, end } of segments) {
     if (!speaker) continue
     const person = groups.get(speaker) ?? {
       color: groups.size % 6,
       seconds: 0,
-      named: !automaticLabel.test(speaker.trim()),
+      named: !isSpeakerLabel(speaker),
+      count: 0,
+      start,
+      end,
     }
+    person.count++
+    person.end = end
     person.seconds += Math.max(0, end - start)
     groups.set(speaker, person)
   }
@@ -27,37 +40,6 @@ export function speakerGroups(segments: Segment[]) {
         Number(b.named) - Number(a.named) || b.seconds - a.seconds,
     ),
   )
-}
-
-// Use the original label for older recordings. A manual exception has an
-// explicitly empty ID. Mixed turns can be expanded to choose a single voice.
-export function detectedSpeaker(
-  segments: Segment[],
-  first: number,
-  last: number,
-) {
-  const label = segments[first]?.speaker
-  const source = segments[first]?.speaker_id ?? label
-  if (!label || !source) return
-  for (let i = first; i <= last; i++) {
-    const s = segments[i]
-    if ((s.speaker_id ?? s.speaker) !== source || s.speaker !== label) return
-  }
-  let count = 0,
-    start = 0,
-    end = 0,
-    wholeName = true
-  for (const s of segments) {
-    if (s.speaker !== label) continue
-    if ((s.speaker_id ?? s.speaker) !== source) {
-      wholeName = false
-      continue
-    }
-    if (!count) start = s.start
-    count++
-    end = s.end
-  }
-  return { source, count, start, end, wholeName }
 }
 
 export type Turn = { first: number; last: number; end: number }

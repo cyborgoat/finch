@@ -2006,17 +2006,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn auto_fallback_strips_effort_and_switches_to_legacy_max_tokens() {
+    async fn auto_effort_retry_preserves_the_openai_output_limit() {
         let (api, handle) = mock(
             "openai",
             vec![
                 (
                     400,
                     json!({"error":{"message":"Unknown parameter: 'reasoning_effort'"}}),
-                ),
-                (
-                    400,
-                    json!({"error":{"message":"Unsupported parameter: 'max_completion_tokens'"}}),
                 ),
                 reply("ok", false),
                 reply("ok2", false),
@@ -2033,18 +2029,14 @@ mod tests {
         assert_eq!(first, "ok");
         assert_eq!(second, "ok2");
         let bodies = handle.join().unwrap();
-        assert_eq!(bodies.len(), 4);
+        assert_eq!(bodies.len(), 3);
         assert_eq!(bodies[0]["reasoning_effort"], "low");
         assert_eq!(bodies[0]["max_completion_tokens"], 8192);
         assert!(bodies[1].get("reasoning_effort").is_none());
         assert_eq!(bodies[1]["max_completion_tokens"], 8192);
         assert!(bodies[2].get("reasoning_effort").is_none());
-        assert!(bodies[2].get("max_completion_tokens").is_none());
-        assert_eq!(bodies[2]["max_tokens"], 8192);
-        // Cached flags apply immediately on subsequent calls with no 400 retry.
-        assert!(bodies[3].get("reasoning_effort").is_none());
-        assert!(bodies[3].get("max_completion_tokens").is_none());
-        assert_eq!(bodies[3]["max_tokens"], 8192);
+        assert_eq!(bodies[2]["max_completion_tokens"], 8192);
+        assert!(bodies.iter().all(|body| body.get("max_tokens").is_none()));
     }
 
     #[tokio::test]

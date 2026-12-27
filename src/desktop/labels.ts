@@ -1,5 +1,13 @@
 // Product features and provider fields keep the same names in every locale.
 export const labels = {
+  speakerNameRequired: [
+    "Enter a person’s name instead of a speaker label.",
+    "请填写姓名，不能使用说话人编号。",
+  ],
+  saveVoice: ["Save voiceprint", "保存声纹"],
+  identify: ["Identify saved voices", "识别已保存的声音"],
+  retrySegment: ["Transcribe this segment", "重新转写此片段"],
+  hints: ["Vocabulary hints", "词汇提示"],
   askFinch: "Ask Finch",
   checkSpelling: ["Check spelling", "检查拼写"],
   findVariants: "Find variants",

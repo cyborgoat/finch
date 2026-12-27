@@ -34,8 +34,7 @@ impl<'a> Run<'a> {
             config.model_context_limit = cap(context, config.model_context_limit);
             config.model_output_limit = cap(output, config.model_output_limit);
         } else {
-            // A job can fail before discovery creates a run, and
-            // older releases only persisted the validated recovery draft.
+            // A job can fail before discovery creates a run.
             if resume
                 && tx
                     .query_row(

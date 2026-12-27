@@ -21,10 +21,16 @@ fn settings(db: State<Store>) -> Result<Settings> {
 #[tauri::command]
 fn preferences(db: State<Store>, mut prefs: Settings) -> Result<Settings> {
     db.update_settings(|current| {
+        prefs.voices = std::mem::take(&mut current.voices);
         prefs.vocabulary = std::mem::take(&mut current.vocabulary);
         prefs.templates = std::mem::take(&mut current.templates);
         prefs.speech = std::mem::take(&mut current.speech);
         prefs.llm = std::mem::take(&mut current.llm);
+        if prefs.name != current.name {
+            if let Some(me) = prefs.voices.iter().find(|v| v.personal) {
+                speakers::registry::validate(&prefs, me, Some(&me.id))?;
+            }
+        }
         *current = prefs;
         Ok(())
     })
@@ -95,8 +101,12 @@ fn main() {
             store::library::search_library,
             variants::find_transcript_variants,
             variants::search_transcript,
-            providers::suggest_title,
+            providers::hint_tokens,
+            providers::retranscribe_segment,
+            providers::cancel_interactive,
+            providers::cancel_retranscription,
             providers::cancel_title,
+            providers::suggest_title,
             detail,
             rename,
             store::assignment::speaker,
@@ -122,9 +132,11 @@ fn main() {
             capture::stop_capture,
             capture::meter,
             floating::float_recorder,
-            speakers::voice_status,
-            speakers::remove_voice,
-            speakers::enroll_voice,
+            speakers::registry::voice_status,
+            speakers::registry::update_voice,
+            speakers::registry::enroll_voice,
+            speakers::identify_saved,
+            store::assignment::apply_speakers,
             profiles::save_config,
             profiles::select_profile,
             profiles::delete_profile,

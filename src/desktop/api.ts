@@ -1,3 +1,4 @@
+import { labels } from "./labels"
 import { invoke, type Channel } from "@tauri-apps/api/core"
 import { createContext, useContext, useCallback } from "react"
 import { QueryClient } from "@tanstack/react-query"
@@ -119,6 +120,8 @@ export type RecordingData = Omit<
 }
 export const contextWindows = ["32K", "64K", "128K", "256K"] as const
 export type Config = {
+  speech_hints?: string[]
+  note_vocabulary?: boolean
   id: string
   name: string
   protocol: string
@@ -133,7 +136,6 @@ export type Config = {
   model_output_limit: number | null
   max_output_tokens: number | null
   spelling_timeout_minutes: number | null
-  legacy_max_tokens: boolean
   keyed: boolean
   format: string
 }
@@ -157,7 +159,27 @@ export type VocabularyChange =
   | { action: "save"; previous?: Spelling; item: Spelling }
   | { action: "delete"; previous: Spelling }
 
+export type Voice = {
+  id: string
+  name: string
+  personal: boolean
+  enabled: boolean
+  model: string
+}
+export type SampleSource =
+  | { kind: "microphone"; file: string }
+  | { kind: "recording"; id: string; audio: string; start: number; end: number }
+export type SpeakerSuggestion = {
+  old: string
+  name: string
+  source: string
+  count: number
+  start: number
+  end: number
+  preview: [number, number]
+}
 export type Settings = {
+  voices: Voice[]
   vocabulary: Spelling[]
   appearance: Appearance
   recording_volume: RecordingVolume
@@ -337,7 +359,6 @@ type Commands = {
   pin_recording: [Id & { pinned: boolean }, void]
   search_library: [{ query: string }, Record<string, LibraryHit[]>]
   suggest_title: [Id & { profile: Config; request: string }, string]
-  cancel_title: [Id & { request: string }, void]
   detail: [Id, RecordingData]
   rename: [Id & { title: string }, void]
   speaker: [
@@ -388,15 +409,41 @@ type Commands = {
   voice_status: [
     void,
     {
-      enrolled: boolean
-      stale: boolean
+      stale: string[]
       version: string
       segmentation: string
       embedding: string
     },
   ]
-  enroll_voice: [{ file: string }, void]
-  remove_voice: [void, void]
+  enroll_voice: [
+    {
+      enrollment: {
+        replace?: string
+        name: string
+        personal: boolean
+        consent: boolean
+        source: SampleSource
+      }
+    },
+    Settings,
+  ]
+  update_voice: [
+    Id & { remove: boolean; name?: string; enabled?: boolean },
+    Settings,
+  ]
+  identify_saved: [
+    Id & { audio: string; correction?: string; request: string },
+    SpeakerSuggestion[],
+  ]
+  apply_speakers: [Id & { edits: Commands["speaker"][0]["edit"][] }, string]
+  hint_tokens: [{ terms: string[] }, number]
+  retranscribe_segment: [
+    Id & { profile: Config; target: CorrectionTarget; request: string },
+    string,
+  ]
+  cancel_title: [Id & { request: string }, void]
+  cancel_retranscription: [Id & { request: string }, void]
+  cancel_interactive: [Id & { request: string }, void]
   start_capture: [
     Record<CaptureSource, boolean> & {
       volume?: RecordingVolume
@@ -511,6 +558,52 @@ export function providerMessage(
   const http = /^(HTTP \d+ · )(.+)$/.exec(message)
   if (http) return http[1] + providerMessage(http[2], t)
   const stages = [
+    [...labels.speakerNameRequired],
+    [
+      "Missing credential ID. Save a new API key in Settings.",
+      "缺少凭据 ID，请在设置中重新保存 API key。",
+    ],
+    [
+      "This model rejected vocabulary hints. Clear the hints in the speech profile.",
+      "该模型拒绝了词汇提示。请在语音模型配置中清空提示。",
+    ],
+    [
+      "The speech profile changed. Reopen the segment.",
+      "语音模型配置已更改，请重新打开该片段。",
+    ],
+    [
+      "Select up to 20 terms and 200 tokens.",
+      "最多选择 20 个词条，共计不超过 200 个 token。",
+    ],
+    [
+      "Vocabulary changed. Reopen the entry and try again.",
+      "词汇表已更改，请重新打开词条后重试。",
+    ],
+    [
+      "Enter a speaker name of up to 100 characters.",
+      "请输入不超过 100 个字符的说话人姓名。",
+    ],
+    [
+      "This person already has a voiceprint. Select Replace instead.",
+      "已有该说话人的声纹，请选择替换。",
+    ],
+    [
+      "More than one voice detected. Select a single speaker.",
+      "检测到多位说话人，请仅选择一人发言的片段。",
+    ],
+    [
+      "Select at least four seconds of clear speech.",
+      "请至少选择 4 秒清晰的语音。",
+    ],
+    ["Select 4–30 seconds of audio.", "请选择 4 到 30 秒的音频。"],
+    ["Could not extract a voiceprint.", "无法提取声纹。"],
+    ["No available voiceprints.", "没有可用的声纹。"],
+    ["Voiceprint unavailable.", "声纹不可用。"],
+    ["Re-record required", "需要重新录制"],
+    ["No speech detected.", "未检测到语音。"],
+    ["A request is already running.", "有请求正在进行中。"],
+    ["Invalid audio range.", "音频范围无效。"],
+    ["Speaker analysis failed.", "说话人分析失败。"],
     [
       "Output limit reached before any answer (length). Increase the output limit or reduce reasoning effort.",
       "输出令牌用尽，模型未生成正文。请提高输出上限或降低推理强度。",

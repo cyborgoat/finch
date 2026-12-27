@@ -292,7 +292,7 @@ export function Preferences({
           ) : tab === "vocabulary" ? (
             <Vocabulary ref={vocabulary} entries={prefs.vocabulary ?? []} />
           ) : tab === "speakers" ? (
-            <Voices prefs={prefs} lock={lock} save={save} />
+            <Voices blocked={recording} prefs={prefs} lock={lock} save={save} />
           ) : tab === "sound" ? (
             <SoundCheck
               ref={sound}
@@ -303,6 +303,7 @@ export function Preferences({
             />
           ) : tab === "speech" || tab === "llm" ? (
             <Connection
+              vocabulary={prefs.vocabulary ?? []}
               profiles={prefs[tab]}
               kind={tab}
               lock={lock}
