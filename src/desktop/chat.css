@@ -284,7 +284,7 @@
   visibility: hidden;
 }
 .chat [data-slot="bubble-content"] {
-  background: var(--side);
+  background: var(--hover);
   border-radius: 8px;
   color: var(--ink);
   white-space: pre-wrap;

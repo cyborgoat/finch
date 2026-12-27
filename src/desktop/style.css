@@ -4,20 +4,21 @@
 @source "../components/documents/MdxEditorCore.tsx";
 :root {
   color-scheme: light;
-  --paper: #fffefa;
-  --side: #f5f4ef;
-  --ink: #242a28;
-  --sub: #6a706c;
-  --muted: #858985;
-  --line: #e5e5de;
-  --hover: #eeeee8;
-  --accent: #216c60;
-  --tint: #dfede7;
-  --wave: #c1d4ca;
+  --paper: #fff;
+  --side: #f9f9f9;
+  --ink: #212121;
+  --sub: #606060;
+  --muted: #737373;
+  --line: #e5e5e5;
+  --hover: #f0f0f0;
+  --accent: #000;
+  --accent-hover: #333;
+  --tint: #e9e9e9;
+  --wave: #ccc;
   --red: #b94039;
   --panel: #fff;
   --on-solid: var(--panel);
-  --shade: 18 28 23;
+  --shade: 0 0 0;
   --radius: 6px;
   --control: 32px;
   --row-pad: 8px;
@@ -42,19 +43,19 @@
 }
 :root.dark {
   color-scheme: dark;
-  --paper: #1c1e1d;
-  --side: #171918;
-  --ink: #eef0ec;
-  --sub: #b0b6b1;
-  --muted: #969d98;
-  --line: #353936;
-  --hover: #2f3331;
-  --accent: #8dcdbd;
-  --tint: #233d36;
-  --wave: #4e665c;
+  --paper: #212121;
+  --side: #171717;
+  --ink: #ececec;
+  --sub: #b4b4b4;
+  --muted: #a0a0a0;
+  --line: #404040;
+  --hover: #333;
+  --accent: #fff;
+  --accent-hover: #ddd;
+  --tint: #3a3a3a;
+  --wave: #606060;
   --red: #ff9086;
-  --panel: #232625;
-  --shade: 0 0 0;
+  --panel: #2f2f2f;
   --scrim: rgb(var(--shade) / 48%);
   --speaker-0: #66c7b2;
   --speaker-1: #c7a1e3;
@@ -62,7 +63,7 @@
   --speaker-3: #87b7ed;
   --speaker-4: #e68eaf;
   --speaker-5: #b9c969;
-  --on-solid: #10251f;
+  --on-solid: #000;
 }
 :root[data-density="comfortable"] {
   --control: 38px;
@@ -333,7 +334,7 @@ button.stop,
 }
 button.primary:hover:not(:disabled),
 .play:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  background: var(--accent-hover);
 }
 button.stop {
   background: var(--red);
@@ -1420,7 +1421,7 @@ input.noteTitle:hover {
   --accentBorder: var(--wave);
   --accentBorderHover: var(--accent);
   --accentSolid: var(--accent);
-  --accentSolidHover: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  --accentSolidHover: var(--accent-hover);
   --accentText: var(--accent);
   --accentTextContrast: var(--ink);
   --error-color: var(--red);
@@ -2835,10 +2836,10 @@ dialog:has(> .preferences) {
   font-weight: 600;
 }
 .themeWindow {
-  --mock-bg: #fffefa;
-  --mock-side: #eeeee8;
-  --mock-rule: #c1d4ca;
-  --mock-accent: #216c60;
+  --mock-bg: #fff;
+  --mock-side: #f9f9f9;
+  --mock-rule: #ccc;
+  --mock-accent: #000;
   position: relative;
   width: 100%;
   display: grid;
@@ -2849,17 +2850,17 @@ dialog:has(> .preferences) {
   border-radius: var(--radius);
 }
 [data-theme="dark"] .themeWindow {
-  --mock-bg: #232625;
-  --mock-side: #171918;
-  --mock-rule: #4e665c;
-  --mock-accent: #8dcdbd;
+  --mock-bg: #212121;
+  --mock-side: #171717;
+  --mock-rule: #606060;
+  --mock-accent: #fff;
 }
 [data-theme="system"] .themeWindow {
   background: linear-gradient(
     90deg,
     var(--mock-side) 30%,
     var(--mock-bg) 30% 50%,
-    #232625 50%
+    #212121 50%
   );
 }
 .themeWindow i {
