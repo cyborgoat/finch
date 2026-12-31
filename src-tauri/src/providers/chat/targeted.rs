@@ -5,6 +5,9 @@ use std::{collections::HashSet, sync::Arc};
 
 pub(super) enum Task {
     Check,
+    Replace(Vec<(String, String)>),
+    InvalidPairs,
+    ConditionalPairs(Vec<(String, String)>),
     Find(Query),
     Conditional(Query),
     Interpret,
@@ -54,8 +57,7 @@ fn unambiguous(text: &str) -> bool {
             || (text.trim().starts_with(['"', '“', '「'])
                 && text.trim().ends_with(['"', '”', '」'])))
 }
-// The button authorizes direct execution. For typed requests this assessment
-// only controls tool availability and recovery. The model makes the call.
+// Only dispatch a typed request directly when its instruction parses completely.
 #[derive(PartialEq, Eq, Debug, Clone, Copy)]
 pub(super) enum Intent {
     Excluded,
@@ -171,10 +173,133 @@ pub(super) fn intent(question: &str) -> Intent {
 }
 
 pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
+    let raw = instruction(question);
+    let parts: Vec<_> = raw
+        .split([';', '；', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() > 1 || raw.contains('→') || raw.contains("->") {
+        let mut pairs = vec![];
+        for part in parts {
+            let pair = if let Some((a, b)) = part.split_once('→').or_else(|| part.split_once("->"))
+            {
+                if b.contains('→')
+                    || b.contains("->")
+                    || !unambiguous(a)
+                    || !unambiguous(b)
+                    || condition_at(a).is_some()
+                    || condition_at(b).is_some()
+                {
+                    None
+                } else {
+                    Some((term(a).to_owned(), term(b).to_owned()))
+                }
+            } else if let Some(Task::Find(q)) = parse_one(part, false) {
+                q.explicit.then_some((q.before, q.preferred))
+            } else {
+                None
+            };
+            let Some(pair) = pair else {
+                return if pairs.is_empty() {
+                    parse_one(question, shortcut)
+                } else {
+                    Some(Task::InvalidPairs)
+                };
+            };
+            if pairs.contains(&pair) {
+                continue;
+            }
+            if pairs.len() >= 12
+                || pair.0 == pair.1
+                || pairs.iter().any(|(from, _)| from == &pair.0)
+            {
+                return Some(Task::InvalidPairs);
+            }
+            pairs.push(pair);
+        }
+        if !pairs.is_empty() {
+            return Some(Task::Replace(pairs));
+        }
+    }
+    parse_one(question, shortcut)
+}
+
+// Match the whole instruction so a term or restriction never becomes a
+// general check by accident. Allow pasted whitespace and both UI languages.
+fn general_check(lower: &str) -> bool {
+    let normalized = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    let q = normalized.as_str();
+    let stripped = |prefixes: &[&str]| prefixes.iter().find_map(|p| q.strip_prefix(p)).unwrap_or(q);
+    let action = stripped(&["run a ", "run ", "do a ", "do ", "perform a "]);
+    if matches!(
+        action,
+        "spelling check" | "spell check" | "spellcheck" | "spell-check"
+    ) {
+        return true;
+    }
+    for verb in ["proofread", "spellcheck", "spell check", "spell-check"] {
+        if matches!(
+            q.strip_prefix(verb),
+            Some("" | " this" | " it" | " the transcript" | " this transcript")
+        ) {
+            return true;
+        }
+    }
+    if let Some(object) = [
+        "check ",
+        "fix ",
+        "correct ",
+        "review ",
+        "find ",
+        "look for ",
+    ]
+    .iter()
+    .find_map(|p| q.strip_prefix(p))
+    {
+        let object = [
+            "this transcript for ",
+            "the transcript for ",
+            "this for ",
+            "for ",
+            "the ",
+            "transcript ",
+        ]
+        .iter()
+        .find_map(|p| object.strip_prefix(p))
+        .unwrap_or(object);
+        if matches!(
+            object.strip_prefix("any ").unwrap_or(object),
+            "spelling"
+                | "spelling mistakes"
+                | "spelling errors"
+                | "spelling issues"
+                | "misspellings"
+                | "typos"
+        ) {
+            return true;
+        }
+    }
+    let object = stripped(&["检查一下", "检查", "校对一下", "校对", "找出", "纠正"]);
+    if object == q {
+        return false;
+    }
+    if matches!(q, "校对" | "校对这段转写" | "校对一下这段转写") {
+        return true;
+    }
+    let object = ["这段转写中的", "转写中的", "里面的", "其中的"]
+        .iter()
+        .find_map(|p| object.strip_prefix(p))
+        .unwrap_or(object);
+    matches!(object, "拼写" | "拼写错误" | "错别字" | "错别字和拼写错误")
+}
+
+fn parse_one(question: &str, shortcut: bool) -> Option<Task> {
     let mut raw = instruction(question);
     let mut lower = raw.to_ascii_lowercase();
     for suffix in [
         " in the transcript",
+        " in this transcript",
         " throughout the transcript",
         " across the recording",
         " everywhere",
@@ -185,31 +310,7 @@ pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
             break;
         }
     }
-    if matches!(
-        lower.as_str(),
-        "check spelling"
-            | "spell check"
-            | "spellcheck"
-            | "spell-check"
-            | "proofread"
-            | "spellcheck this transcript"
-            | "spell check this transcript"
-            | "check for spelling mistakes"
-            | "校对"
-            | "校对一下这段转写"
-            | "check the transcript for misspellings"
-            | "check for typos"
-            | "check the transcript for typos"
-            | "check this transcript for spelling mistakes"
-            | "检查转写中的错别字"
-            | "check this transcript for misspellings"
-            | "check the transcript for spelling mistakes"
-            | "proofread the transcript"
-            | "proofread this transcript"
-            | "检查转写中的错别字和拼写错误"
-            | "检查拼写"
-            | "检查错别字"
-    ) {
+    if general_check(&lower) {
         return Some(Task::Check);
     }
     for prefix in [
@@ -258,6 +359,8 @@ pub(super) fn parse(question: &str, shortcut: bool) -> Option<Task> {
         ("把", "改成"),
         ("把", "改为"),
         ("将", "替换为"),
+        ("把", "替换为"),
+        ("将", "改成"),
         ("将", "改为"),
         ("", " is actually "),
     ] {
@@ -373,6 +476,7 @@ pub(super) fn arguments(question: &str, args: &Value) -> Option<Task> {
         return None;
     }
     let q = Query {
+        explicit: !before.is_empty(),
         before: before.into(),
         ..Query::target(preferred)
     };
@@ -594,9 +698,7 @@ async fn classify(
         LlmOutcome::Rejected(_, reason) if context_rejection(&reason) => {
             return Err(CONTEXT_ERROR.into())
         }
-        LlmOutcome::Rejected(_, reason)
-            if stream && unsupported_param(&reason, &["stream"]) =>
-        {
+        LlmOutcome::Rejected(_, reason) if stream && unsupported_param(&reason, &["stream"]) => {
             streaming.store(false, Ordering::Relaxed);
             return Err(STREAM_UNSUPPORTED.into());
         }
@@ -774,6 +876,14 @@ async fn dispatch<F: std::future::Future<Output = Result<Response>>>(
     }
 }
 
+pub(super) fn clarify(question: &str) -> ChatDelta {
+    ChatDelta::Answer(if question.chars().any(|c| ('一'..='鿿').contains(&c)) {
+        "请用“原词 → 正确拼写”指定替换内容，或输入“检查拼写”进行本地检查。"
+    } else {
+        "Which spelling should I use? Enter “old → new” to preview a replacement, or type “Check spelling” for a local check."
+    }.into())
+}
+
 pub(super) async fn review_matches(
     api: Option<&Api>,
     index: Arc<Index>,
@@ -793,22 +903,12 @@ pub(super) async fn review_matches(
                 tokio::time::timeout(progress::IDLE, api.complete_limited(&prompt, Some(512)))
                     .await
                     .map_err(|_| STALLED)??;
-            Some(
-                serde_json::from_str(&text)
-                    .map_err(|_| "The model could not interpret the spelling request.")?,
-            )
+            serde_json::from_str(&text).ok()
         } else {
             None
         };
         let Some(task) = args.as_ref().and_then(|a| arguments(question, a)) else {
-            emit(ChatDelta::Answer(
-                if zh {
-                    "请直接输入正确的拼写，或使用“查找变体”。"
-                } else {
-                    "Enter the preferred spelling alone, or use Find variants."
-                }
-                .into(),
-            ));
+            emit(clarify(question));
             return Ok(());
         };
         task
@@ -816,144 +916,126 @@ pub(super) async fn review_matches(
         task
     };
     emit(progress("proofread", 0, 0));
-    let general = matches!(task, Task::Check);
-    let conditional = matches!(task, Task::Conditional(_));
-    let source = index.clone();
+    let kind = match &task {
+        Task::Check => "general",
+        Task::Conditional(_) | Task::ConditionalPairs(_) => "conditional",
+        _ => "targeted",
+    };
+    if matches!(task, Task::InvalidPairs) {
+        emit(ChatDelta::Answer(
+            if zh {
+                "请提供最多 12 组不冲突的替换，每行一组，格式为“原词 → 新词”。"
+            } else {
+                "Enter up to 12 nonconflicting replacements, one per line using “before → after”."
+            }
+            .into(),
+        ));
+        return Ok(());
+    }
     let mut edits = tauri::async_runtime::spawn_blocking(move || match task {
-        Task::Check => Ok(source.check_transcript_spelling(&vocabulary)),
-        Task::Find(q) | Task::Conditional(q) => source.find_transcript_variants(&q, &vocabulary),
-        Task::Interpret => unreachable!(),
+        Task::Check => Ok(index.check_transcript_spelling(&vocabulary)),
+        Task::Find(q) | Task::Conditional(q) => index.find_transcript_variants(&q, &vocabulary),
+        Task::Replace(pairs) | Task::ConditionalPairs(pairs) => index.replacements(&pairs),
+        Task::Interpret | Task::InvalidPairs => unreachable!(),
     })
     .await
     .map_err(err)??;
-    if conditional {
+    if kind == "conditional" {
         for m in &mut edits {
-            m.certain = false
+            m.certain = false;
         }
     }
-    // Only explicit variant searches should surface speculative matches.
-    // IDs sent to the model still refer to the whole sorted candidate list.
-    let visible = |m: &Match| !general || !needs_model(m);
-    if conditional {
-        emit(progress("matches", edits.len(), 0));
+    emit(ChatDelta::Activity(
+        json!({"action":"matches","count":edits.len(),"total":0,"detail":"","spelling":kind}),
+    ));
+    if edits.is_empty() {
+        emit(ChatDelta::Answer(
+            if zh {
+                "本地检查未找到匹配项。"
+            } else {
+                "No local spelling matches found."
+            }
+            .into(),
+        ));
     } else {
-        let initial: Vec<_> = edits.iter().filter(|m| visible(m)).cloned().collect();
-        emit(progress("matches", initial.len(), 0));
-        if !initial.is_empty() {
-            emit(ChatDelta::Suggestions(initial));
-        }
+        emit(ChatDelta::Suggestions(edits.clone()));
+        emit(ChatDelta::Answer(json!({"corrections":edits}).to_string()));
     }
-    let mut keep = HashSet::new();
-    let pending = edits.iter().any(needs_model);
-    let mut result = Ok(());
-    if let Some(api) = api.filter(|_| pending) {
-        let limit = review::page_size(&api.config);
-        let (original, pages) = tauri::async_runtime::spawn_blocking(move || {
-            let pages = batches(&index, &edits, limit);
-            (edits, pages)
-        })
+    Ok(())
+}
+
+pub(super) async fn review_context(
+    api: &Api,
+    index: Arc<Index>,
+    edits: Vec<Match>,
+    kind: &str,
+    question: &str,
+    mut emit: impl FnMut(ChatDelta),
+) -> Result<()> {
+    let conditional = kind == "conditional";
+    let general = kind == "general";
+    let limit = review::page_size(&api.config);
+    let pages = tauri::async_runtime::spawn_blocking(move || batches(&index, &edits, limit))
         .await
         .map_err(err)?;
-        edits = original;
-        let prompt = if conditional {
-            format!("{PROMPT}\nApply this user restriction only to decide which occurrences qualify. Keep out-of-scope uses. Never alter the proposed spelling. Request: {}",json!(question))
-        } else if general {
-            format!("{PROMPT}\nRequire positive evidence in the passage that the original is wrong and the replacement fits. Similar sound, frequency, casing or spelling alone is insufficient. Preserve valid word forms and distinct people, products and places. If both readings make sense, choose 'uncertain'.")
-        } else {
-            PROMPT.to_owned()
-        };
-        let total = pages.len();
-        let streaming = AtomicBool::new(true);
-        let mut remaining: usize = pages.iter().map(|(ids, _)| ids.len()).sum();
-        let notify = |action: &str, count: usize, remaining: usize| {
-            if let Some(tx) = &api.spelling_progress {
-                tx.send_replace(ReviewProgress {
-                    remaining,
-                    waiting: action == "waiting_model",
-                });
-            }
-            progress(action, count, total)
-        };
-        let mut first = api.slots.try_acquire().ok();
-        if first.is_none() {
-            emit(notify("waiting_model", 0, remaining));
-            first = Some(api.slots.acquire().await.map_err(err)?);
-        }
-        emit(notify("classify", 0, remaining));
-        let prompt = prompt.as_str();
-        let streaming = &streaming;
-        result = dispatch(
-            api.parallelism(),
-            |data| {
-                let reserved = first.take();
-                async move {
-                    let _permit = match reserved {
-                        Some(permit) => permit,
-                        None => api.slots.acquire().await.map_err(err)?,
-                    };
-                    classify(api, prompt, data, streaming).await
-                }
-            },
-            pages,
-            |done, decisions, retrying| {
-                // IDs refer to the initial sorted list, even when pages finish
-                // out of order. Keep the saved answer format unchanged.
-                remaining -= decisions.len();
-                let mut confirmed = Vec::new();
-                for d in &decisions {
-                    match d.decision {
-                        Verdict::Keep => {
-                            keep.insert(d.id - 1);
-                        }
-                        Verdict::Correct => {
-                            let edit = &mut edits[d.id - 1];
-                            edit.certain = true;
-                            edit.source = "ai";
-                            if general {
-                                confirmed.push(edit.clone());
-                            }
-                        }
-                        Verdict::Uncertain => {}
-                    }
-                }
-                if !confirmed.is_empty() {
-                    confirmed.sort_by_key(|m| (m.id, m.start));
-                    emit(ChatDelta::Suggestions(confirmed));
-                } else if !general && !conditional && !decisions.is_empty() {
-                    emit(ChatDelta::Decisions(decisions));
-                }
-                emit(notify(
-                    if retrying { "retry_review" } else { "classify" },
-                    done,
-                    remaining,
-                ));
-            },
-        )
-        .await;
+    if pages.is_empty() {
+        return Ok(());
     }
-    let edits: Vec<_> = edits
-        .into_iter()
-        .enumerate()
-        .filter_map(|(i, m)| {
-            (!keep.contains(&i) && visible(&m) && (!conditional || m.certain)).then_some(m)
-        })
-        .collect();
-    if edits.is_empty() && result.is_err() {
-        return result;
-    }
-    let answer = if edits.is_empty() {
-        match (general, zh) {
-            (true, true) => "未发现有把握的拼写更正。",
-            (true, false) => "No clear spelling fixes found.",
-            (false, true) => "未找到可能的更正。",
-            (false, false) => "No likely corrections found.",
-        }
-        .to_owned()
+    let prompt = if conditional {
+        format!("{PROMPT}\nApply this user restriction only to decide which occurrences qualify. Keep out-of-scope uses. Never alter the proposed spelling. Request: {}",json!(question))
+    } else if general {
+        format!("{PROMPT}\nRequire positive evidence in the passage that the original is wrong and the replacement fits. Similar sound, frequency, casing or spelling alone is insufficient. Preserve valid word forms and distinct people, products and places. If both readings make sense, choose 'uncertain'.")
     } else {
-        json!({"corrections":edits}).to_string()
+        PROMPT.to_owned()
     };
-    emit(ChatDelta::Answer(answer));
-    result
+    let total = pages.len();
+    let streaming = AtomicBool::new(true);
+    let mut remaining: usize = pages.iter().map(|(ids, _)| ids.len()).sum();
+    let notify = |action: &str, count: usize, remaining: usize| {
+        if let Some(tx) = &api.spelling_progress {
+            tx.send_replace(ReviewProgress {
+                remaining,
+                waiting: action == "waiting_model",
+            });
+        }
+        progress(action, count, total)
+    };
+    let mut first = api.slots.try_acquire().ok();
+    if first.is_none() {
+        emit(notify("waiting_model", 0, remaining));
+        first = Some(api.slots.acquire().await.map_err(err)?);
+    }
+    emit(notify("classify", 0, remaining));
+    let prompt = prompt.as_str();
+    let streaming = &streaming;
+    dispatch(
+        api.parallelism(),
+        |data| {
+            let reserved = first.take();
+            async move {
+                let _permit = match reserved {
+                    Some(permit) => permit,
+                    None => api.slots.acquire().await.map_err(err)?,
+                };
+                classify(api, prompt, data, streaming).await
+            }
+        },
+        pages,
+        |done, decisions, retrying| {
+            // IDs refer to the initial sorted list, even when pages finish
+            // out of order. Keep the saved answer format unchanged.
+            remaining -= decisions.len();
+            if !decisions.is_empty() {
+                emit(ChatDelta::Decisions(decisions));
+            }
+            emit(notify(
+                if retrying { "retry_review" } else { "classify" },
+                done,
+                remaining,
+            ));
+        },
+    )
+    .await
 }
 
 // The model can only check the transcript captured for this request.
@@ -1294,14 +1376,20 @@ mod tests {
             Task::Check,
             "Check spelling",
             |event| match event {
-                ChatDelta::Suggestions(_) => panic!("unconfirmed match published"),
+                ChatDelta::Suggestions(edits) => assert!(edits.iter().all(needs_model)),
                 ChatDelta::Answer(text) => answer = text,
                 _ => {}
             },
         )
         .await
         .unwrap();
-        assert!(answer.contains("No clear spelling fixes"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&answer).unwrap()["corrections"]
+                .as_array()
+                .unwrap()
+                .len(),
+            candidates.len()
+        );
     }
 
     #[tokio::test]
@@ -1461,6 +1549,25 @@ mod tests {
         ));
         assert!(parse("What is the product called?", false).is_none());
     }
+    #[test]
+    fn batch_preview_rejects_conflicts_and_overlaps() {
+        assert!(matches!(
+            parse("map → MAAP; map → MAP", false),
+            Some(Task::InvalidPairs)
+        ));
+        let over = (0..13)
+            .map(|i| format!("a{i} -> b{i}"))
+            .collect::<Vec<_>>()
+            .join(";");
+        assert!(matches!(parse(&over, false), Some(Task::InvalidPairs)));
+        let index = Index::build(vec!["New York".into()]);
+        let Some(Task::Replace(pairs)) = parse("\"New York\" → NYC; York → Yorkshire", false)
+        else {
+            panic!()
+        };
+        assert!(index.replacements(&pairs).is_err());
+    }
+
     #[test]
     fn explicit_replacement_stays_local_and_ignores_nearby_spellings() {
         let Some(Task::Find(q)) = parse("Please replace map with MAAP in the transcript.", false)

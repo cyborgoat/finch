@@ -4,6 +4,10 @@ use serde::Deserialize;
 use std::{process::Command, time::Duration};
 use tauri::State;
 
+const RELEASE_API: &str = "https://api.github.com/repos/x21labs/finch/releases/latest";
+const RELEASE_PAGE: &str = "https://github.com/x21labs/finch/releases/latest";
+const TAG_PREFIX: &str = "https://github.com/x21labs/finch/releases/tag/";
+
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Destination {
@@ -35,7 +39,7 @@ pub fn open_destination(
         Destination::Organization => "https://github.com/x21labs".as_ref(),
         Destination::Author => "https://github.com/cyborgoat".as_ref(),
         Destination::Source => "https://github.com/x21labs/finch".as_ref(),
-        Destination::Releases => "https://github.com/x21labs/finch/releases/latest".as_ref(),
+        Destination::Releases => RELEASE_PAGE.as_ref(),
         Destination::Docs if chinese => {
             "https://github.com/x21labs/finch/tree/main/docs/zh-CN".as_ref()
         }
@@ -63,17 +67,38 @@ pub fn open_destination(
 
 #[tauri::command]
 pub async fn check_for_updates(app: tauri::AppHandle) -> Result<Option<String>> {
+    latest_release(&app.package_info().version).await
+}
+
+fn update_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .https_only(true)
+        .user_agent(concat!("Finch/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(6))
+        .build()
+        .map_err(err)
+}
+
+async fn latest_release(installed: &Version) -> Result<Option<String>> {
+    let client = update_client()?;
+    match api_release(&client, installed).await {
+        Ok(version) => Ok(version),
+        Err(error) => {
+            // GitHub's web redirect is independent of anonymous API rate limits.
+            eprintln!("Finch release API check failed: {error}");
+            redirect_release(&client, installed).await
+        }
+    }
+}
+
+async fn api_release(client: &reqwest::Client, installed: &Version) -> Result<Option<String>> {
     #[derive(Deserialize)]
     struct Release {
         tag_name: String,
     }
-    let release = reqwest::Client::builder()
-        .https_only(true)
-        .user_agent(concat!("Finch/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(12))
-        .build()
-        .map_err(err)?
-        .get("https://api.github.com/repos/x21labs/finch/releases/latest")
+    let release = client
+        .get(RELEASE_API)
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         .send()
         .await
@@ -83,7 +108,38 @@ pub async fn check_for_updates(app: tauri::AppHandle) -> Result<Option<String>> 
         .json::<Release>()
         .await
         .map_err(err)?;
-    newer_version(&app.package_info().version, &release.tag_name)
+    newer_version(installed, &release.tag_name)
+}
+
+async fn redirect_release(client: &reqwest::Client, installed: &Version) -> Result<Option<String>> {
+    let response = client
+        .get(RELEASE_PAGE)
+        .send()
+        .await
+        .map_err(err)?
+        .error_for_status()
+        .map_err(err)?;
+    if !response.status().is_redirection() {
+        return Err("Expected a Finch release redirect".into());
+    }
+    let location = response
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .ok_or("Missing Finch release redirect")?;
+    redirected_version(installed, location)
+}
+
+fn redirected_version(installed: &Version, location: &str) -> Result<Option<String>> {
+    let target = reqwest::Url::parse(RELEASE_PAGE)
+        .unwrap()
+        .join(location)
+        .map_err(err)?;
+    let tag = target
+        .as_str()
+        .strip_prefix(TAG_PREFIX)
+        .ok_or("Invalid Finch release redirect")?;
+    newer_version(installed, tag)
 }
 
 fn newer_version(installed: &Version, tag: &str) -> Result<Option<String>> {
@@ -101,6 +157,46 @@ fn newer_version(installed: &Version, tag: &str) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "contacts the public Finch release endpoint"]
+    async fn live_finch_update_check() {
+        let client = update_client().unwrap();
+        let installed = Version::new(0, 0, 0);
+        let version = api_release(&client, &installed).await.unwrap().unwrap();
+        assert_eq!(
+            redirect_release(&client, &installed)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(version.as_str())
+        );
+        eprintln!("Latest stable Finch release: {version}");
+    }
+
+    #[test]
+    fn only_accepts_finch_tag_redirects() {
+        let installed = Version::new(0, 0, 11);
+        assert_eq!(
+            redirected_version(&installed, "/x21labs/finch/releases/tag/v0.0.12"),
+            Ok(Some("0.0.12".into()))
+        );
+        assert_eq!(
+            redirected_version(
+                &installed,
+                "https://github.com/x21labs/finch/releases/tag/v0.0.11"
+            ),
+            Ok(None)
+        );
+        for path in [
+            "//example.org/x21labs/finch/releases/tag/v1.0.0",
+            "/x21labs/beam/releases/tag/v1.0.0",
+            "/x21labs/finch/releases/tag/v1.0.0-beta",
+            "/login",
+        ] {
+            assert!(redirected_version(&installed, path).is_err());
+        }
+    }
 
     #[test]
     fn offers_only_newer_stable_finch_releases() {

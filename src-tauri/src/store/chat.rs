@@ -24,10 +24,18 @@ pub fn initialize(db: &Connection) -> Result<()> {
     .map_err(err)
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Spelling {
+    pub kind: String,
+    pub verdicts: Vec<serde_json::Value>,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct TurnContext {
     pub scope: String,
     pub partial: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spelling: Option<Spelling>,
     #[serde(skip_serializing_if = "HashMap::is_empty", default)]
     pub anchors: HashMap<String, String>,
 }
@@ -64,6 +72,10 @@ pub struct Turn {
     error: Option<String>,
     created: i64,
     pub stale: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spelling: Option<Spelling>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub discarded: Vec<String>,
     #[serde(skip)]
     pub context: Option<TurnContext>,
     #[serde(skip)]
@@ -106,6 +118,27 @@ impl Store {
             .map_err(err)?;
         let rows = stmt
             .query_map(params![stamp, id, thread, scope], |r| {
+                let context: Option<TurnContext> = r
+                    .get::<_, Option<String>>(10)?
+                    .and_then(|v| serde_json::from_str(&v).ok());
+                let decisions: HashMap<String, String> = r
+                    .get::<_, Option<String>>(11)?
+                    .and_then(|v| serde_json::from_str(&v).ok())
+                    .unwrap_or_default();
+                let spelling = if scope.is_none() {
+                    context.as_ref().and_then(|c| c.spelling.clone())
+                } else {
+                    None
+                };
+                let discarded = if spelling.is_some() {
+                    decisions
+                        .iter()
+                        .filter(|(_, v)| v.as_str() == "discarded")
+                        .map(|(k, _)| k.clone())
+                        .collect()
+                } else {
+                    vec![]
+                };
                 Ok(Turn {
                     id: r.get(0)?,
                     question: r.get(1)?,
@@ -115,13 +148,10 @@ impl Store {
                     error: r.get(5)?,
                     created: r.get(6)?,
                     stale: r.get(7)?,
-                    context: r
-                        .get::<_, Option<String>>(10)?
-                        .and_then(|v| serde_json::from_str(&v).ok()),
-                    decisions: r
-                        .get::<_, Option<String>>(11)?
-                        .and_then(|v| serde_json::from_str(&v).ok())
-                        .unwrap_or_default(),
+                    context,
+                    decisions,
+                    spelling,
+                    discarded,
                     thinking: r.get(8)?,
                     mentions: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
                 })
@@ -130,6 +160,39 @@ impl Store {
         let mut turns = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
         turns.reverse();
         Ok(turns)
+    }
+
+    // Only a locally generated, complete review on the same revision may supply model inputs.
+    pub fn spelling_review(
+        &self,
+        id: &str,
+        request: &str,
+        stamp: &[u8],
+    ) -> Result<(String, String, Spelling, HashMap<String, String>)> {
+        let db = self.db.lock().unwrap();
+        let (question,answer,meta,decisions):(String,String,String,Option<String>)=db.query_row(
+            "SELECT question,answer,json_extract(context,'$.spelling'),decisions FROM chat_messages
+             WHERE id=? AND revision=? AND status='complete' AND json_type(context,'$.spelling')='object'
+             AND thread IN (SELECT id FROM chat_threads WHERE recording=?)",
+            params![request,stamp,id],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+        ).map_err(|_|corrections::STALE)?;
+        Ok((
+            question,
+            answer,
+            serde_json::from_str(&meta).map_err(err)?,
+            decisions
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default(),
+        ))
+    }
+
+    pub fn save_spelling_review(&self, request: &str, stamp: &[u8], meta: &Spelling) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        if db.execute("UPDATE chat_messages SET context=json_set(context,'$.spelling',json(?)) WHERE id=? AND revision=? AND status='complete'",
+            params![serde_json::to_string(meta).map_err(err)?,request,stamp]).map_err(err)?!=1 {
+            return Err(corrections::STALE.into());
+        }
+        Ok(())
     }
 
     pub fn start_turn(
@@ -385,6 +448,74 @@ pub fn delete_chat(db: State<Store>, id: String, thread: String) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spelling_context_survives_reload_and_rejects_stale_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Store::open(dir.path().into()).unwrap();
+        db.insert(&Recording {
+            id: "a".into(),
+            title: "Check".into(),
+            created: now(),
+            audio: Audio {
+                file: "a.wav".into(),
+                duration: 1.,
+                peaks: vec![],
+            },
+            transcript: Transcript {
+                text: "Akme".into(),
+                ..Default::default()
+            },
+            side_notes: vec![],
+            notes: vec![],
+            job: None,
+        })
+        .unwrap();
+        let stamp = revision(&db.get("a").unwrap()).unwrap();
+        db.start_turn(
+            "a",
+            Active {
+                thread: String::new(),
+                request: "review".into(),
+                retry: None,
+                token: CancellationToken::new(),
+                mentions: vec![],
+            },
+            "Check spelling",
+            "model",
+            &stamp,
+        )
+        .unwrap();
+        let answer = r#"{"corrections":[{"id":0,"start":0,"before":"Akme","after":"Acme","certain":false,"source":"vocabulary"}]}"#;
+        db.finish_reply(
+            "a",
+            "review",
+            answer,
+            "",
+            Ok(()),
+            Some(TurnContext {
+                spelling: Some(Spelling {
+                    kind: "general".into(),
+                    verdicts: vec![],
+                }),
+                scope: "transcript".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+        let (_, original, mut meta, _) = db.spelling_review("a", "review", &stamp).unwrap();
+        assert_eq!(original, answer);
+        meta.verdicts
+            .push(serde_json::json!({"id":1,"decision":"keep"}));
+        db.save_spelling_review("review", &stamp, &meta).unwrap();
+        drop(db);
+        let db = Store::open(dir.path().into()).unwrap();
+        let turns = db.turns("a", "review", &stamp).unwrap();
+        assert_eq!(turns[0].answer, answer);
+        assert_eq!(turns[0].spelling.as_ref().unwrap().verdicts, meta.verdicts);
+        assert!(db.spelling_review("b", "review", &stamp).is_err());
+        assert!(db.spelling_review("a", "review", &[]).is_err());
+    }
+
     #[test]
     fn chat_isolation_cancel_retry_restart_and_delete() {
         let dir = tempfile::tempdir().unwrap();

@@ -172,12 +172,16 @@ function Answer({
     !!current && !current.stopping && !current.settled && !current.confirming
   const review = chat.review(turn.id)
   const quick = review?.quick
-  const reviewing = !!quick && working && !quick.stopped
+  const checking = chat.checking === turn.id
+  const reviewing = !!quick && (working || checking) && !quick.stopped
+  const contextError = chat.contextError(turn.id)
   const dismissed = !!quick && review?.decisions.batch === "rejected"
   const thinking =
     !quick && !!turn.thinking?.trim() && working && !turn.answer.trim()
   const incomplete = turn.status !== "complete" && !live
-  const failure = spellingFailure(turn)
+  const failure = spellingFailure(
+    contextError ? { ...turn, status: "failed", error: contextError } : turn,
+  )
   const edits = quick?.edits
   const discarded = quick?.discarded
   const applied = quick?.applied
@@ -310,6 +314,17 @@ function Answer({
                 review={review}
                 stale={staleReview}
                 reviewing={reviewing}
+                checkContext={
+                  turn.spelling &&
+                  !turn.stale &&
+                  !chat.checking &&
+                  chat.checkContext
+                    ? () => void chat.checkContext?.(turn.id)
+                    : undefined
+                }
+                stopContext={
+                  checking ? () => chat.stopContext(turn.id) : undefined
+                }
                 current={hasApplied && !staleReview ? r : undefined}
                 applied={
                   quick
@@ -366,6 +381,11 @@ function Answer({
         {current?.stopping && !current.settled && (
           <small role="status">{t("Stopping…", "正在停止…")}</small>
         )}
+        {contextError && !failure && (
+          <small className="danger" role="alert">
+            {providerMessage(contextError, t)}
+          </small>
+        )}
         {failure && (
           <div className="spellingFailure">
             <span role="alert">
@@ -379,7 +399,7 @@ function Answer({
               </strong>{" "}
               {providerMessage(failure.reason, t)}
             </span>
-            {retry && (
+            {retry && !contextError && (
               <button onClick={retry} type="button">
                 <RotateCcw />
                 {t("Retry spelling check", "重新检查拼写")}
@@ -470,9 +490,9 @@ export default function Chat({
   createNote,
 }: Props) {
   const t = useText()
-  const chat = useChats(r.id, updated)
   const input = useRef<HTMLTextAreaElement>(null)
   const profile = activeProfile(prefs.llm)?.profile
+  const chat = useChats(r, updated, profile)
   const speech = activeProfile(prefs.speech)
   const noteCount = r.notes.filter((note) => note.body.trim()).length
   const transcript = !!r.transcript.text.trim()

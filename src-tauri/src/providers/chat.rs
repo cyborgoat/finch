@@ -906,8 +906,7 @@ async fn run_chat(
     let mut thinking = String::new();
     let mut answer = String::new();
     let mut partial = false;
-    let (matches, timer) = tokio::sync::watch::channel(ReviewProgress::default());
-    api.spelling_progress = Some(matches);
+    let mut spelling = None;
     let mut emit = |chunk: ChatDelta| {
         match &chunk {
             ChatDelta::Thinking(text) => thinking.push_str(text),
@@ -922,6 +921,14 @@ async fn run_chat(
             }
             ChatDelta::Activity(step) if step["action"] == "answer" => {
                 partial = step["partial"] == true
+            }
+            ChatDelta::Activity(step) if step["action"] == "matches" => {
+                spelling = step["spelling"]
+                    .as_str()
+                    .map(|kind| crate::store::chat::Spelling {
+                        kind: kind.into(),
+                        verdicts: vec![],
+                    });
             }
             ChatDelta::Activity(_) | ChatDelta::Suggestions(_) | ChatDelta::Decisions(_) => {}
             ChatDelta::Confirm(_) | ChatDelta::Extend { .. } | ChatDelta::Start => return,
@@ -995,6 +1002,95 @@ async fn run_chat(
         )
         .await
     };
+    let result = tokio::select! {
+        biased;
+        _ = token.cancelled() => Ok(()),
+        result = work => result,
+    };
+    db.review_confirmations
+        .lock()
+        .unwrap()
+        .remove(&confirmation);
+    let mut meta = memory::metadata(&record, scope_key, &answer, partial, focus_id.as_deref());
+    meta.spelling = spelling;
+    db.finish_reply(&id, &request, &answer, &thinking, result, Some(meta))
+}
+
+#[tauri::command]
+pub async fn review_spelling_context(
+    db: State<'_, Store>,
+    id: String,
+    request: String,
+    profile: Config,
+    candidates: Vec<usize>,
+    delta: Channel<ChatDelta>,
+) -> Result<()> {
+    let key = (id.clone(), request.clone());
+    let token = CancellationToken::new();
+    {
+        let mut jobs = db.interactive.lock().unwrap();
+        if jobs.contains_key(&key) {
+            return Err("A reply is already in progress.".into());
+        }
+        jobs.insert(key.clone(), token.clone());
+    }
+    let result = run_context_review(&db, &id, &request, profile, candidates, delta, &token).await;
+    db.interactive.lock().unwrap().remove(&key);
+    result
+}
+
+async fn run_context_review(
+    db: &Store,
+    id: &str,
+    request: &str,
+    profile: Config,
+    candidates: Vec<usize>,
+    delta: Channel<ChatDelta>,
+    token: &CancellationToken,
+) -> Result<()> {
+    let (record, snapshot) = db.chat_snapshot(id, true)?;
+    if record.busy() {
+        return Err(corrections::STALE.into());
+    }
+    let stamp = revision(&record)?;
+    let (question, answer, mut meta, decisions) = db.spelling_review(id, request, &stamp)?;
+    let snapshot = snapshot.ok_or(corrections::STALE)?;
+    let (index, mut edits) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let index = snapshot.resolve();
+        let edits = index.restore_matches(&answer)?;
+        Ok((index, edits))
+    })
+    .await
+    .map_err(err)??;
+    let selected: std::collections::HashSet<_> = candidates.into_iter().collect();
+    let done: std::collections::HashSet<_> = meta
+        .verdicts
+        .iter()
+        .filter_map(|v| v["id"].as_u64())
+        .collect();
+    // Exclude resolved occurrences without changing one-based model IDs.
+    for (i, m) in edits.iter_mut().enumerate() {
+        let choice = decisions.get(&format!("{}:{}", m.id, m.start));
+        if !selected.contains(&(i + 1))
+            || done.contains(&(i as u64 + 1))
+            || choice.is_some_and(|s| s != "undone")
+        {
+            m.certain = true;
+        }
+    }
+    if db.settings()?.llm.first() != Some(&profile) || revision(&db.get(id)?)? != stamp {
+        return Err("Sources or model changed. Ask again.".into());
+    }
+    let mut api = Api::new(&db.credentials, "llm", profile, None)?;
+    api.cached_chat_limits(db).await;
+    let (matches, timer) = tokio::sync::watch::channel(ReviewProgress::default());
+    api.spelling_progress = Some(matches);
+    let work = targeted::review_context(&api, index, edits, &meta.kind, &question, |chunk| {
+        if let ChatDelta::Decisions(batch) = &chunk {
+            meta.verdicts.extend(batch.iter().map(|d| json!(d)));
+        }
+        let _ = delta.send(chunk);
+    });
     let minutes = api.config.spelling_timeout_minutes.map_or(3, |n| n.get());
     let mut extension = None;
     let ask_extension = |progress: ReviewProgress| {
@@ -1018,17 +1114,13 @@ async fn run_chat(
     let result = tokio::select! {
         biased;
         _ = token.cancelled() => Ok(()),
-        result = targeted::with_extensions(work, timer, Duration::from_secs(u64::from(minutes)*60), ask_extension, &token) => result,
+        result = targeted::with_extensions(work, timer, Duration::from_secs(u64::from(minutes)*60), ask_extension, token) => result,
     };
     if let Some(key) = extension {
         db.review_confirmations.lock().unwrap().remove(&key);
     }
-    db.review_confirmations
-        .lock()
-        .unwrap()
-        .remove(&confirmation);
-    let meta = memory::metadata(&record, scope_key, &answer, partial, focus_id.as_deref());
-    db.finish_reply(&id, &request, &answer, &thinking, result, Some(meta))
+    db.save_spelling_review(request, &stamp, &meta)?;
+    result
 }
 
 #[tauri::command]

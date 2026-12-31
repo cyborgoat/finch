@@ -2,9 +2,6 @@ use super::{agent::activity, library::Library, *};
 use std::collections::HashSet;
 use tools::{check_answer, Call, Executor, ToolContext, ToolResult, MAX_CALLS};
 
-pub(super) const SPELLING_FAILED: &str =
-    "The model couldn't start the spelling check. Retry or choose another model.";
-
 fn arguments(name: &str, raw: &Value, encoded: bool) -> Result<Value> {
     let spelling = name == tools::SPELLING;
     let mut args = if encoded && raw.is_string() {
@@ -114,12 +111,16 @@ fn request(
     let anth = api.config.protocol == "anthropic";
     let mut body = base.clone();
     let available = |name: &str| specs.iter().any(|s| s["name"] == name);
-    let spelling = specs.len() == 1 && available(tools::SPELLING);
+    let spelling = available(tools::SPELLING)
+        && specs.len() == 1 + usize::from(available("preview_replacements"));
     let mut system = if spelling {
         String::from("Select check_spelling for the requested transcript check. Use empty arguments for general proofreading. Preserve user-supplied spellings exactly. Do not answer in prose or tell the user to click anything.")
     } else {
         String::from(CHAT)
     };
+    if available("preview_replacements") {
+        system.push_str(" For multiple explicit substitutions use preview_replacements alone with pairs of before and after strings.");
+    }
     if available("propose_changes") {
         system.push_str(" For requested note changes call propose_changes alone. Target new with a title, or a read T ID for a side note. Preserve unrelated text. Never claim a save.");
     }
@@ -135,7 +136,7 @@ fn request(
     if available("request_full_review") {
         system.push_str(" Only if the checked sources cannot answer, call request_full_review alone. Never ask permission in text.");
     }
-    if structured && spelling {
+    if structured && spelling && specs.len() == 1 {
         system.push_str(r#" Return only {"calls":[{"name":"check_spelling","arguments":{}}]}. For a specific term include "preferred" and optionally "before" inside arguments, copied from the request."#);
         body["stream"] = false.into();
     } else if structured && forced && specs.len() == 1 {
@@ -268,14 +269,7 @@ async fn finish(
     mut emit: impl FnMut(ChatDelta),
 ) -> Result<()> {
     let mut body = payload(&api.config, json!(evidence), history, question)?;
-    let system = if evidence
-        .first()
-        .is_some_and(|v| v.get(tools::SPELLING).is_some())
-    {
-        "Report the spelling tool result briefly in the user's language. If the request needs clarification, ask for the missing term. Never suggest clicking a button, invent corrections or claim a full review.".to_owned()
-    } else {
-        format!("{CHAT}\nNo more sources are available for this answer. Explain what is missing, do not request another review, and never guess.")
-    };
+    let system = format!("{CHAT}\nNo more sources are available for this answer. Explain what is missing, do not request another review, and never guess.");
     if api.config.protocol == "anthropic" {
         body["system"] = system.into()
     } else {
@@ -296,39 +290,6 @@ async fn finish(
     check_answer(&answer, &evidence, quote)?;
     emit(ChatDelta::Answer(answer));
     Ok(())
-}
-
-async fn run_spelling(
-    api: &Api,
-    lib: &Library,
-    question: &str,
-    task: targeted::Task,
-    mut emit: impl FnMut(ChatDelta),
-) -> Result<()> {
-    if lib.proofread == proofread::Mode::Requested {
-        emit(activity("deep", "", 0, 0));
-        return proofread::scan(api, lib, question, emit).await;
-    }
-    let mut answer = String::new();
-    let result = targeted::planned(api, lib, question, task, |d| match d {
-        ChatDelta::Answer(s) => answer = s,
-        other => emit(other),
-    })
-    .await;
-    if answer.starts_with("{\"corrections\":") {
-        emit(ChatDelta::Answer(answer));
-        return result;
-    }
-    result?;
-    finish(
-        api,
-        &[],
-        question,
-        vec![json!({"check_spelling":answer})],
-        false,
-        emit,
-    )
-    .await
 }
 
 pub(super) async fn converse(
@@ -354,22 +315,45 @@ pub(super) async fn converse(
             );
         }
     };
-    if ctx.spelling {
-        trace("button", false);
+    let parsed = ctx
+        .wants_spelling
+        .then(|| targeted::parse(question, ctx.spelling))
+        .flatten();
+    if ctx.spelling
+        || matches!(
+            parsed,
+            Some(
+                targeted::Task::Check
+                    | targeted::Task::Find(_)
+                    | targeted::Task::Conditional(_)
+                    | targeted::Task::Replace(_)
+                    | targeted::Task::InvalidPairs
+            )
+        )
+    {
+        trace(if ctx.spelling { "button" } else { "local" }, false);
         let mut executor = Executor::new(ctx, build, confirm, 0);
+        let (name, args) = if let Some(targeted::Task::Replace(pairs)) = parsed {
+            (
+                "preview_replacements",
+                json!({"pairs":pairs.iter().map(|(a,b)|json!({"before":a,"after":b})).collect::<Vec<_>>()}),
+            )
+        } else {
+            (tools::SPELLING, json!({}))
+        };
         let call = Call {
             id: String::new(),
-            name: tools::SPELLING.into(),
-            args: json!({}),
+            name: name.into(),
+            args,
         };
         let mut evidence = vec![initial[0].clone()];
         let ToolResult::Spelling(lib, task) =
             executor.execute(&[call], &mut evidence, |_| {}).await?
         else {
-            return Err(SPELLING_FAILED.into());
+            return Err(corrections::STALE.into());
         };
         trace("dispatch", false);
-        return run_spelling(api, &lib, question, task, emit).await;
+        return targeted::planned(api, &lib, question, task, emit).await;
     }
     let spelling = ctx.wants_spelling;
     if spelling {
@@ -440,7 +424,6 @@ pub(super) async fn converse(
                     continue;
                 }
                 LlmOutcome::Rejected(..) if required => return Err(LOOKUP_FAILED.into()),
-                LlmOutcome::Rejected(..) if spelling => return Err(SPELLING_FAILED.into()),
                 LlmOutcome::Rejected(..) => {
                     return Err("Check the model and response format.".into())
                 }
@@ -468,7 +451,8 @@ pub(super) async fn converse(
                 if spelling && e.starts_with("Invalid tool") {
                     trace("malformed_stream", structured);
                     if structured {
-                        return Err(SPELLING_FAILED.into());
+                        emit(targeted::clarify(question));
+                        return Ok(());
                     }
                     structured = true;
                     emit(activity("retry_tool", "", 0, 0));
@@ -532,7 +516,7 @@ pub(super) async fn converse(
             }
             ToolResult::Spelling(lib, task) => {
                 trace("dispatch", structured);
-                return run_spelling(api, &lib, question, task, emit).await;
+                return targeted::planned(api, &lib, question, task, emit).await;
             }
             ToolResult::InvalidSpelling => {
                 trace(
@@ -550,7 +534,8 @@ pub(super) async fn converse(
                     emit(activity("retry_tool", "", 0, 0));
                     continue;
                 }
-                return Err(SPELLING_FAILED.into());
+                emit(targeted::clarify(question));
+                return Ok(());
             }
             ToolResult::Fallback => {
                 emit(activity("fallback", "", 0, 0));

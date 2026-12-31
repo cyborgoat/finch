@@ -596,6 +596,79 @@ impl Index {
             .collect()
     }
 
+    // Collect all explicit substitutions against one snapshot. Never chain edits.
+    pub fn replacements(&self, pairs: &[(String, String)]) -> Result<Vec<Match>> {
+        let mut candidates = Candidates::default();
+        for (before, after) in pairs {
+            self.phrase(&mut candidates, before, after, "explicit", false);
+        }
+        let count = candidates.0.len();
+        let edits = candidates.finish();
+        if edits.len() != count {
+            return Err("Some replacements overlap. Check each replacement separately.".into());
+        }
+        Ok(edits)
+    }
+
+    // Restore internal byte offsets from a saved review in one pass per row.
+    pub fn restore_matches(&self, saved: &str) -> Result<Vec<Match>> {
+        #[derive(Deserialize)]
+        struct Saved {
+            id: usize,
+            start: usize,
+            before: String,
+            after: String,
+            certain: bool,
+            source: String,
+        }
+        #[derive(Deserialize)]
+        struct Batch {
+            corrections: Vec<Saved>,
+        }
+        let batch: Batch = serde_json::from_str(saved).map_err(err)?;
+        let (mut row, mut utf16, mut byte) = (0, 0, 0);
+        let mut matches = Vec::new();
+        for m in batch.corrections {
+            if m.id < row {
+                return Err(corrections::STALE.into());
+            }
+            if row != m.id {
+                (row, utf16, byte) = (m.id, 0, 0);
+            }
+            let text = self.rows.get(row).ok_or(corrections::STALE)?;
+            for c in text[byte..].chars() {
+                if utf16 >= m.start {
+                    break;
+                }
+                utf16 += c.len_utf16();
+                byte += c.len_utf8();
+            }
+            if utf16 != m.start
+                || !text[byte..].starts_with(&m.before)
+                || !valid(&m.before)
+                || !valid(&m.after)
+            {
+                return Err(corrections::STALE.into());
+            }
+            matches.push(Match {
+                id: row,
+                start: utf16,
+                byte,
+                certain: m.certain,
+                source: if m.source == "repeat" {
+                    "repeat"
+                } else {
+                    "saved"
+                },
+                before: m.before.clone(),
+                after: m.after,
+            });
+            byte += m.before.len();
+            utf16 += m.before.encode_utf16().count();
+        }
+        Ok(matches)
+    }
+
     pub fn check_transcript_spelling(&self, vocab: &[vocabulary::Spelling]) -> Vec<Match> {
         let mut out = self.quick.clone();
         // A saved spelling wins over the general confusion dictionary.

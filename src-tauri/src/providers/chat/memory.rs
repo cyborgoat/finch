@@ -118,6 +118,7 @@ pub(super) fn metadata(
     TurnContext {
         scope,
         anchors,
+        spelling: None,
         partial,
     }
 }

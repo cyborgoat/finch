@@ -57,6 +57,7 @@ enum Evidence {
     Speaker,
     Literal,
     Overview,
+    MultiTerm,
     Verbatim,
     NoteOrCatalog,
 }

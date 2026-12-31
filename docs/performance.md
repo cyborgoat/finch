@@ -75,22 +75,18 @@ In the loopback “Compare pricing?” fixture the native OpenAI and Anthropic p
 
 ### Spelling tool selection
 
-The 30-minute bilingual fixture in `spelling_button_skips_selection_and_typed_check_uses_model` has 600 segments and 30 unambiguous dictionary corrections. Both paths returned all 30 suggestions. One local run with a fresh index per path and an OpenAI-compatible loopback mock gave these results.
+The 30-minute bilingual fixture in `spelling_button_and_typed_check_skip_model` has 600 segments and 30 unambiguous dictionary corrections. Both paths returned all 30 suggestions before and after direct local routing. Each measurement used a fresh index on the same machine and an OpenAI-compatible loopback mock.
 
-| Entry point | Requests | Estimated input / output tokens | First suggestion / completion |
+| Entry point | Requests before → after | Estimated input / output tokens before → after | First suggestion / completion before → after |
 | --- | ---: | ---: | ---: |
-| Typed “Check spelling” | 1 | 248 / 38 | 13.51 / 13.85 ms |
-| Check spelling button | 0 | 0 / 0 | 11.27 / 11.58 ms |
+| Typed “Check spelling” | 1 → 0 | 248 / 38 → 0 / 0 | 15.45 / 15.89 ms → 11.76 / 12.08 ms |
+| Check spelling button | 0 → 0 | 0 / 0 → 0 / 0 | 10.60 / 10.89 ms → 11.36 / 11.68 ms |
 
-Timing starts with the prepared library and excludes real model latency and UI rendering. Ambiguous corrections require additional model review on both paths.
-
-A repeat run of the same fixture after the progress and retry changes used one request for typed spelling (248 / 38 estimated tokens, 13.46 / 13.80 ms) and zero requests for the button (11.38 / 11.71 ms). These timings measure local overhead with a mock provider.
+Timing starts with the prepared library and excludes real model latency and UI rendering. Single-run timing varies. Optional AI context checks incur additional requests only when selected.
 
 In the required lookup test, the mock first replies with prose to a required count, speaker or quote lookup. Recovery takes three model requests in total (initial selection, structured retry and answer) and one local lookup. If both selections fail, Finch stops after two requests without reading the recording.
 
 ### Spelling recovery
-
-With the same local 30-minute fixture, the button still used zero model calls (11.50 / 11.82 ms to first suggestion / completion). Typed spelling still used one call (248 / 38 estimated tokens, 13.50 / 13.87 ms). These small differences are within run-to-run variation.
 
 The two-page partial-response fixture keeps two valid decisions from a three-match page. Previously a missing decision discarded the entire page without a retry. Recovery adds one request for the unresolved match, excludes the completed passage and still checks the second page. A mock HTTP 401 stops new requests immediately.
 

@@ -143,6 +143,7 @@ fn main() {
             providers::test_config,
             providers::process,
             providers::chat::ask_chat,
+            providers::chat::review_spelling_context,
             providers::chat::confirm_chat_review,
             providers::chat::stop_chat,
             store::chat::chat_threads,

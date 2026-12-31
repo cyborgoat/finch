@@ -8,6 +8,7 @@ struct Piece {
     id: String,
     value: Value,
     searchable: String,
+    text_start: usize,
     span: Option<(f64, f64)>,
     cost: usize,
     bytes: std::ops::Range<usize>,
@@ -181,6 +182,7 @@ impl Library {
                 .and_then(|seg| seg.speaker.as_deref())
                 .or_else(|| item["title"].as_str())
                 .unwrap_or("");
+            let label = label.to_lowercase();
             let chunks = review::split(&text, (limit * 3 / 4).max(32));
             let first = pieces.len();
             let mut byte = 0;
@@ -205,7 +207,8 @@ impl Library {
                 pieces.push(Piece {
                     id: id.clone(),
                     value: data,
-                    searchable: format!("{label} {chunk}").to_lowercase(),
+                    text_start: label.len() + 1,
+                    searchable: format!("{label} {}", chunk.to_lowercase()),
                     span: segment.map(|seg| (seg.start, seg.end)),
                     cost,
                     bytes: byte..byte + chunk.len(),
@@ -635,6 +638,94 @@ impl Library {
             entries.push((0, cost, std::borrow::Cow::Owned(entry), false));
         }
         self.ranked_page(entries, page)
+    }
+
+    pub fn search_terms(&self, input: &[Value], page: usize) -> Result<Value> {
+        let mut terms = Vec::new();
+        for item in input {
+            let term = item.as_str().unwrap_or("").trim().to_lowercase();
+            if !crate::variants::valid(&term) {
+                return Err("Invalid term".into());
+            }
+            if !terms.contains(&term) {
+                terms.push(term);
+            }
+        }
+        let mut hits = std::collections::BTreeMap::<usize, (u16, u16)>::new();
+        if let Some(snapshot) = &self.snapshot {
+            let ix = snapshot.resolve();
+            for (n, term) in terms.iter().enumerate() {
+                self.check_cancelled()?;
+                for hit in ix.search(term, &self.vocabulary) {
+                    let Some(range) = self.locations.get(&format!("T{}", hit.id)) else {
+                        continue;
+                    };
+                    let at = range.start
+                        + self.pieces[range.clone()].partition_point(|p| p.bytes.end <= hit.byte);
+                    if at >= range.end {
+                        continue;
+                    }
+                    let entry = hits.entry(at).or_default();
+                    if hit.category == "exact" {
+                        entry.0 |= 1 << n;
+                    } else {
+                        entry.1 |= 1 << n;
+                    }
+                }
+            }
+        }
+        // One pass over speech for literal text, including punctuation and identifiers.
+        for (i, p) in self.pieces.iter().enumerate() {
+            self.check_cancelled()?;
+            if !p.id.starts_with('T') {
+                continue;
+            }
+            let text = &p.searchable[p.text_start..];
+            for (n, term) in terms.iter().enumerate() {
+                if text.contains(term) {
+                    hits.entry(i).or_default().0 |= 1 << n;
+                }
+            }
+        }
+        let mut ranked: Vec<_> = hits
+            .iter()
+            .map(|(&i, &(literal, similar))| {
+                let p = &self.pieces[i];
+                (
+                    literal.count_ones() as usize * 4 + similar.count_ones() as usize,
+                    p.cost,
+                    std::borrow::Cow::Borrowed(&p.value),
+                    literal == 0,
+                )
+            })
+            .collect();
+        ranked.sort_by_key(|item| std::cmp::Reverse(item.0));
+        let mut result = self.ranked_page(ranked, page)?;
+        let mut grouped = vec![];
+        for (n, term) in terms.iter().enumerate() {
+            let mut exact = vec![];
+            let mut similar = vec![];
+            for item in result["items"].as_array().unwrap() {
+                let Some(id) = tools::source_id(item) else {
+                    continue;
+                };
+                let Some(range) = self.locations.get(id) else {
+                    continue;
+                };
+                let part = item["part"].as_u64().unwrap_or(1) as usize;
+                if let Some((literal, variants)) = hits.get(&(range.start + part - 1)) {
+                    if literal & (1 << n) != 0 && !exact.contains(&id) {
+                        exact.push(id);
+                    }
+                    if variants & (1 << n) != 0 && !similar.contains(&id) {
+                        similar.push(id);
+                    }
+                }
+            }
+            grouped.push(json!({"term":term,"literal":exact,"similar":similar}));
+        }
+        result["matches"] = json!(grouped);
+        Ok(result)
     }
 
     pub fn search(&self, query: &str, id: &str, page: usize) -> Result<Value> {

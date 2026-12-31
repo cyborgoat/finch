@@ -13,6 +13,7 @@ import {
   type ChatTurn,
   type ChatDelta,
   type Config,
+  type RecordingData,
 } from "./api"
 
 import {
@@ -30,6 +31,7 @@ import {
   validatedCorrections,
   appendConfirmed,
   updateVerdicts,
+  pendingContext,
   freezeChoices,
   type QuickReview,
   focusFor,
@@ -65,12 +67,14 @@ type Session = {
   starting?: string
   preparing?: { request: string; stopping?: boolean }
   live?: Live
+  checking?: string
   turns: Record<
     string,
     {
       thread: string
       context: Omit<Origin, "record">
       activity?: Activity[]
+      contextError?: string
       review?: Review
     }
   >
@@ -83,7 +87,12 @@ client.setQueryDefaults(["chat-session"], { gcTime: Infinity })
 
 // Keep drafts and the in-flight turn available while switching views. Only saved
 // conversations go to SQLite. Every IPC channel belongs to exactly one request.
-export function useChats(id: string, updated: number) {
+export function useChats(
+  record: RecordingData,
+  updated: number,
+  profile?: Config,
+) {
+  const id = record.id
   const t = useText()
   const key = ["chat", id]
   const sessionKey = ["chat-session", id]
@@ -133,6 +142,29 @@ export function useChats(id: string, updated: number) {
         ? data?.map((turn) => ({ ...turn, stale: true }))
         : undefined,
   })
+  // Only restore actionable local batches when the saved snapshot still matches.
+  const restored = useMemo(() => {
+    const turns: Session["turns"] = {}
+    for (const turn of history.data ?? []) {
+      if (!turn.spelling || turn.stale || turn.status !== "complete") continue
+      const edits = correctionBatch(turn.answer, record)
+      if (!edits) continue
+      const discarded = Object.fromEntries(
+        (turn.discarded ?? []).map((key) => [key, true as const]),
+      )
+      const quick = updateVerdicts(
+        { edits, verdicts: {}, discarded },
+        turn.spelling.verdicts,
+      )
+      const context = { scope: "transcript" as const, proofread: true }
+      turns[turn.id] = {
+        thread,
+        context,
+        review: { origin: { ...context, record }, quick, decisions: {} },
+      }
+    }
+    return turns
+  }, [history.data, record, thread])
   const composer = session.drafts[thread] ?? {}
   function hasDraft(id: string) {
     const d = session.drafts[id]
@@ -215,6 +247,12 @@ export function useChats(id: string, updated: number) {
       ))
     )
       return
+    if (
+      session.checking &&
+      session.turns[session.checking]?.thread === thread
+    ) {
+      await call("stop_chat", { id, request: session.checking })
+    }
     await call("delete_chat", { id, thread })
     forget(thread, true)
     client.removeQueries({ queryKey: [...key, "turns", thread] })
@@ -248,6 +286,102 @@ export function useChats(id: string, updated: number) {
       patch((s) => markStopping(s, request, false))
       report(error)
     })
+  }
+
+  function extendReview(
+    extension: Extract<ChatDelta, { kind: "extend" }>["text"],
+  ) {
+    return confirm(
+      t(
+        (extension.waiting
+          ? "The model has been busy for "
+          : "No new spelling results or model output for ") +
+          (extension.minutes === 1
+            ? "1 minute. "
+            : extension.minutes + " minutes. ") +
+          (extension.remaining === 1
+            ? "1 match is still unchecked."
+            : extension.remaining + " matches are still unchecked.") +
+          " Continue? Stopping keeps the results so far.",
+        (extension.waiting ? "模型已忙碌 " : "模型已连续 ") +
+          extension.minutes +
+          (extension.waiting ? " 分钟。" : " 分钟没有新输出或拼写结果。") +
+          "还有 " +
+          extension.remaining +
+          " 处匹配未检查。是否继续？停止后会保留已有结果。",
+      ),
+      {
+        title: t("Spelling check", "拼写检查") + " · " + record.title,
+        okLabel: extension.waiting
+          ? t("Keep waiting", "继续等待")
+          : t("Continue checking", "继续检查"),
+        cancelLabel: t("Stop checking", "停止检查"),
+      },
+    )
+  }
+
+  async function checkContext(request: string) {
+    const state = client.getQueryData<Session>(sessionKey)
+    const turn = state?.turns[request] ?? restored[request]
+    if (!profile || state?.checking || !turn?.review?.quick) return
+    const candidates = pendingContext(turn.review.quick)
+    if (!candidates.length) return
+    patch((s) => ({
+      ...s,
+      checking: request,
+      turns: { ...s.turns, [request]: { ...turn, contextError: undefined } },
+    }))
+    const delta = new Channel<ChatDelta>((chunk) => {
+      if (chunk.kind === "extend") {
+        void extendReview(chunk.text)
+          .catch(() => false)
+          .then((approved) =>
+            call("confirm_chat_review", { token: chunk.text.token, approved }),
+          )
+          .catch(() => cancelRequest(request))
+      }
+      if (chunk.kind !== "decisions") return
+      patch((s) => {
+        const entry = s.turns[request]
+        const review = entry?.review
+        if (s.checking !== request || !review?.quick) return s
+        const quick = updateVerdicts(review.quick, chunk.text)
+        return {
+          ...s,
+          turns: {
+            ...s.turns,
+            [request]: { ...entry, review: { ...review, quick } },
+          },
+        }
+      })
+    })
+    let error: string | undefined
+    try {
+      await call("review_spelling_context", {
+        id,
+        request,
+        profile,
+        candidates,
+        delta,
+      })
+    } catch (e) {
+      error = String(e)
+    } finally {
+      patch((s) => {
+        if (s.checking !== request) return s
+        const entry = s.turns[request]
+        return {
+          ...s,
+          checking: undefined,
+          turns: entry
+            ? { ...s.turns, [request]: { ...entry, contextError: error } }
+            : s.turns,
+        }
+      })
+      void client.invalidateQueries({
+        queryKey: [...key, "turns", turn.thread],
+      })
+    }
   }
 
   const ask = useMutation({
@@ -385,38 +519,7 @@ export function useChats(id: string, updated: number) {
             )
           confirming(true)
           const prompt = extension
-            ? confirm(
-                t(
-                  (extension.waiting
-                    ? "The model has been busy for "
-                    : "No new spelling results or model output for ") +
-                    (extension.minutes === 1
-                      ? "1 minute. "
-                      : extension.minutes + " minutes. ") +
-                    (extension.remaining === 1
-                      ? "1 match is still unchecked."
-                      : extension.remaining + " matches are still unchecked.") +
-                    " Continue? Stopping keeps the results so far.",
-                  (extension.waiting ? "模型已忙碌 " : "模型已连续 ") +
-                    extension.minutes +
-                    (extension.waiting
-                      ? " 分钟。"
-                      : " 分钟没有新输出或拼写结果。") +
-                    "还有 " +
-                    extension.remaining +
-                    " 处匹配未检查。是否继续？停止后会保留已有结果。",
-                ),
-                {
-                  title:
-                    t("Spelling check", "拼写检查") +
-                    " · " +
-                    origin.record.title,
-                  okLabel: extension.waiting
-                    ? t("Keep waiting", "继续等待")
-                    : t("Continue checking", "继续检查"),
-                  cancelLabel: t("Stop checking", "停止检查"),
-                },
-              )
+            ? extendReview(extension)
             : confirm(
                 t(
                   "I couldn’t find enough information in the relevant passages. Check all selected sources? This may take a while.",
@@ -632,8 +735,12 @@ export function useChats(id: string, updated: number) {
       activity: session.turns[turn.id]?.activity,
     })),
     mentions: composer.mentions ?? [],
-    context: (turn: string) => session.turns[turn]?.context,
-    review: (turn: string) => session.turns[turn]?.review,
+    context: (turn: string) => (session.turns[turn] ?? restored[turn])?.context,
+    review: (turn: string) => (session.turns[turn] ?? restored[turn])?.review,
+    contextError: (request: string) => session.turns[request]?.contextError,
+    checkContext: profile ? checkContext : undefined,
+    checking: session.checking,
+    stopContext: cancelRequest,
     // Merge a committed selection into the latest review. More candidates
     // may have arrived between pressing Apply and the database commit.
     applied: (
@@ -649,7 +756,7 @@ export function useChats(id: string, updated: number) {
         decision: undone ? "undone" : "accepted",
       }).catch(report)
       patch((s) => {
-        const turn = s.turns[request],
+        const turn = s.turns[request] ?? restored[request],
           review = turn?.review
         if (!review?.quick) return s
         const applied = { ...review.quick.applied }
@@ -687,7 +794,7 @@ export function useChats(id: string, updated: number) {
         }).catch(report)
       }
       patch((s) => {
-        const turn = s.turns[id]
+        const turn = s.turns[id] ?? restored[id]
         const review = turn?.review
         if (!review || (review.decisions.batch && decision !== "undone"))
           return s

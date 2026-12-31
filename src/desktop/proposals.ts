@@ -282,6 +282,19 @@ export function updateVerdicts(
   return { ...review, verdicts }
 }
 
+export function pendingContext(review: QuickReview) {
+  return review.edits.flatMap((edit, i) => {
+    const key = occurrence(edit)
+    return edit.certain ||
+      edit.source === "repeat" ||
+      review.applied?.[key] ||
+      review.discarded?.[key] ||
+      review.verdicts[key]
+      ? []
+      : [i + 1]
+  })
+}
+
 export function freezeChoices(review: QuickReview) {
   if (review.frozen) return review
   const frozen: Record<string, true> = {}

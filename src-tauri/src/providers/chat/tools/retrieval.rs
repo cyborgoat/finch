@@ -12,6 +12,13 @@ pub(super) fn register(tools: &mut Vec<AgentTool>) {
         Read(Any, Overview, search),
     ));
     tools.push(AgentTool::new(
+        "search_transcript_terms",
+        "Look up several names or phrases together in speech. Returns shared passages once and matching IDs per term, including spelling variants. Not exact counts.",
+        json!({"terms":{"type":"array","minItems":1,"maxItems":12,"items":{"type":"string","minLength":1,"maxLength":100}},"page":page}),
+        &["terms"],
+        Read(Transcript, MultiTerm, |lib,args|lib.search_terms(args["terms"].as_array().ok_or(INVALID)?,self::page(args))),
+    ));
+    tools.push(AgentTool::new(
         "read_passage",
         "Read a source by ID with up to four neighboring transcript rows on each side.",
         json!({"id":string(),"radius":{"type":"integer","minimum":0,"maximum":4},"page":page}),

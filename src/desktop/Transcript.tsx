@@ -24,7 +24,7 @@ import {
   Pencil,
   AudioLines,
   StickyNote,
-  ArrowDown,
+  LocateFixed,
   ChevronDown,
   ChevronUp,
   Search,
@@ -318,7 +318,7 @@ export function Transcript({
       ),
     [segments, current, annotated, notes, draftRow],
   )
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       popup ||
       !follow ||
@@ -330,9 +330,21 @@ export function Transcript({
       editing
     )
       return
-    panel.current
-      ?.querySelector<HTMLElement>("[data-active=true]")
-      ?.scrollIntoView({ block: "nearest" })
+    // Wait for the full list after filters clear. Center speech, excluding
+    // expanded timestamps, side notes and the rest of the speaker turn.
+    const frame = requestAnimationFrame(() => {
+      const pane = panel.current
+      const anchor = pane?.querySelector<HTMLElement>("[data-active=true]")
+      if (!pane || !anchor) return
+      const text = anchor.querySelector("[data-transcript-text]") ?? anchor
+      const bounds = text.getBoundingClientRect()
+      const offset =
+        bounds.top -
+        pane.getBoundingClientRect().top +
+        (bounds.height - pane.clientHeight) / 2
+      if (Math.abs(offset) > 1) pane.scrollTop += offset
+    })
+    return () => cancelAnimationFrame(frame)
   }, [active, follow, current, query, annotated, side.draft, editing, popup])
   const canFind = partial || !!text || !!r.side_notes.length
   function editRow(row: number) {
@@ -656,7 +668,7 @@ export function Transcript({
           )}
           {(!follow || current || query || annotated) && !!segments.length && (
             <button
-              className="plain followPlayback"
+              className="primary followPlayback"
               disabled={!!editing || !!side.draft}
               onClick={() => {
                 setFollow(true)
@@ -664,13 +676,11 @@ export function Transcript({
                 only(undefined)
                 setSearch(null)
                 setIncludeVariants(false)
-                panel.current
-                  ?.querySelector("[data-active=true]")
-                  ?.scrollIntoView({ block: "nearest" })
+                openPopup()
               }}
             >
-              <ArrowDown />
-              {t("Follow playback", "跟随播放")}
+              <LocateFixed />
+              {t(...labels.followPlayback)}
             </button>
           )}
           {!partial && !text && !!segments.length && command}
@@ -835,6 +845,29 @@ export function Transcript({
           <div
             className="turns"
             ref={panel}
+            onTouchMove={() => setFollow(false)}
+            onPointerDown={(e) => {
+              if (
+                e.target === e.currentTarget &&
+                e.clientX >=
+                  e.currentTarget.getBoundingClientRect().left +
+                    e.currentTarget.clientWidth
+              )
+                setFollow(false)
+            }}
+            onKeyDown={(e) => {
+              if (
+                [
+                  "PageUp",
+                  "PageDown",
+                  "Home",
+                  "End",
+                  "ArrowUp",
+                  "ArrowDown",
+                ].includes(e.key)
+              )
+                setFollow(false)
+            }}
             onWheel={() => {
               if (segments.length) setFollow(false)
             }}

@@ -25,6 +25,14 @@ impl Menu {
         let entries = TOOLS
             .iter()
             .filter(|tool| {
+                if tool.name == "preview_replacements" {
+                    return phase == Phase::Start
+                        && ctx.wants_spelling
+                        && matches!(
+                            targeted::parse(ctx.question, ctx.spelling),
+                            Some(targeted::Task::Replace(_) | targeted::Task::Interpret)
+                        );
+                }
                 if ctx.wants_spelling {
                     return phase == Phase::Start && matches!(tool.policy, ToolPolicy::Spelling(_));
                 }

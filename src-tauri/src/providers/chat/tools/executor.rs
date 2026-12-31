@@ -78,7 +78,11 @@ where
             if menu.required {
                 return Ok(ToolResult::InvalidRequired);
             }
-            if self.ctx.wants_spelling || calls.iter().any(|c| c.name == SPELLING) {
+            if self.ctx.wants_spelling
+                || (self.phase == Phase::Start
+                    && self.ctx.can_correct
+                    && calls.iter().any(|c| c.name == SPELLING))
+            {
                 return Ok(ToolResult::InvalidSpelling);
             }
             if self.phase == Phase::Conclude {
@@ -274,6 +278,22 @@ where
                     }
                     true
                 });
+            }
+        }
+        if let Some(groups) = data["matches"].as_array_mut() {
+            for group in groups.iter_mut() {
+                for key in ["literal", "similar"] {
+                    if let Some(ids) = group[key].as_array_mut() {
+                        ids.retain(|id| evidence.iter().any(|row| source_id(row) == id.as_str()));
+                    }
+                }
+            }
+            let cost = tokens(&json!(groups).to_string());
+            if cost > self.remaining {
+                data.as_object_mut().unwrap().remove("matches");
+                truncated = true;
+            } else {
+                self.remaining -= cost;
             }
         }
         if truncated {

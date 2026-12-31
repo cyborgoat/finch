@@ -257,6 +257,8 @@ export type ChatDelta =
   | { kind: "decisions"; text: import("./proposals").ModelDecision[] }
 export type ChatScope = "all" | "transcript" | "notes" | "focus"
 export type ChatTurn = {
+  spelling?: { kind: string; verdicts: import("./proposals").ModelDecision[] }
+  discarded?: string[]
   mentions: Mention[]
   activity?: Activity[]
   id: string
@@ -331,6 +333,15 @@ type Commands = {
         }
         profile: Config
       }
+      delta: Channel<ChatDelta>
+    },
+    void,
+  ]
+  review_spelling_context: [
+    Id & {
+      request: string
+      profile: Config
+      candidates: number[]
       delta: Channel<ChatDelta>
     },
     void,
@@ -696,6 +707,8 @@ export function providerMessage(
       "其他请求占用了模型，已等待 3 分钟。",
     "The provider does not support streaming spelling checks.":
       "模型服务不支持流式拼写检查。",
+    "Some replacements overlap. Check each replacement separately.":
+      "部分替换位置重叠，请分开检查。",
     "The model could not interpret the spelling request.":
       "模型未能解析拼写检查请求。",
     "The model returned an unreadable spelling review.":

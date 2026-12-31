@@ -8,6 +8,15 @@ pub(super) fn register(tools: &mut Vec<AgentTool>) {
         &[],
         ToolPolicy::Spelling(spelling),
     ));
+    tools.push(AgentTool::new(
+        "preview_replacements",
+        "Preview explicit transcript substitutions together. Copy before and after verbatim in request order. Never writes.",
+        json!({"pairs":{"type":"array","minItems":1,"maxItems":12,"items":{
+            "type":"object","required":["before","after"],"properties":{"before":string(),"after":string()},"additionalProperties":false
+        }}}),
+        &["pairs"],
+        ToolPolicy::Spelling(replacements),
+    ));
     let change = json!({
         "type":"object",
         "properties":{"target":string(),"title":string(),"body":{"type":"string","minLength":1}},
@@ -54,6 +63,37 @@ fn recall(history: &[Turn], args: &Value) -> Value {
         })
         .collect();
     json!({"history":turns})
+}
+
+fn replacements(ctx: &ToolContext, args: &Value) -> Result<targeted::Task> {
+    let mut pairs = vec![];
+    let mut rest = ctx.question;
+    for item in args["pairs"].as_array().ok_or(INVALID)? {
+        let a = item["before"].as_str().ok_or(INVALID)?;
+        let b = item["after"].as_str().ok_or(INVALID)?;
+        if !crate::variants::valid(a)
+            || !crate::variants::valid(b)
+            || a == b
+            || pairs.iter().any(|(from, _)| from == a)
+        {
+            return Err(INVALID.into());
+        }
+        rest = rest
+            .split_once(a)
+            .and_then(|(_, tail)| tail.split_once(b))
+            .ok_or(INVALID)?
+            .1;
+        pairs.push((a.to_owned(), b.to_owned()));
+    }
+    match targeted::parse(ctx.question, ctx.spelling) {
+        Some(targeted::Task::Replace(parsed)) if parsed == pairs => {
+            Ok(targeted::Task::Replace(pairs))
+        }
+        Some(targeted::Task::Interpret) if pairs.len() > 1 => {
+            Ok(targeted::Task::ConditionalPairs(pairs))
+        }
+        _ => Err(INVALID.into()),
+    }
 }
 
 fn spelling(ctx: &ToolContext, args: &Value) -> Result<targeted::Task> {

@@ -23,6 +23,7 @@ import {
   discardCorrection,
   freezeChoices,
   occurrence,
+  pendingContext,
   projectCorrections,
   remainingCorrections,
   updateVerdicts,
@@ -569,4 +570,44 @@ test("late spelling suggestions keep original IDs across Apply and Undo", () => 
     undefined,
   )
   assert.equal(next.edits[2].start, 8)
+})
+
+test("context review retains possible matches and skips resolved or discarded IDs", () => {
+  const edits = [
+    "dictionary",
+    "vocabulary",
+    "spelling",
+    "sound",
+    "repeat",
+    "exact",
+  ].map((source, i) => ({
+    id: i + 1,
+    start: 0,
+    before: "Akme",
+    after: "Acme",
+    source,
+    certain: i === 0,
+  }))
+  const review = discardCorrection({ edits, verdicts: {} }, "6:0")
+  assert.deepEqual(pendingContext(review), [2, 3, 4])
+  const decisions = [
+    { id: 2, decision: "keep" },
+    { id: 4, decision: "uncertain" },
+    { id: 3, decision: "correct" },
+  ]
+  const result = updateVerdicts(review, decisions)
+  assert.deepEqual(pendingContext(result), [])
+  assert.equal(result.edits.length, 6)
+  assert.deepEqual(
+    result.edits.filter((e) => correctionChecked(e, {}, result)),
+    [edits[0], edits[2]],
+  )
+  assert.equal(
+    correctionChecked(
+      edits[2],
+      {},
+      updateVerdicts(freezeChoices(review), decisions),
+    ),
+    false,
+  )
 })

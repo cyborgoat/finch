@@ -24,7 +24,11 @@ export function About() {
     queryFn: () => call("check_for_updates"),
     enabled: false,
   })
-  const showDownloads = !update.isFetching && (update.isError || !!update.data)
+  const showDownloads = !update.isFetching && update.isSuccess && !!update.data
+  const downloadPage = t(
+    "https://finch.x21labs.com/#download",
+    "https://finch.x21labs.com/zh-CN#download",
+  )
   const links = [
     ["releases", History, t("GitHub releases", "GitHub 发布版本")],
     ["docs", BookOpen, t("Documentation", "使用文档")],
@@ -56,12 +60,17 @@ export function About() {
       await call("open_destination", { destination, language })
     } catch {
       setError(
-        destination === "downloads"
+        destination === "downloads" && update.isError
           ? t(
-              "Open https://finch.x21labs.com/#download in your browser.",
-              "请在浏览器中打开 https://finch.x21labs.com/zh-CN#download。",
+              "Copy the download link above into your browser.",
+              "请复制上方的下载链接并在浏览器中打开。",
             )
-          : t("Couldn’t open the link. Try again.", "无法打开链接，请重试。"),
+          : destination === "downloads"
+            ? t(
+                `Open ${downloadPage} in your browser.`,
+                `请在浏览器中打开 ${downloadPage}。`,
+              )
+            : t("Couldn’t open the link. Try again.", "无法打开链接，请重试。"),
       )
     }
   }
@@ -97,9 +106,17 @@ export function About() {
         {!update.isFetching && update.isError && (
           <p role="alert" className="danger">
             {t(
-              "Couldn’t check for updates. Try again or check the downloads page.",
-              "无法检查更新，请重试或前往下载页面查看。",
+              "Couldn’t check for updates. Try again or download Finch manually.",
+              "无法检查更新，请重试或手动下载 Finch。",
             )}
+            <br />
+            <button
+              className="link manualDownload"
+              onClick={() => void open("downloads")}
+            >
+              {downloadPage}
+              <ArrowUpRight />
+            </button>
           </p>
         )}
         {!update.isFetching && update.isSuccess && (

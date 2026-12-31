@@ -170,6 +170,14 @@ impl ToolContext<'_> {
     pub(super) fn relevant(&self, kind: Evidence) -> bool {
         match kind {
             Evidence::Overview => true,
+            Evidence::MultiTerm => {
+                let q = self.question.to_ascii_lowercase();
+                [
+                    " and ", " or ", ",", "、", "，", "和", "与", "以及", "compare ", "对比",
+                ]
+                .iter()
+                .any(|s| q.contains(s))
+            }
             Evidence::NoteOrCatalog => self.note_lookup || self.note_task,
             Evidence::Timeline => self.time_lookup,
             Evidence::Speaker => self.speaker_lookup,

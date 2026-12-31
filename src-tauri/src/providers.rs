@@ -138,7 +138,12 @@ impl Api {
             endpoint.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]")
         );
-        if local || endpoint.scheme() == "http" {
+        // Update checks use system proxy discovery. Keep provider traffic on
+        // its existing direct or explicitly configured environment route.
+        let env_proxy = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+        if local || endpoint.scheme() == "http" || !env_proxy {
             builder = builder.no_proxy();
         }
         let client = builder

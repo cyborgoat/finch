@@ -665,6 +665,26 @@
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+.contextCheck {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 10px 9px;
+}
+.contextCheck button {
+  color: var(--accent);
+  background: var(--tint);
+  font-size: 12px;
+}
+.correctionHeading {
+  padding: 7px 10px;
+  background: var(--tint);
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 12px;
+}
 .correctionGroups {
   max-height: 42vh;
   overflow: auto;

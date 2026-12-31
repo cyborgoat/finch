@@ -3080,9 +3080,17 @@ dialog:has(> .preferences) {
   flex-shrink: 0;
 }
 .diagnostics p,
+.aboutFinch button.manualDownload,
 .aboutFinch header p {
   user-select: text;
   -webkit-user-select: text;
+}
+.aboutFinch button.manualDownload {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .aboutCredit,
 .licenses {
@@ -3592,7 +3600,11 @@ dialog > .folderDecision {
   font-size: 12px;
 }
 .transcript > header .followPlayback {
-  color: var(--accent);
+  font-weight: 600;
+  gap: 6px;
+  min-height: 32px;
+  white-space: nowrap;
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 .citation svg.lucide,
 .chat .plain svg.lucide-play {

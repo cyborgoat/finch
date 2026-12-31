@@ -1,4 +1,5 @@
-import { Play } from "lucide-react"
+import { labels } from "./labels"
+import { Play, Sparkles } from "lucide-react"
 import { useRef, useState, useMemo, type ReactNode } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { RememberSpelling } from "./Vocabulary"
@@ -10,6 +11,7 @@ import {
   projectCorrections,
   correctionChecked,
   occurrence,
+  pendingContext,
   originalText,
   type Correction,
 } from "./proposals"
@@ -29,7 +31,12 @@ function excerpt(text: string, e: Correction) {
   )
 }
 
-type Row = { key: string; group: Correction[]; edit?: Correction }
+type Row = {
+  heading?: string
+  key: string
+  group: Correction[]
+  edit?: Correction
+}
 function ReviewList({
   rows,
   render,
@@ -79,11 +86,15 @@ export function CorrectionReview({
   decide,
   discard,
   reviewing = false,
+  checkContext,
+  stopContext,
   current,
   applied,
 }: {
   edits: Correction[]
   reviewing?: boolean
+  checkContext?: () => void
+  stopContext?: () => void
   current?: RecordingData
   applied?: (
     keys: string[],
@@ -132,23 +143,47 @@ export function CorrectionReview({
   const invalid = quick?.applied && !positions
   const status = review?.decisions.batch
   const locked = pending || stale || invalid || !!status || !record
+  const verdicts = quick?.verdicts
+  const remaining = quick ? pendingContext(quick).length : 0
   const rows = useMemo(() => {
-    const groups = new Map<string, Correction[]>()
-    for (const e of edits) {
-      const key = JSON.stringify([e.before, e.after, e.source === "repeat"])
-      const group = groups.get(key) ?? []
-      group.push(e)
-      groups.set(key, group)
-    }
     const rows: Row[] = []
-    for (const [key, group] of groups) {
-      rows.push({ key, group })
-      if (record)
-        for (const edit of group)
-          rows.push({ key: occurrence(edit), group, edit })
+    const buckets: Correction[][] = [[], []]
+    for (const e of edits) {
+      const suggested = e.certain || verdicts?.[occurrence(e)] === "correct"
+      buckets[suggested ? 0 : 1].push(e)
+    }
+    for (const [index, bucket] of buckets.entries()) {
+      if (!bucket.length) continue
+      const title =
+        index === 0
+          ? t(...labels.suggestedCorrections)
+          : t(...labels.possibleMatches)
+      rows.push({
+        heading: title + " · " + bucket.length,
+        key: "heading" + index,
+        group: [],
+      })
+      const groups = new Map<string, Correction[]>()
+      for (const e of bucket) {
+        const key = JSON.stringify([
+          index,
+          e.before,
+          e.after,
+          e.source === "repeat",
+        ])
+        const group = groups.get(key) ?? []
+        group.push(e)
+        groups.set(key, group)
+      }
+      for (const [key, group] of groups) {
+        rows.push({ key, group })
+        if (record)
+          for (const edit of group)
+            rows.push({ key: occurrence(edit), group, edit })
+      }
     }
     return rows
-  }, [edits, record])
+  }, [edits, record, verdicts, t])
   function checked(e: Correction) {
     return correctionChecked(e, review?.decisions, review?.quick)
   }
@@ -156,6 +191,8 @@ export function CorrectionReview({
     const verdict = review?.quick?.verdicts[occurrence(e)]
     if (verdict === "keep")
       return t("AI suggests keeping the original", "AI 建议保留原文")
+    if (verdict === "uncertain")
+      return t("AI unsure · Check in context", "AI 不确定 · 请核对上下文")
     if (verdict === "correct") return t("AI confirmed", "AI 已确认")
     const local = e.source && sources[e.source]
     if (e.certain || e.source === "repeat") return local
@@ -199,7 +236,13 @@ export function CorrectionReview({
       setPending(false)
     }
   }
-  function render({ key, group, edit: e }: Row) {
+  function render({ key, group, edit: e, heading }: Row) {
+    if (heading)
+      return (
+        <div className="correctionHeading" key={key}>
+          {heading}
+        </div>
+      )
     if (e && record) {
       const segment = record.transcript.segments[e.id - 1]
       return (
@@ -292,6 +335,25 @@ export function CorrectionReview({
         {t("Transcript corrections", "转写更正")}
         {edits.length > 0 && " · " + edits.length}
       </strong>
+      {stopContext ? (
+        <div className="contextCheck">
+          <small role="status">
+            {t("Checking context…", "正在核对上下文…")} · {remaining}
+          </small>
+          <button onClick={stopContext}>{t("Stop", "停止")}</button>
+        </div>
+      ) : (
+        checkContext &&
+        remaining > 0 &&
+        !locked && (
+          <div className="contextCheck">
+            <button onClick={checkContext}>
+              <Sparkles />
+              {t(...labels.checkContext)} · {remaining}
+            </button>
+          </div>
+        )
+      )}
       {accepted.count > 0 && (
         <details>
           <summary>

@@ -315,6 +315,7 @@ export function ToolActivity({
     read_transcript: t("Read transcript", "读取转写"),
     read_side_notes: t("Read side notes", "读取旁注"),
     search_recording: t("Searched recording", "搜索录音"),
+    search_transcript_terms: t("Looked up transcript terms", "查找转写词语"),
     proofread: t("Checking transcript", "检查转写"),
     similar: t("Included similar matches", "包含相似匹配"),
     matches: t("Local matches", "本地匹配"),
